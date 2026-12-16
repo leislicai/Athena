@@ -20,6 +20,15 @@ export PATH="$PWD/.tooling/bin:$PATH"
 DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
 ```
 
+若受限终端报告 `listen EPERM` 且报错路径包含 `tsx-…/*.pipe`，可由 Node 直接加载 TypeScript 构建脚本。第一条命令成功后，第二条才会复用刚编好的原生模块。
+
+```sh
+(cd vendor/deepseek-harness && node --import tsx native/system/scripts/build.ts --host-addon-only) &&
+  DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
+```
+
+记忆插件的重启测试依赖 DSH 构建生成的 dsh-llm 模块。首次检出请先完成宿主构建，再运行插件测试。
+
 ## 修改和验证
 
 1. 在外层修改 client、service、contracts 或适配器。若要调整团队协作边界，先修改 team/port.ts 并检查个人版是否仍能独立运行。
