@@ -1,0 +1,13 @@
+{
+  "extends": "./adapters/dsh/editor.json",
+  "include": [
+    "client",
+    "service",
+    "team",
+    "contracts",
+    "adapters/dsh/web-package/src/css-modules.d.ts",
+    "vendor/deepseek-harness/packages/athena/app-api/lib/typert.remote-client.d.ts",
+    "vendor/deepseek-harness/packages/athena/app-api/lib/types/work/message.d.ts",
+    "vendor/deepseek-harness/packages/athena/app-api/lib/types/library/runtime.d.ts"
+  ]
+}

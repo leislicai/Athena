@@ -1,0 +1,9 @@
+.messageTools { position: absolute; left: 100%; display: flex; align-items: center; opacity: 0; top: 9px; padding-left: 6px; transition: opacity 120ms; }
+.messageTools[data-visible=true], .assistantMessage:is(:hover,:focus-within) .messageTools { opacity: 1; }
+.messageTools button { background: none; border: none; color: var(--athena-text-secondary); padding: 0; font: inherit; cursor: pointer; }
+.messageTools button { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; }
+.messageTools svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.4; }
+.messageTools button:hover, .reactions button[aria-pressed=true] { background: var(--athena-chat-hover); color: var(--athena-text); }
+.reactions { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; padding: 4px; border-radius: 28px; background: var(--athena-panel); box-shadow: var(--athena-float); }
+.cancelQuote { display: block; margin: 0 auto 6px; background: none; border: 0; color: var(--athena-text-secondary); cursor: pointer; }
+.toolSlot { position: relative; }

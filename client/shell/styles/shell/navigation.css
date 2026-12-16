@@ -1,0 +1,306 @@
+.rail, .shelf {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-right: 1px solid var(--athena-chat-line);
+  background: inherit;
+}
+.rail {
+  width: var(--rail-width);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 10px 0;
+}
+.nav, .base { display: grid; justify-items: center; gap: 10px; }
+.nav { margin-block: auto; padding: 8px 0; }
+.nav hr { border: 0; width: 28px; height: 1px; margin: 2px 0; background: var(--athena-chat-line); }
+.rail button, .smallIcon, .fold, .searchBox, .navItem {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.rail button {
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+}
+.rail button svg { width: 24px; height: 24px; }
+.sidebar :is(.rail, .shelf) button {
+  position: relative;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.sidebar :is(.rail, .shelf) button:is(:hover, :focus-visible) {
+  background-color: var(--athena-chat-hover);
+  color: var(--athena-text);
+}
+.sidebar :is(.rail, .shelf) button:is([aria-current], [data-selected=true], .smallIcon[aria-expanded=true]),
+.sidebar:has(.search[open]) .searchBox,
+.sidebar .recentItem:has(.recentMain[aria-current]) {
+  background-color: var(--sidebar-selected);
+  color: var(--sidebar-ink);
+}
+.sidebar .recentItem .recentMain[aria-current] { background-color: transparent; }
+.sidebar .navItem[aria-current], .recentMain[aria-current] strong, .fold[data-selected=true] { font-weight: 600; }
+.rail button[aria-current]::before, .navItem[aria-current]::before, .recentMain[aria-current]::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 3px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 4px;
+  background: var(--sidebar-marker);
+}
+.rail button[aria-current]::before { left: -6px; height: 22px; }
+.recentMain[aria-current]::before { left: -5px; }
+.sidebar :is(.rail, .shelf) button:active {
+  background-color: var(--athena-outgoing);
+  color: var(--athena-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar :is(.rail, .shelf) button { transition: none; }
+}
+.sidebar button:focus-visible, .topbar button:focus-visible { outline: 2px solid var(--athena-accent); outline-offset: -2px; }
+.shelf { width: 240px; }
+.sidebar[data-collapse=true] .shelf { display: none; }
+.searchLine { display: flex; align-items: center; gap: 4px; padding: 12px; }
+.searchBox { height: 36px; flex: 1; gap: 10px; border-radius: 24px; border: 1px solid var(--athena-chat-line); padding: 0 13px; color: var(--athena-text-secondary); }
+.smallIcon { width: 32px; height: 32px; border-radius: 50%; justify-content: center; font-size: 17px; color: var(--athena-text-secondary); }
+.sidebarWork { overflow-y: auto; min-height: 0; padding: 0 12px 16px; scrollbar-width: thin; }
+.navItem, .recentHeading { width: 100%; min-height: 36px; border-radius: 12px; text-align: start; padding: 0 12px; }
+.topicTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.recentHeading { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding-right: 0; }
+.fold { font-size: 14px; gap: 8px; margin-left: -8px; padding: 6px 8px; border-radius: 9px; color: var(--athena-text-secondary); }
+.fold svg { opacity: .5; }
+.fold[aria-expanded=false] svg { transform: rotate(-90deg); }
+.workMenu { margin-top: 12px; border-top: 1px solid var(--athena-chat-line); }
+@media (max-height: 680px) {
+  .nav, .base { gap: 3px; }
+  .rail button { width: 38px; height: 38px; }
+}
+@media (max-width: 920px) {
+  .sidebar { --rail-width: 56px; --floating-chats: 1; }
+  .shelf { display: none; }
+}
+/* When the right pane takes the shelf's space, the chat list can still open over the conversation. */
+.sidebar[data-mobile=true] .shelf {
+  display: flex;
+  position: absolute;
+  z-index: 13;
+  inset: var(--dsh-frame-top-clearance, 0px) auto 0 var(--rail-width);
+  width: min(260px, calc(100vw - var(--rail-width)));
+  background: var(--athena-chat-ground);
+  box-shadow: var(--athena-shadow-popover);
+}
+.veil { display: block; position: absolute; z-index: 12; inset: 0 0 0 var(--rail-width); background: var(--athena-scrim); border: 0; }
+.recentSection {
+  margin-bottom: 18px;
+}
+
+.recentHeading h2 {
+  margin: 0;
+  color: var(--athena-faint);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.workMenu .recentHeading button,
+.pinButton {
+  border: 0;
+  background: transparent;
+  color: var(--athena-faint, #948b9b);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.workMenu .recentHeading button:hover,
+.pinButton:hover {
+  color: var(--athena-accent-strong, #5c457c);
+}
+
+.recentItem {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 3px;
+  padding: 1px 4px 1px 8px;
+  border-radius: 7px;
+}
+
+.recentItem:hover, .recentItem:focus-within {
+  background: var(--athena-chat-hover);
+}
+
+.recentMain, .pinButton, .workMenu .recentHeading button { border-radius: 6px; }
+
+.recentMain {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--athena-text-secondary, #5f5965);
+  text-align: left;
+  cursor: pointer;
+}
+
+.recentMain strong,
+.recentMain small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recentMain strong {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.recentMain small {
+  color: var(--athena-muted, #928a98);
+  font-size: 9px;
+}
+
+.pinButton {
+  flex: none;
+  width: 22px;
+  height: 24px;
+  font-size: 14px;
+}
+
+.recentEmpty {
+  margin: 8px;
+  color: var(--athena-faint, #a49ba9);
+  font-size: 10px;
+}
+
+.more {
+  margin: auto 0 0;
+  padding: 0 12px;
+  color: var(--athena-faint, #aaa2b1);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+/* Column stack: optional approval card keeps its natural height and the view
+   takes the remaining space. */
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  height: 60px;
+  background: var(--athena-chat-ground);
+}
+
+.crumb {
+  color: var(--athena-text);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.topbarRight {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  color: var(--athena-muted);
+  font-size: 11px;
+}
+
+.discussion {
+  display: block;
+  min-width: 0;
+  max-width: min(33vw, 320px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 5px 10px;
+  border: 1px solid var(--athena-border);
+  border-radius: var(--athena-radius-pill);
+  color: var(--athena-text-secondary);
+  background: var(--athena-panel);
+  font: inherit;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.discussionGroup { position: relative; }
+.discussionList {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 6px) 0 auto auto;
+  width: max-content;
+  max-width: min(50vw, 340px);
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--athena-panel);
+  border: 1px solid var(--athena-border);
+  border-radius: var(--athena-radius-md);
+  box-shadow: var(--athena-shadow-card);
+}
+.discussionList button {
+  width: 100%;
+  padding: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--athena-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.discussion:hover,
+.discussionList button:hover { background: var(--athena-hover); }
+
+.quickOpen, .back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--athena-radius-pill);
+  color: var(--athena-text);
+  background: var(--athena-panel);
+  box-shadow: var(--athena-float);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.back { color: var(--athena-text-secondary); background: transparent; box-shadow: none; padding-inline: 8px 12px; }
+.quickOpen:hover, .back:hover { background: var(--athena-chat-hover); }
+.quickOpen:is([aria-pressed=true],[aria-expanded=true]), .main[data-chat=true] .quickOpen:is([aria-pressed=true],[aria-expanded=true]) { background: var(--athena-choice); color: var(--athena-choice-ink); }
+.main[data-chat=false] { container: main / inline-size; }
+.view:not([data-view=conversation]) { container-type: inline-size; }
+@container main (max-width: 620px) {
+  .topbar button:is(.quickOpen, .back) { width: 36px; padding: 0; }
+  .topbar :is(.quickOpen, .back) span { display: none; }
+  .topbarRight { max-width: calc(100% - 40px); }
+}
+

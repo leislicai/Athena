@@ -1,0 +1,146 @@
+# Athena composition layer over the dsh-web-app bundle.
+#
+# The Athena client owns the `root` slot, so every DSH row that renders a
+# competing shell or page is disabled here. Only rows that own visuals are
+# listed: kernel and service rows (modules, connection, session-controller,
+# api-remotes, ui-renderer, locale, shortcuts, ...) stay enabled.
+#
+# `ui-settings` deliberately stays enabled: it provides the `configForms`
+# service that `locale` injects, so disabling it keeps the locale service (and
+# everything waiting on it) from activating. Its own inject list is only
+# `remote`/`remote.settings`, and registering a settings section is not a
+# second root. Athena's root hosts only the official `models` section; other
+# DSH settings pages remain disabled below.
+#
+# `ui-theme` is disabled: Athena draws with its own styles, and the theme's
+# client inject edge names the settings surface this roster does not present.
+#
+# `ui-session` stays enabled: it is the Session scope adapter provider
+# (`slots.provideRoot` + `slots.installScope('session', service.adapter)`);
+# its own inject list is sessions/slots/remote/remoteAccess and it renders no
+# layout. Disabling it leaves every session-scoped slot without an adapter.
+#
+# `session-log-download` and the auto `directory-picker` row are disabled
+# because M1A has no consumer for them, and the auto picker creates the
+# nested native client row that waits on the removed workspace service.
+
+- id: ui-layout
+  disabled: true
+- id: ui-conversation
+  disabled: true
+- id: ui-chat
+  disabled: true
+- id: ui-sidebar
+  disabled: true
+- id: ui-sidebar-right
+  disabled: true
+- id: ui-sidebar-documentpreview
+  disabled: true
+- id: ui-sidebar-browser
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: ui-sidebar-files
+  disabled: true
+- id: ui-theme
+  disabled: true
+- id: ui-settings-general
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- id: ui-settings-session-log
+  disabled: true
+- id: ui-settings-plugins
+  disabled: true
+- id: ui-settings-shell
+  disabled: true
+- id: ui-settings-agent-loop
+  disabled: true
+- id: ui-settings-subagent
+  disabled: true
+- id: ui-settings-web-search
+  disabled: true
+- id: ui-plugin-manager
+  disabled: true
+- id: ui-settings-plugin-inventory
+  disabled: true
+- id: ui-approval
+  disabled: true
+- id: message-quotes
+  disabled: true
+- id: session-stats
+  disabled: true
+- id: session-turn-outline
+  disabled: true
+- id: ui-brand-official
+  disabled: true
+- id: ui-attachment
+  disabled: true
+- id: ui-file-drag
+  disabled: true
+- id: ui-tool
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: ui-deliverables
+  disabled: true
+- id: ui-workspace
+  disabled: true
+- id: ui-workflow-run
+  disabled: true
+- id: ui-input-trigger
+  disabled: true
+- id: ui-commands
+  disabled: true
+- id: ui-skill
+  disabled: true
+- id: ui-agent-team
+  disabled: true
+- id: ui-subagent
+  disabled: true
+- id: ui-reference
+  disabled: true
+- id: ui-secret-mask
+  disabled: true
+- id: ui-jobs
+  disabled: true
+- id: ui-goal
+  disabled: true
+- id: ui-message-feedback
+  disabled: true
+- id: ui-model-selection
+  disabled: true
+- id: ui-permission
+  disabled: true
+- id: ui-agent-preset
+  disabled: true
+- id: entry-customization
+  disabled: true
+- id: ui-plan
+  disabled: true
+- id: ui-user-questions
+  disabled: true
+- id: ui-trajectory
+  disabled: true
+- id: ui-file-actions
+  disabled: true
+- id: ui-context-menu
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: ui-shortcuts
+  disabled: true
+- id: message-feedback
+  disabled: true
+
+# Not needed in M1A: the export dialog has no consumer here, and the
+# auto directory picker creates the native client row that waits on uiWorkspace.
+- id: session-log-download
+  disabled: true
+- id: directory-picker
+  disabled: true
+
+# Athena owns model setup in its Models and Connections page.
+- id: ui-settings-models
+  config:
+    credentialOnboarding: false

@@ -1,0 +1,38 @@
+# DSH is materialized from the pinned upstream revision and reviewed overlay.
+/vendor/deepseek-harness/
+/vendor/.athena-host-*/
+/vendor/**/lib/
+/vendor/dsh-meow-memory/_scan-sensitive.cjs
+/vendor/dsh-meow-memory/_tracked-files.txt
+/vendor/dsh-meow-memory/scripts/diag-dream.mjs
+
+# Local state, credentials and developer tools
+/.tooling/
+/runtime/
+node_modules/
+.env
+.env.*
+!.env.example
+.credentials*
+*.sqlite*
+*.db
+*.db-*
+*.pem
+*.p12
+*.key
+*.log
+*.tsbuildinfo
+.DS_Store
+__pycache__/
+*.pyc
+coverage/
+*.zip
+*.tar
+*.tgz
+
+# Private demo inputs, session-specific migration aids and local run logs
+/demo/
+/docs/delivery/2026-11-17-goal-mvp-scenario.md
+/scripts/reset-rollout-demo.py
+/scripts/athena-role-replay.mjs
+/scripts/重放Athena四角色演示.command

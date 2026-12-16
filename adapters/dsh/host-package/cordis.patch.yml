@@ -1,0 +1,3 @@
+- insert:
+    - id: athena-app-api
+      name: '@deepseek-ai/dsh-athena-app-api'

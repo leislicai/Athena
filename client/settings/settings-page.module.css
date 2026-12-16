@@ -1,0 +1,24 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: clip;
+}
+.page > .tabs {
+  max-width: calc(100% - 32px);
+  margin: 8px auto 12px;
+}
+.page > .tabs button { cursor: pointer; border: none; font: inherit; font-size: 14px; border-radius: var(--athena-radius-pill); }
+.page > .tabs button:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: -2px; }
+.content { flex: 1; min-height: 0; overflow: clip; }
+.content[hidden] { display: none; }
+@container (max-width: 710px) {
+  .page > .tabs {
+    display: grid;
+    width: calc(100% - 32px);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 19px;
+  }
+  .page > .tabs button { padding: 6px 3px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+}

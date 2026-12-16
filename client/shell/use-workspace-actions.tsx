@@ -1,0 +1,102 @@
+import { useCallback, useEffect } from 'react'
+import { type AthenaRootProps } from './root-types.tsx'
+import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
+
+type Inputs = Pick<AthenaRootProps, 'panel' | 'work' | 'library' | 'assistants' | 'conversation'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'setOverview' | 'setFocusTick' | 'state' | 'chooseTopic' | 'setSideBySide' | 'setView' | 'mode' | 'view' | 'quickVisible' | 'workState' | 'sideIdFor' | 'setArtifactContinuation' | 'artifactContinuationSequence' | 'narrow' | 'closeDetails'>
+
+/** use workspace actions. */
+export function useWorkspaceActions({
+  setOverview, setFocusTick, panel, state, chooseTopic, setSideBySide, setView, work, mode, library,
+  view, quickVisible, workState, sideIdFor, setArtifactContinuation, artifactContinuationSequence,
+  assistants, narrow, closeDetails, conversation
+}: Inputs) {
+  const showWorkspace = useCallback(() => {
+    setOverview(false)
+    setFocusTick(tick => tick + 1)
+    panel.setMode('workspace')
+  }, [panel])
+
+  // A main-chat visit preserves its transcript. New side chats are hosted separately.
+  const visitTopic = useCallback((id: string | null) => {
+    if (state.sending) return
+    chooseTopic(id)
+    setSideBySide(false)
+    setOverview(false)
+    setView('conversation')
+    setFocusTick(tick => tick + 1)
+    panel.setMode('workspace')
+    work.closeDrawer()
+    void work.clearDiscussion()
+  }, [panel, work, chooseTopic, state.sending])
+  const startNewWork = useCallback(() => visitTopic('side:' + crypto.randomUUID()), [visitTopic])
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => {
+      if (mode !== 'workspace' || event.isComposing || event.repeat || event.defaultPrevented || event.altKey ||
+        !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.code !== 'KeyO' ||
+        document.querySelector('dialog[open], [aria-modal="true"]')) return
+      event.preventDefault()
+      startNewWork()
+    }
+    window.addEventListener('keydown', listen)
+    return () => window.removeEventListener('keydown', listen)
+  }, [mode, startNewWork])
+
+  useEffect(() => window.dshDesktop?.panel?.onOrbFiles?.((paths) => {
+    startNewWork()
+    void library.stageDroppedFiles(paths)
+  }), [library, startNewWork])
+
+  // The active modal consumes Escape at the document before it reaches the window.
+  useEffect(() => {
+    if (mode !== 'quick') return
+    const hidePanel = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+      event.preventDefault()
+      panel.hide()
+    }
+    window.addEventListener('keydown', hidePanel)
+    return () => window.removeEventListener('keydown', hidePanel)
+  }, [mode, panel])
+
+  useEffect(() => {
+    if ((view === 'activity' || quickVisible) && workState.activities === null) void work.loadActivity()
+  }, [view, quickVisible, work, workState.activities])
+
+  const openTask = useCallback((taskId: string, select = true) => {
+    panel.setMode('workspace')
+    setOverview(false)
+    setSideBySide(false)
+    chooseTopic(sideIdFor(taskId))
+    setArtifactContinuation(null)
+    setView('conversation')
+    void work.openTask(taskId, select)
+  }, [chooseTopic, panel, work, sideIdFor])
+
+  const continueArtifactWork = useCallback((taskId: string, executionId: string) => {
+    openTask(taskId)
+    setArtifactContinuation({ taskId, executionId, actionId: ++artifactContinuationSequence.current })
+  }, [openTask])
+
+  const reloadContext = useCallback((taskId: string, executionId?: string) => {
+    void work.loadContext(taskId, executionId)
+  }, [work])
+
+  const loadExecutionAssistant = useCallback((executionId: string) => {
+    void assistants.loadExecution(executionId, true)
+  }, [assistants])
+
+  const locateMessage = useCallback((seq: number) => {
+    if (narrow) closeDetails()
+    setView('conversation')
+    void conversation.loadThrough(seq).then(() => {
+      requestAnimationFrame(() => {
+        document.getElementById(`message-${String(seq)}`)?.scrollIntoView({ block: 'center' })
+      })
+    })
+  }, [conversation, narrow, closeDetails])
+  return {
+    continueArtifactWork, openTask, loadExecutionAssistant, locateMessage, reloadContext, visitTopic,
+    startNewWork, showWorkspace
+  }
+}

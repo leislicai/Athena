@@ -1,0 +1,60 @@
+.goalCard {
+  display: grid;
+  gap: 6px;
+  flex: none;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--athena-radius-lg);
+  background: transparent;
+  text-align: start;
+}
+.goalCard:enabled:hover { background: var(--athena-chat-hover); }
+.goalCard[aria-current=true] { background: var(--athena-choice); }
+.cardTitle { font-size: 15px; font-weight: 500; }
+.cardSummary, .cardMeta { color: var(--athena-text-secondary); font-size: 13px; }
+.cardSummary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cardMeta, .eyebrow { font-size: 12px; color: var(--athena-choice-ink); }
+.eyebrow { display: block; margin-bottom: 4px; }
+.next, .achieve, .suggestion {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border-radius: var(--athena-radius-lg);
+  background: var(--athena-chat-hover);
+}
+.next h3, .achieve h3, .fact h3, .progress h3 { margin-bottom: 5px; }
+.nextAction {
+  background: transparent;
+  color: var(--athena-choice-ink);
+  font-size: 14px;
+  text-align: start;
+  padding: 4px 0;
+}
+.nextAction:enabled:hover { text-decoration: underline; background: none; }
+.next p, .fact p, .progress p, .suggestion p, .achieve p { color: var(--athena-text-secondary); white-space: pre-wrap; }
+.fact, .progress, .section { padding-block: 18px; border-bottom: 1px solid var(--athena-chat-line); }
+.section .fact { border-bottom: 0; padding: 8px 0; }
+.sectionHeading, .inline, .materials > div, .task {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.sectionHeading, .task { justify-content: space-between; }
+.sectionHeading { margin-bottom: 10px; }
+.inline select { max-width: min(230px, 100%); }
+.muted, .generation, .sectionHeading p { color: var(--athena-muted); font-size: 13px; }
+.sectionHeading p { margin-top: 4px; }
+.materials, .taskList { display: grid; gap: 6px; }
+.materials button:first-child { background: none; padding-inline: 0; color: var(--athena-choice-ink); }
+.materials button:hover { text-decoration: underline; }
+.linkMore { margin-block: 8px; }
+.task { width: 100%; text-align: left; padding: 12px; border-radius: var(--athena-radius-md); }
+.task span:first-child { display: grid; gap: 4px; }
+.pill { color: var(--athena-choice-ink); font-size: 12px; }
+.achieve p, .suggestion p { font-size: 13px; margin-block: 8px 14px; }
+.achieve button, .suggestion button { background: var(--athena-panel); }
+.suggestion small { display: block; margin-bottom: 12px; }
+.editor, .editor label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.editor label { gap: 6px; }
+.editor textarea { min-height: 84px; resize: vertical; }

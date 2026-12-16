@@ -1,0 +1,77 @@
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 3px 0;
+  padding: 8px 10px;
+  border-radius: var(--athena-radius-sm);
+  background: var(--athena-hover);
+  color: var(--athena-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.indicator {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--athena-accent);
+}
+.progress strong { color: var(--athena-text); }
+.record { color: var(--athena-text-secondary); font-size: 12px; line-height: 1.55; }
+.toggle { padding: 0; border: 0; background: transparent; color: var(--athena-accent-text); font: inherit; cursor: pointer; text-align: start; }
+.toggle:focus-visible { outline: none; box-shadow: var(--athena-focus-ring); }
+
+.record > .toggle { padding: 2px 6px; font-size: 12px; color: var(--athena-text-secondary); }
+.record > .toggle:hover { text-decoration: underline; }
+:global([data-chat-page]) .record[data-output=false] { display: block; height: 0; }
+:global([data-chat-page]) .record[data-output=false] > .toggle { opacity: 0; }
+:global([data-chat-page]) article:is(:hover,:focus-within) .record[data-output=false] > .toggle { opacity: 1; }
+.recordBody {
+  box-sizing: border-box;
+  max-width: calc(100vw - 32px);
+  width: 960px;
+  height: min(790px, calc(100dvh - 64px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 34px;
+  color: var(--athena-text);
+  background: var(--athena-chat-ground);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 14px;
+  box-shadow: var(--athena-shadow-dialog);
+}
+.recordBody[open] { display: grid; grid-template-columns: 1fr 2fr; grid-template-rows: auto minmax(0,1fr); }
+.recordBody::backdrop { background: rgb(18 20 24 / 13%); }
+.recordBody header { display: flex; justify-content: space-between; padding: 16px 24px; align-items: flex-start; grid-column: 1 / -1; border-bottom: 1px solid var(--athena-chat-line); }
+.recordBody header small { display: inline-block; border-radius: 6px; padding: 1px 8px; background: var(--athena-success-soft); color: var(--athena-success); }
+.recordBody header strong { display: block; font-weight: 500; margin-top: 5px; font-size: 18px; }
+.close { border: 0; border-radius: 50%; width: 30px; height: 30px; background: var(--athena-panel); color: inherit; font-size: 18px; box-shadow: var(--athena-float); cursor: pointer; }
+.recordBody :is(p, h4, ul, ol) { margin: 0; }
+.recordBody ul { padding-inline-start: 16px; }
+.recordBody h4 { font-size: 17px; font-weight: 500; margin-bottom: 8px; }
+.timeline, .overview { overflow-y: auto; min-width: 0; padding: 12px; }
+.timeline { background: var(--athena-chat-hover); }
+.timeline ol { padding: 0; list-style: none; }
+.timeline li { position: relative; padding: 11px 12px 11px 36px; font-size: 13px; }
+.timeline li::before { content: ''; position: absolute; left: 14px; top: 18px; width: 7px; height: 7px; border-radius: 100%; background: var(--athena-muted); }
+.timeline li:not(:last-child)::after { content: ''; position: absolute; top: 30px; bottom: -12px; left: 17px; width: 1px; background: var(--athena-chat-line); }
+.timeline li:last-child { border-radius: 12px; background: var(--athena-chat-line); }
+.timeline li:last-child::before { background: var(--athena-text); }
+.timeline time { float: right; font-size: 12px; color: var(--athena-text-secondary); }
+.overview { display: grid; gap: 20px; align-content: start; padding: 20px 40px; }
+.paper { width: min(280px,100%); padding: 0; background: none; border: 0; cursor: pointer; }
+.paper > span { aspect-ratio: 0.77; padding: 26px 22px; border: 1px solid var(--athena-chat-line); border-radius: 22px; }
+@media (max-width: 680px) {
+  .recordBody[open] { display: flex; flex-direction: column; overflow-y: auto; border-radius: 22px; }
+  .overview, .timeline { overflow: visible; padding: 16px; }
+}
+@media (hover: none) {
+  :global([data-chat-page]) .record[data-output=false] { height: auto; }
+  :global([data-chat-page]) .record[data-output=false] > .toggle { opacity: 1; }
+}

@@ -1,0 +1,75 @@
+import { Fragment } from 'react'
+import { WorkActionCard } from '../conversation/work-action-card.tsx'
+import { ConversationProgress, WorkReceipt } from '../conversation/work-receipt.tsx'
+import { ReplyContent } from '../conversation/reply-content.tsx'
+import css from './quick.module.css'
+import { Icon, type QuickPanelProps } from './quick-panel-types.tsx'
+import type { useQuickRoute } from './use-quick-route.tsx'
+import type { useQuickDetail } from './use-quick-detail.tsx'
+import type { useQuickActions } from './use-quick-actions.tsx'
+
+type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadReceipt' | 'onOpenFile' | 'work' | 'onOpenInWorkspace'>
+  & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere' | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies'>
+  & Pick<ReturnType<typeof useQuickDetail>, 'tail'>
+  & Pick<ReturnType<typeof useQuickActions>, 'draftId' | 'draft'>
+
+/** quick transcript. */
+export function renderQuickTranscript({
+  task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
+  onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
+  newSubmitting, visibleReplies
+}: Inputs) {
+  return (
+    <>
+      {task === undefined ? null : <section className={css.chatContext}>
+        {currentDetail === undefined ? null : <p>{currentDetail.task.objective}</p>}
+        <p className={css.secondary}>{task.nextText}</p>
+      </section>}
+      {messages.length === 0 && !workingHere ? <p className={css.empty}>{t(isNew ? 'quick.newWorkPrompt' : 'quick.noMessages')}</p> : null}
+      {messages.map(message => message.role === 'reply-failed'
+        ? <article key={message.id} className={css.reply}>
+          {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
+          <p className={css.notice}>{t(message.stopped ? 'messages.stopped' : 'messages.replyFailed')}</p>
+          {draftId === undefined || message !== messages.at(-1) ? null : (
+            <button type="button" className={css.secondaryButton} disabled={draft.text !== '' || busyElsewhere || state.sending}
+              onClick={() => {
+                const prompt = messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
+                if (prompt !== undefined) onDraftChange(draftId, { text: prompt.text })
+              }}>{t('messages.editRetry')}</button>
+          )}
+        </article>
+        : <Fragment key={message.id}><article className={message.role === 'user' ? `${css.reply} ${css.replyUser}` : css.reply}>
+          <span className={css.label}>{t(message.role === 'user' ? 'role.user' : message.supplemental ? 'messages.followUp' : 'role.assistant')}</span>
+          {message.role === 'assistant' ? <>
+            <ReplyContent t={t} text={message.text} />
+            {(() => {
+              if (message.turnSeq === undefined || message.supplemental) return null
+              const requestId = requestIds.get(message.turnSeq) ?? bindings.find(binding => binding.turnSeq === message.turnSeq)?.requestId
+              return requestId === undefined ? null : <WorkReceipt t={t} requestId={requestId} trace={state.turnWork?.get(message.turnSeq)}
+                onRead={onReadReceipt} onOpenFile={onOpenFile} />
+            })()}
+          </> : <p className={css.text}>{message.text}</p>}
+          {message.role !== 'assistant' ? null : (() => {
+            const outputs = currentDetail?.artifacts?.filter(file => file.messageSeq === Number(message.id)) ?? []
+            return outputs.length === 0 ? null : <section className={css.detailCard}>
+              <h3>{t('reply.outputs')}</h3>
+              <ul className={css.files}>{outputs.map(file => <li key={`${file.artifactId}:${file.versionId}`}>
+                <button type="button" onClick={() => onOpenFile(file.fileId, file.versionId)}>{file.name} · v{file.versionNumber}<Icon name="next" /></button>
+              </li>)}</ul>
+            </section>
+          })()}
+        </article>
+        {message.requestId === undefined ? null : work.index?.actions?.filter(card => card.sourceRequestId === message.requestId).map(card => (
+          <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => onOpenInWorkspace(card.taskId, false)} onOpenFile={onOpenFile} />
+        ))}
+        </Fragment>)}
+      {tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
+        <span className={css.label}>{t('role.assistant')}</span>
+        <ReplyContent t={t} text={tail} streaming />
+      </article> : (workingHere || (isNew && newSubmitting)) && !state.approvalIssue
+        && !messages.some(message => message.turnSeq === state.activeTurnSeq && visibleReplies.has(message.id)) ? <ConversationProgress t={t} writing={false}
+        pending={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pending}
+        pendingFile={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pendingFile} /> : null}
+    </>
+  )
+}

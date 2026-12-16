@@ -1,0 +1,243 @@
+.composer {
+  --composer-action-size: 36px;
+  --composer-input-min: 54px;
+  --composer-input-max: min(220px, 30vh);
+  box-sizing: border-box;
+  display: grid;
+  gap: 4px;
+  container-type: inline-size;
+  width: 100%;
+  max-width: 720px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 8px;
+  border: 1px solid var(--athena-border);
+  border-radius: var(--athena-radius-xl);
+  background: var(--athena-panel);
+  box-shadow: var(--athena-shadow-card);
+  transition: border-color var(--athena-duration-fast) var(--athena-ease);
+}
+
+.composer[data-compact='true'] {
+  --composer-action-size: 32px;
+  --composer-input-min: 40px;
+  --composer-input-max: min(130px, 25vh);
+  gap: 2px;
+  padding: 6px;
+  border-radius: var(--athena-radius-lg);
+}
+
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--athena-accent) 52%, var(--athena-border));
+}
+
+.textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--composer-input-min);
+  max-height: var(--composer-input-max);
+  field-sizing: content;
+  resize: none;
+  overflow-y: auto;
+  padding: 8px 10px 5px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--athena-text);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.composer[data-compact='true'] .textarea {
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.textarea::placeholder { color: var(--athena-muted); }
+
+.composerFoot,
+.composerTools,
+.composerSubmit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.composerTools { min-width: 0; }
+.composerSubmit { margin-inline-start: auto; flex: none; }
+
+.composerIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.composerTool,
+.assistantChoice {
+  min-height: var(--composer-action-size);
+  border: 0;
+  border-radius: var(--athena-radius-md);
+  background: transparent;
+  color: var(--athena-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.composerTool {
+  box-sizing: border-box;
+  display: inline-flex;
+  min-width: var(--composer-action-size);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.assistantControl {
+  position: relative;
+  min-width: 0;
+  max-width: 190px;
+  color: var(--athena-text-secondary);
+}
+
+.assistantControl > .composerIcon {
+  position: absolute;
+  inset: 50% 7px auto auto;
+  width: 12px;
+  height: 12px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.assistantChoice {
+  width: 100%;
+  min-width: 0;
+  appearance: none;
+  padding: 0 24px 0 8px;
+  text-overflow: ellipsis;
+}
+
+.assistantChoice option {
+  background: var(--athena-panel);
+  color: var(--athena-text);
+}
+
+.composer[data-compact='true'] .attachLabel { display: none; }
+
+@container (max-width: 340px) {
+  .attachLabel { display: none; }
+}
+
+.composerTool:disabled,
+.assistantChoice:disabled { opacity: .55; cursor: default; }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.resourceDrafts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: min(110px, 20vh);
+  overflow-y: auto;
+  padding: 3px 3px 1px;
+}
+
+.resourceDraft {
+  box-sizing: border-box;
+  display: flex;
+  max-width: min(100%, 240px);
+  align-items: center;
+  gap: 7px;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--athena-border-subtle);
+  border-radius: var(--athena-radius-md);
+  background: var(--athena-hover);
+  color: var(--athena-text-secondary);
+}
+
+.resourceDraft > .composerIcon { color: var(--athena-accent); }
+.resourceDraft span { display: grid; min-width: 0; gap: 1px; }
+.resourceDraft strong { overflow: hidden; color: var(--athena-text); font-size: 11px; line-height: 15px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.resourceDraft small { overflow: hidden; color: var(--athena-muted); font-size: 10px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.resourceDraft button {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--athena-radius-sm);
+  background: transparent;
+  color: var(--athena-text-secondary);
+  cursor: pointer;
+}
+
+.resourceDraft button .composerIcon { width: 13px; height: 13px; }
+
+.resourceNext {
+  margin: 0 10px;
+  color: var(--athena-warning);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.send,
+.stop {
+  display: grid;
+  width: var(--composer-action-size);
+  height: var(--composer-action-size);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  cursor: pointer;
+}
+
+.send {
+  background: var(--athena-accent);
+  color: var(--athena-on-accent);
+}
+
+.send .composerIcon { width: 18px; height: 18px; }
+
+.send:disabled {
+  background: var(--athena-hover);
+  color: var(--athena-muted);
+  cursor: default;
+}
+
+.stop {
+  background: var(--athena-raised);
+  color: var(--athena-text-secondary);
+}
+
+.composer :is(button, summary, select):focus-visible {
+  outline: none;
+  box-shadow: var(--athena-focus-ring);
+}
+
+@media (hover: hover) {
+  .composerTool:hover:not(:disabled),
+  .assistantChoice:hover:not(:disabled),
+  .resourceDraft button:hover:not(:disabled),
+  .stop:hover {
+    background: var(--athena-hover);
+    color: var(--athena-text);
+  }
+
+  .send:hover:not(:disabled) { background: var(--athena-accent-strong); }
+}
+

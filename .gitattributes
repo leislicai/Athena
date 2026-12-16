@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.patch -text -diff
+*.png binary
+*.jpg binary
+*.woff2 binary
+# Markdown hard breaks and CSS boundaries are intentional.
+*.md whitespace=-blank-at-eol
+client/**/styles/**/*.css whitespace=-blank-at-eof
+vendor/dsh-meow-memory/** whitespace=-blank-at-eof

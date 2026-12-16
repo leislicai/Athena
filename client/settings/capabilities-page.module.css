@@ -1,0 +1,37 @@
+.partial { font-size: 13px; color: var(--athena-text-secondary); margin: -8px 0 14px; }
+.partial button { margin-inline-start: 8px; padding: 4px 10px; }
+.excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--athena-text-secondary);
+}
+.skillForm, .versionBody, .sourceForm { display: flex; flex-direction: column; gap: 14px; }
+.skillForm[hidden], .versionBody[hidden] { display: none; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--athena-text-secondary); font-size: 13px; }
+.contentField textarea, .versionContent { resize: vertical; min-height: 170px; height: clamp(180px, 32dvh, 460px); }
+.detail :is(input, textarea):read-only, .schemaBody {
+  border-color: transparent;
+  background: var(--athena-chat-hover);
+  color: var(--athena-text);
+}
+.schemaBody { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin: 0; border-radius: var(--athena-radius-md); font-size: 13px; }
+.sourceDialog[role=dialog] {
+  display: flex;
+  flex-direction: column;
+  width: min(900px, 100%);
+  gap: 16px;
+}
+.sourceDialog > * { flex: none; }
+.sourceGrid { align-items: start; gap: 18px; }
+.sourceGrid aside > div { display: grid; gap: 6px; }
+.sourceGrid aside > div > button { display: grid; text-align: start; border-radius: var(--athena-radius-md); }
+.sourceGrid aside button[aria-pressed=true] { background: var(--athena-choice); }
+.sourceForm { min-width: 0; }
+.sourceForm textarea { resize: vertical; }
+@media (max-width: 720px) {
+  .sourceGrid { grid-template-columns: minmax(0, 1fr); }
+}

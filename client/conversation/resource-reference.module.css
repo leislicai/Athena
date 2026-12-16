@@ -1,0 +1,78 @@
+.reference {
+  display: flex;
+  width: min(100%, 520px);
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--athena-border, #e8e3ec);
+  border-radius: 10px;
+  background: var(--athena-panel, #fbfafc);
+  color: var(--athena-text, #39343d);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.reference:hover {
+  border-color: var(--athena-border-strong, #d8cde4);
+  background: var(--athena-hover, #f8f5fa);
+}
+
+.fileMark {
+  display: grid;
+  width: 29px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--athena-border, #e8e1ed);
+  border-radius: 6px;
+  background: var(--athena-accent-soft, #f2edf6);
+  color: var(--athena-accent, #745d89);
+  font-size: 11px;
+}
+
+.content {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 5px;
+}
+
+.heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.heading strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version {
+  flex: 0 0 auto;
+  color: var(--athena-muted, #817987);
+  font-size: 10px;
+}
+
+.excerpt {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--athena-muted, #77717b);
+  font-size: 11px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.open {
+  margin-top: 2px;
+  color: var(--athena-muted, #92869d);
+  font-size: 12px;
+}

@@ -1,0 +1,62 @@
+.reply {
+  min-width: 0;
+  color: var(--athena-text);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.reply > div { color: inherit; font: inherit; }
+.reply :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 5px; font-size: 1em; line-height: 1.5; font-weight: 650; }
+.reply h1 { font-size: 1.18em; }
+.reply h2 { font-size: 1.1em; }
+.reply :is(p, ul, ol) { margin-block: 7px; }
+.reply > div > :first-child { margin-block-start: 0; }
+.reply > div > :last-child { margin-block-end: 0; }
+.reply th,
+.reply td { white-space: normal; }
+.reply img { max-width: 100%; }
+
+.chart {
+  min-width: 0;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--athena-border);
+  border-radius: var(--athena-radius-md);
+  background: var(--athena-canvas);
+}
+.chart figcaption { font-weight: 650; }
+.chart .bars { display: grid; gap: 7px; margin: 8px 0 0; padding: 0; list-style: none; }
+.barLabel, .endpoints { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; line-height: 1.5; }
+.barLabel strong { flex: none; font-variant-numeric: tabular-nums; }
+.track { position: relative; height: 5px; margin-top: 3px; border-radius: 3px; background: var(--athena-raised); }
+.bar { position: absolute; inset-block: 0; border-radius: inherit; background: var(--athena-accent); }
+.line { display: block; width: 100%; max-height: 160px; }
+.line polyline { fill: none; stroke: var(--athena-accent); stroke-width: 2; stroke-linejoin: round; }
+.line circle { fill: var(--athena-accent); }
+.axis { stroke: var(--athena-border-strong); }
+.endpoints { color: var(--athena-text-secondary); }
+.endpoints :last-child:not(:only-child) { text-align: end; }
+.chartData { margin-top: 8px; font-size: 11px; }
+.chartData summary { cursor: pointer; color: var(--athena-accent-text); }
+.chartData table { width: 100%; }
+.chartData :is(th, td) { text-align: start; }
+.chartData tr > :last-child { text-align: end; }
+.chartNotice { color: var(--athena-text-secondary); }
+
+:global([data-chat-page]) .reply {
+  background: var(--athena-incoming);
+  border-radius: 22px;
+  padding: 11px 16px;
+  max-width: 100%;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 22px;
+  overflow-x: auto;
+}
+:global([data-chat-page]) .reply :is(p, ul, ol) { line-height: inherit; font-size: inherit; margin-block: 10px; }
+:global([data-chat-page]) .reply > div > :first-child { margin-top: 0; }
+:global([data-chat-page]) .reply > div > :last-child { margin-bottom: 0; }
+:global([data-chat-page]) .reply > div:only-child { margin: 0; }

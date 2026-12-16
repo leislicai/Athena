@@ -1,0 +1,66 @@
+/* Approval banner pinned under the top bar; visible in every view. */
+
+.card {
+  max-height: 42vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 22px;
+  background: var(--athena-warning-soft, #fbf7e8);
+  border-bottom: 1px solid var(--athena-warning, #ece3c5);
+  color: var(--athena-text-secondary, #4a4550);
+  font-size: 13px;
+}
+
+.head {
+  flex-wrap: wrap;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.title {
+  font-weight: 500;
+}
+
+.scope {
+  color: var(--athena-accent, #8a6ea4);
+  font-size: 11px;
+}
+
+.reason {
+  flex: 1 1 320px;
+  margin: 0;
+  color: var(--athena-text-secondary, #6c6376);
+  line-height: 1.6;
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.allow,
+.reject {
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.allow {
+  background: var(--athena-accent, #766293);
+  color: var(--athena-on-accent, #fff);
+}
+
+.reject {
+  background: var(--athena-canvas, #f2f1f2);
+  color: var(--athena-text-secondary, #6c6376);
+}

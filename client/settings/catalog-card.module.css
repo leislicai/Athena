@@ -1,0 +1,26 @@
+.card { position: relative; flex: none; min-width: 0; }
+.select {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  gap: 4px;
+  padding: 12px 14px;
+  font-size: 14px;
+  text-align: start;
+  border-radius: var(--athena-radius-lg);
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.card:has(.trigger) .select { padding-right: 40px; }
+.card .trigger { position: absolute; top: 8px; right: 6px; }
+.select:enabled:hover { background: var(--athena-chat-hover); }
+.select[aria-current=true] { background: var(--athena-choice); }
+.select[aria-current=true] small { color: var(--athena-text-secondary); }
+.select > :last-child { align-self: flex-start; }
+.more { width: 30px; height: 30px; background: transparent; padding: 0; color: var(--athena-text-secondary); }
+.more:is(:enabled:hover, [aria-expanded=true]) { background: var(--athena-panel); color: var(--athena-text); }
+.menu[role=menu] { background: var(--athena-panel); border-radius: 14px; box-shadow: var(--athena-shadow-popover); }
+.dialog > p { margin-block: 12px 22px; }
+.danger { color: var(--athena-danger); }
+.danger:enabled:hover { background: var(--athena-danger-soft); }

@@ -1,0 +1,118 @@
+import { chatExcerpts, containsChatText } from '../../service/work/chat-search.ts'
+import { expect, it } from 'vitest'
+import { openWorkDatabase } from '../../service/work/schema.ts'
+import { WorkStore } from '../../service/work/store.ts'
+
+it('keeps side chat history and work indexes separate while surfacing receipts in its own main chat', async () => {
+  const db = await openWorkDatabase(':memory:')
+  try {
+    const store = new WorkStore(db)
+    store.addSideSession('main', 'a', 'session-a')
+    store.addSideSession('main', 'b', 'session-b')
+    expect(store.sideSession('other', 'a')).toBeUndefined()
+    expect(store.conversation('main').sideChats).toHaveLength(0)
+    expect(store.conversationIds('main')).toEqual(['main'])
+    store.nameSideChat('session-a', '  青岚   排版  ')
+    store.nameSideChat('session-a', '第二条消息不会改名')
+    store.nameSideChat('session-b', '海棠')
+    const task = store.createTask({ title: '排版', objective: '清单', sessionId: 'session-a', complex: false })
+    store.upsertBinding({ sessionId: 'session-a', requestId: 'r', taskId: task.task_id, origin: 'human', userSeq: 9 })
+    expect(store.conversationIds('other')).toEqual(['other'])
+    expect(store.conversationIds('main').sort()).toEqual(['main', 'session-a', 'session-b'])
+    const main = store.conversation('main')
+    expect(main.bindings).toEqual([])
+    expect(main.tasks).toEqual([])
+    expect(main.sideChats?.find(item => item.id === 'a')).toMatchObject({ title: '青岚 排版', tasks: [{ title: '排版' }] })
+    expect(store.conversation('other').sideChats).toEqual([])
+    expect(store.conversation('session-b').tasks).toEqual([])
+    expect(store.conversation('session-a').bindings[0]?.requestId).toBe('r')
+    expect(store.mainFor('session-b')).toBe('main')
+  } finally { db.close() }
+})
+
+it('finds literal text across Chinese blocks and excludes private context, tools and drafts', () => {
+  const events = [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '请补上排版日期。' }] } },
+    { type: 'user/message', data: { source: { kind: 'plugin:athena-context' }, content: [{ type: 'text', text: '私有上下文' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '交付文' }, { type: 'text', text: '件 V2' }, { type: 'thinking', text: '推理' }] } } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '调用中' }, { type: 'tool-call', arguments: '工具参数' }] } } },
+    { type: 'tool/result', data: { message: { content: [{ type: 'text', text: '工具结果' }] } } },
+  ] as unknown as Parameters<typeof containsChatText>[0]
+  expect(chatExcerpts(events, '排版日期').map(line => [line.role, line.body])).toMatchInlineSnapshot(`
+    [
+      [
+        "user",
+        "请补上排版日期。",
+      ],
+      [
+        "assistant",
+        "交付文件 V2",
+      ],
+    ]
+  `)
+  expect(containsChatText(events, '排版日期')).toBe(true)
+  expect(containsChatText(events, '文件  v2')).toBe(true)
+  for (const term of ['私有上下文', '推理', '调用中', '工具参数', '工具结果', '']) {
+    expect(containsChatText(events, term)).toBe(false)
+    expect(chatExcerpts(events, term)).toEqual([])
+  }
+})
+
+it('scopes shared work to one personal tree, keeping discussion and message numbers local', async () => {
+  const db = await openWorkDatabase(':memory:')
+  try {
+    const store = new WorkStore(db)
+    store.addSideSession('root', 'a', 'first')
+    store.addSideSession('root', 'b', 'second')
+    store.addSideSession('foreign', 'c', 'unrelated')
+    const visit = store.createTask({ sessionId: 'first', title: '整理莲湖拜访待办', objective: '回访', complex: true, awaitingStart: true })
+    const other = store.createTask({ sessionId: 'unrelated', title: visit.title, objective: '外部项目', complex: false })
+    for (const session of ['root', 'first', 'second']) expect(store.personalTasks(session).map(t => t.task_id)).toEqual([visit.task_id])
+    store.beginDiscussion('second', 'discussion')
+    store.discussTask('second', 'discussion', other)
+    expect(store.discussionTasks('second')).toEqual([])
+    store.discussTask('second', 'discussion', visit)
+    expect(store.discussionTasks('second')).toEqual([visit.task_id])
+    expect(store.discussionTasks('root')).toEqual([])
+    expect(() => store.startExecution({ taskId: visit.task_id, sessionId: 'unrelated' })).toThrow()
+    const draft = store.createPlan(visit.task_id, '核对', [{ title: '先回访' }], 12, undefined, 'second')
+    const next = store.revisePlan(draft.plan_id, draft.version, '核对名单', [{ title: '再回访' }])
+    expect(store.planSession(next.plan_id)).toBe('second')
+    expect(store.conversation('first').plans).toEqual([])
+    expect(store.conversation('second').plans).toHaveLength(2)
+    expect(store.task(visit.task_id)?.session_id).toBe('first')
+  } finally { db.close() }
+})
+
+it('removes only the side chat from discovery while preserving its independently recorded work and outcome', async () => {
+  const db = await openWorkDatabase(':memory:')
+  try {
+    const store = new WorkStore(db)
+    store.addSideSession('root', 'a', 'first')
+    store.nameSideChat('first', '莲湖')
+    const task = store.createTask({ sessionId: 'first', title: '拜访', objective: '回访', complex: false })
+    const execution = store.startExecution({ taskId: task.task_id, sessionId: 'first' })
+    const change = (action: 'rename' | 'archive' | 'restore' | 'delete', title?: string) =>
+      store.changeSideChat('root', { action, id: 'a', ...(title === undefined ? {} : { title }) })
+    expect(() => store.changeSideChat('root', { action: 'delete', id: 'root' })).toThrow()
+    expect(() => store.changeSideChat('other', { action: 'delete', id: 'a' })).toThrow()
+    expect(() => change('delete')).toThrow()
+    expect(() => change('rename', '  ')).toThrow()
+    expect(() => change('rename', 'a'.repeat(81))).toThrow()
+    change('rename', ' 莲湖  回访 ')
+    change('archive')
+    expect(store.conversation('root').sideChats?.[0]).toMatchObject({ title: '莲湖 回访', archived: true })
+    expect(store.conversationIds('root')).toContain('first')
+    change('restore')
+    expect(store.conversation('root').sideChats?.[0]?.archived).toBeFalsy()
+    store.finalizeResult(execution.execution_id, { messageSeq: 12, report: { status: 'done', summary: '名单已完成' } })
+    change('delete')
+    expect(store.conversationIds('root')).toEqual(['root'])
+    expect(store.conversation('root').sideChats).toEqual([])
+    expect(store.personalTasks('root')[0]?.task_id).toBe(task.task_id)
+    expect(store.detail(task).results[0]?.report.summary).toBe('名单已完成')
+    expect(store.deliverySession(task)).toBe('root')
+    expect(store.personalTasks('first')).toEqual([])
+    expect(() => change('restore')).toThrow()
+  } finally { db.close() }
+})

@@ -1,0 +1,90 @@
+/* Only the mounted Athena frame owns the viewport. Keep wheel gestures and
+   focus navigation inside its scrollable panes, including on macOS. */
+:global(html):has(.app),
+:global(body):has(.app),
+:global(#root):has(.app) {
+  overflow: clip;
+  overscroll-behavior-y: none;
+}
+
+.app {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+  overflow: clip;
+  background: var(--athena-chat-ground);
+  color: var(--athena-text, #303033);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 14px;
+}
+
+/* Desktop window controls: the preload marks <html> with the platform, so only
+   Electron reserves the native strip. A browser sets none of these attributes
+   and keeps the previous layout. The strip is the window drag region; content
+   starts below it, so buttons and inputs never sit inside a drag surface. */
+:global(html[data-platform='darwin']) .app {
+  padding-top: 48px;
+}
+
+:global(html[data-platform='darwin']) .app::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
+  -webkit-app-region: drag;
+}
+
+:global(html[data-platform='darwin'][data-fullscreen]) .app {
+  padding-top: 0;
+}
+
+:global(html[data-platform='darwin'][data-fullscreen]) .app::before {
+  display: none;
+}
+
+:global(html[data-windows-titlebar]) .app {
+  padding-top: var(--dsh-windows-titlebar-height, 40px);
+}
+
+:global(html[data-windows-titlebar]) .app::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--dsh-windows-titlebar-height, 40px);
+  -webkit-app-region: drag;
+}
+
+:global(html[data-windows-titlebar][data-fullscreen]) .app {
+  padding-top: 0;
+}
+
+:global(html[data-windows-titlebar][data-fullscreen]) .app::before {
+  display: none;
+}
+
+.app button,
+.app textarea,
+.app input,
+.app a {
+  -webkit-app-region: no-drag;
+}
+
+/* Quick presentation drops the navigation column; the same window and stores stay. */
+.app[data-mode='quick'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sidebar {
+  --rail-width: 72px;
+  --sidebar-selected: var(--athena-choice);
+  --sidebar-ink: var(--athena-choice-ink);
+  --sidebar-marker: var(--athena-marker);
+  display: flex;
+  min-height: 0;
+  color: var(--athena-text);
+  background: var(--athena-chat-ground);
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: athena-client
+      name: '@deepseek-ai/dsh-athena-client'

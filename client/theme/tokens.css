@@ -1,0 +1,194 @@
+/** Athena palettes, shared geometry and interaction tokens. */
+
+body {
+  /* Surfaces. The steps are deliberately wider than a subtle ramp: the shell
+     paints canvas under a panel sidebar, and a 6-value difference reads as one
+     flat sheet at window scale. */
+  --athena-canvas: #101012;
+  --athena-panel: #191a1e;
+  --athena-raised: #24262c;
+  --athena-sunken: #0b0b0d;
+  --athena-input: #202228;
+  --athena-overlay: rgb(22 23 26 / 84%);
+  --athena-scrim: rgb(0 0 0 / 60%);
+
+  /* Borders */
+  --athena-border: rgb(255 255 255 / 10%);
+  --athena-border-strong: rgb(255 255 255 / 17%);
+  --athena-border-subtle: rgb(255 255 255 / 6%);
+
+  /* Text. `muted` and `faint` stay above 4.5:1 on canvas; below that they are
+     for decorative labels only. */
+  --athena-text: #f2f3f6;
+  --athena-text-secondary: #c3c7ce;
+  --athena-muted: #949aa4;
+  --athena-faint: #757b85;
+
+  /* Brand: Athena's violet. */
+  --athena-accent: #a98bd8;
+  --athena-accent-strong: #c3aae8;
+  --athena-accent-soft: rgb(169 139 216 / 18%);
+  --athena-accent-text: #e2d8f5;
+  /* Text placed on an accent or danger fill. */
+  --athena-on-accent: #16131c;
+
+  /* Status. The `-soft` fills are 14% washes, so status text sits on them
+     without a second, darker ink. */
+  --athena-danger: #ff9a9a;
+  --athena-danger-soft: rgb(242 90 90 / 16%);
+  --athena-success: #7fdfa8;
+  --athena-success-soft: rgb(78 209 126 / 16%);
+  --athena-warning: #f7c069;
+  --athena-warning-soft: rgb(247 173 49 / 16%);
+
+  /* Interaction */
+  --athena-hover: rgb(255 255 255 / 6%);
+  --athena-active: rgb(255 255 255 / 10%);
+  --athena-selected: rgb(169 139 216 / 18%);
+
+  /* Effects */
+  --athena-shadow-card: 0 1px 2px rgb(0 0 0 / 40%);
+  --athena-shadow-popover: 0 16px 40px rgb(0 0 0 / 55%);
+  --athena-shadow-dialog: 0 28px 72px rgb(0 0 0 / 65%);
+  --athena-shadow-quick: 0 24px 60px rgb(0 0 0 / 60%), 0 0 0 1px rgb(255 255 255 / 8%);
+  --athena-glow: 0 0 32px rgb(169 139 216 / 22%);
+  --athena-focus-ring: 0 0 0 2px rgb(169 139 216 / 26%);
+
+  /* Shape and rhythm */
+  --athena-radius-sm: 8px;
+  --athena-radius-md: 12px;
+  --athena-radius-lg: 16px;
+  --athena-radius-xl: 22px;
+  --athena-radius-pill: 999px;
+  --athena-space-1: 4px;
+  --athena-space-2: 8px;
+  --athena-space-3: 12px;
+  --athena-space-4: 16px;
+  --athena-space-5: 24px;
+  --athena-space-6: 32px;
+
+  /* Motion */
+  --athena-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --athena-duration-fast: 120ms;
+  --athena-duration: 180ms;
+  --athena-duration-slow: 260ms;
+  /* Shared tooltips render in a portal outside the Athena shell. */
+  --dsw-radius-sm: var(--athena-radius-sm);
+  --ds-ease-in-out: var(--athena-ease);
+
+  /* The window itself is dark; keep native chrome (scrollbars, selects) in step. */
+  color-scheme: dark;
+}
+
+/*
+ * The Desktop window already runs `vibrancy: 'sidebar'` over a transparent
+ * frame. The boot theme paints `body` opaque before any plugin starts, which
+ * hides that material; clearing it in quick mode lets the quick sheet's own
+ * translucent background pick the vibrancy up. Workspace keeps its solid
+ * canvas so long reading surfaces never shimmer.
+ */
+/*
+ * Quick mode. The 48px macOS drag strip is part of the frame, so the sheet
+ * paints the whole frame rather than the content area alone; leaving the strip
+ * transparent showed the desktop through the title bar. The window material
+ * still supplies the blur underneath the translucent fill.
+ */
+html[data-platform='darwin'] [data-mode='quick'] {
+  background-color: var(--athena-overlay);
+  backdrop-filter: blur(30px) saturate(1.2);
+}
+
+html[data-platform='darwin'] [data-mode='quick'] > * {
+  background-color: transparent;
+}
+
+/*
+ * The boot theme colors `body` inline before any plugin runs, using the
+ * platform light/dark default. Athena owns its own canvas, so settle the page
+ * ground on the Athena canvas instead of the platform one; otherwise a light
+ * desktop leaves a light strip wherever the frame does not paint.
+ */
+body {
+  background-color: var(--athena-canvas);
+}
+
+/*
+ * Brand mark. The sphere's own gradient is unchanged; the halo and rim carry
+ * the legibility the light palette got for free. The sphere's outer stop
+ * (`#293244`) sits close to the dark canvas, so the rim is stronger here.
+ */
+.athena-brand {
+  flex: none;
+  overflow: visible;
+}
+
+.athena-brand-glow {
+  opacity: 1;
+}
+
+.athena-brand-rim {
+  stroke-opacity: 0.55;
+}
+
+
+/* Light palette uses the same component and native-control tokens. */
+html[data-athena-theme='light'] body {
+  --athena-canvas: #f7f7f5;
+  --athena-panel: #ffffff;
+  --athena-raised: #f1f0f3;
+  --athena-sunken: #ecebef;
+  --athena-input: #faf9fc;
+  --athena-overlay: rgb(255 255 255 / 90%);
+  --athena-scrim: rgb(27 22 38 / 30%);
+  --athena-border: rgb(48 40 64 / 12%);
+  --athena-border-strong: rgb(48 40 64 / 22%);
+  --athena-border-subtle: rgb(48 40 64 / 7%);
+  --athena-text: #303033;
+  --athena-text-secondary: #55505d;
+  --athena-muted: #716a7c;
+  --athena-faint: #8c8597;
+  --athena-accent: #77589e;
+  --athena-accent-strong: #5c3e82;
+  --athena-accent-soft: rgb(119 88 158 / 10%);
+  --athena-accent-text: #614480;
+  --athena-on-accent: #ffffff;
+  --athena-danger: #b43547;
+  --athena-danger-soft: rgb(180 53 71 / 9%);
+  --athena-success: #26784c;
+  --athena-success-soft: rgb(38 120 76 / 9%);
+  --athena-warning: #966018;
+  --athena-warning-soft: rgb(150 96 24 / 10%);
+  --athena-hover: rgb(65 43 87 / 5%);
+  --athena-active: rgb(65 43 87 / 9%);
+  --athena-selected: rgb(119 88 158 / 12%);
+  --athena-shadow-card: 0 1px 3px rgb(35 25 48 / 6%);
+  --athena-shadow-popover: 0 12px 32px rgb(35 25 48 / 13%);
+  --athena-shadow-dialog: 0 24px 64px rgb(35 25 48 / 20%);
+  --athena-shadow-quick: 0 18px 50px rgb(35 25 48 / 16%), 0 0 0 1px rgb(35 25 48 / 7%);
+  --athena-glow: 0 0 26px rgb(119 88 158 / 14%);
+  --athena-focus-ring: 0 0 0 2px rgb(119 88 158 / 25%);
+  color-scheme: light;
+}
+html[data-athena-theme='light'] .athena-brand-glow { opacity: .45; }
+html[data-athena-theme='light'] .athena-brand-rim { stroke-opacity: .25; }
+
+/* Conversation colors are shared by the rail, incoming and outgoing messages, and floating controls. */
+body {
+  --athena-chat-ground: #17181a;
+  --athena-choice: color-mix(in srgb, var(--athena-outgoing) 54%, var(--athena-chat-ground));
+  --athena-choice-ink: color-mix(in srgb, var(--athena-text) 62%, #3887e6);
+  --athena-marker: color-mix(in srgb, var(--athena-text) 28%, #438eea);
+  --athena-chat-line: rgb(255 255 255 / 12%);
+  --athena-chat-hover: #27292d;
+  --athena-incoming: #2b2d31;
+  --athena-outgoing: #284a70;
+  --athena-float: 0 2px 12px rgb(0 0 0 / 26%), 0 1px 3px rgb(0 0 0 / 15%);
+}
+html[data-athena-theme='light'] body {
+  --athena-chat-ground: #fbfbfb;
+  --athena-chat-line: rgb(0 0 0 / 10%);
+  --athena-chat-hover: #f2f3f5;
+  --athena-incoming: #e9eaec;
+  --athena-outgoing: #bfdbfc;
+  --athena-float: 0 2px 12px rgb(17 23 31 / 9%), 0 1px 4px rgb(17 23 31 / 5%);
+}

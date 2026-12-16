@@ -1,0 +1,9 @@
+.dialog[role=dialog] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: min(580px, 100%); }
+.version, .index { color: var(--athena-muted); font-size: 12px; }
+.field, .stepFields, .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.field textarea { resize: vertical; }
+.steps { padding: 0; margin: 0; list-style: none; gap: 14px; }
+.step { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: start; gap: 6px; }
+.index { line-height: 36px; }
+.remove { width: 32px; height: 32px; padding: 0; background: transparent; }
+.remove:enabled:hover { color: var(--athena-danger); background: var(--athena-danger-soft); }

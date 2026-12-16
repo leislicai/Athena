@@ -1,0 +1,4 @@
+@import "./styles/shell/frame.css";
+@import "./styles/shell/navigation.css";
+@import "./styles/shell/workspace.css";
+@import "./styles/shell/overlays.css";

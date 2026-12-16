@@ -1,0 +1,165 @@
+{
+  "extends": "../.././vendor/deepseek-harness/tsconfig.base.client.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "declarationMap": false,
+    "rootDir": "../..",
+    "types": [
+      "client-build-environment",
+      "client-assets",
+      "node"
+    ],
+    "paths": {
+      "@athena/contracts": [
+        "../.././contracts/types.ts"
+      ],
+      "react": [
+        "../.././vendor/deepseek-harness/node_modules/@types/react/index.d.ts"
+      ],
+      "react/*": [
+        "../.././vendor/deepseek-harness/node_modules/@types/react/*"
+      ],
+      "react-dom": [
+        "../.././vendor/deepseek-harness/node_modules/@types/react-dom/index.d.ts"
+      ],
+      "@athena/platform/agent": [
+        "../.././vendor/deepseek-harness/packages/core/agent/lib/types/index.d.ts"
+      ],
+      "@athena/platform/agent/types": [
+        "../.././vendor/deepseek-harness/packages/core/agent/lib/types/types.d.ts"
+      ],
+      "@athena/platform/api-remotes/client": [
+        "../.././vendor/deepseek-harness/packages/api/remotes/lib/types/client/index.d.ts"
+      ],
+      "@athena/platform/api-session-controller/client": [
+        "../.././vendor/deepseek-harness/packages/api/session-controller/lib/types/client/index.d.ts"
+      ],
+      "@athena/platform/api-session-controller/types": [
+        "../.././vendor/deepseek-harness/packages/api/session-controller/lib/types/types.d.ts"
+      ],
+      "@athena/platform/brand": [
+        "../.././vendor/deepseek-harness/packages/util/brand/lib/types/index.d.ts"
+      ],
+      "@athena/platform/client-ui-primitives": [
+        "../.././vendor/deepseek-harness/packages/client/ui-primitives/lib/types/index.d.ts"
+      ],
+      "@athena/platform/client-ui-schedule/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-schedule/lib/types/client/index.d.ts"
+      ],
+      "@athena/platform/client-ui-slots": [
+        "../.././vendor/deepseek-harness/packages/client/ui-slots/lib/types/index.d.ts"
+      ],
+      "@athena/platform/cordis": [
+        "../.././vendor/deepseek-harness/vendor/cordis/lib/types/index.d.ts"
+      ],
+      "@athena/platform/credentials": [
+        "../.././vendor/deepseek-harness/packages/credentials/credentials/lib/types/index.d.ts"
+      ],
+      "@athena/platform/llm": [
+        "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/index.d.ts"
+      ],
+      "@athena/platform/llm/types": [
+        "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/types.d.ts"
+      ],
+      "@athena/platform/session": [
+        "../.././vendor/deepseek-harness/packages/core/session/lib/types/index.d.ts"
+      ],
+      "@athena/platform/session/types": [
+        "../.././vendor/deepseek-harness/packages/core/session/lib/types/types.d.ts"
+      ],
+      "@athena/platform/timeout": [
+        "../.././vendor/deepseek-harness/packages/util/timeout/lib/types/index.d.ts"
+      ],
+      "@athena/platform/tools": [
+        "../.././vendor/deepseek-harness/packages/core/tools/lib/types/index.d.ts"
+      ],
+      "@athena/platform/typert-protocol": [
+        "../.././vendor/deepseek-harness/packages/typert/protocol/lib/types/index.d.ts"
+      ],
+      "@athena/platform/util-values": [
+        "../.././vendor/deepseek-harness/packages/util/values/lib/types/index.d.ts"
+      ],
+      "@athena/platform/client-ui-layout/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-layout/lib/types/client/index.d.ts"
+      ],
+      "@athena/platform/client-ui-settings-models/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-settings-models/lib/types/client/index.d.ts"
+      ],
+      "@athena/platform/client-ui-settings/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-settings/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-athena-app-api/types": [
+        "../.././contracts/types.ts"
+      ],
+      "@deepseek-ai/dsh-agent": [
+        "../.././vendor/deepseek-harness/packages/core/agent/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-agent/types": [
+        "../.././vendor/deepseek-harness/packages/core/agent/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-api-remotes/client": [
+        "../.././vendor/deepseek-harness/packages/api/remotes/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-api-session-controller/client": [
+        "../.././vendor/deepseek-harness/packages/api/session-controller/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-api-session-controller/types": [
+        "../.././vendor/deepseek-harness/packages/api/session-controller/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-brand": [
+        "../.././vendor/deepseek-harness/packages/util/brand/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-layout/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-layout/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-primitives": [
+        "../.././vendor/deepseek-harness/packages/client/ui-primitives/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-schedule/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-schedule/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings-models/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-settings-models/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-settings/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-settings/lib/types/client/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-slots": [
+        "../.././vendor/deepseek-harness/packages/client/ui-slots/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/cordis": [
+        "../.././vendor/deepseek-harness/vendor/cordis/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-credentials": [
+        "../.././vendor/deepseek-harness/packages/credentials/credentials/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm": [
+        "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-llm/types": [
+        "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-session": [
+        "../.././vendor/deepseek-harness/packages/core/session/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-session/types": [
+        "../.././vendor/deepseek-harness/packages/core/session/lib/types/types.d.ts"
+      ],
+      "@deepseek-ai/dsh-timeout": [
+        "../.././vendor/deepseek-harness/packages/util/timeout/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-tools": [
+        "../.././vendor/deepseek-harness/packages/core/tools/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-typert-protocol": [
+        "../.././vendor/deepseek-harness/packages/typert/protocol/lib/types/index.d.ts"
+      ],
+      "@deepseek-ai/dsh-util-values": [
+        "../.././vendor/deepseek-harness/packages/util/values/lib/types/index.d.ts"
+      ]
+    }
+  }
+}

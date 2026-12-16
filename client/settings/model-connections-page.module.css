@@ -1,0 +1,22 @@
+.field { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 14px; }
+.field > span:first-child { color: var(--athena-text-secondary); font-size: 13px; }
+.field small { grid-column: 2 / -1; }
+.field code { font-size: 13px; overflow-wrap: anywhere; }
+.wrap { min-width: 0; overflow-wrap: anywhere; }
+.check, .model, .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.check { justify-content: space-between; padding-block: 6px; font-size: 13px; }
+.model { padding-block: 12px; }
+.model > span { flex: 1 1 150px; }
+.model small, .check small { display: block; }
+.models { border-top: 1px solid var(--athena-chat-line); padding-top: 20px; }
+.models > h3 { margin-bottom: 10px; font-size: 15px; }
+.tags small { background: var(--athena-choice); color: var(--athena-choice-ink); border-radius: var(--athena-radius-pill); padding: 3px 10px; }
+.editor, .dialog form, .dialog[role=dialog] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.dialog[role=dialog] { width: min(520px, 100%); }
+.editor label, .dialog label { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); font-size: 13px; }
+.candidates { min-width: 0; border: 1px solid var(--athena-chat-line); border-radius: var(--athena-radius-md); max-height: 180px; overflow: auto; }
+.dialog label.choice { display: flex; gap: 8px; padding-block: 5px; }
+@container (max-width: 540px) {
+  .field { grid-template-columns: minmax(0, 1fr) auto; }
+  .field > span:first-child, .field small { grid-column: 1 / -1; }
+}

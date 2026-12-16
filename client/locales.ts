@@ -1,0 +1,68 @@
+import * as assistants from './locales/assistants.ts'
+import * as workspace from './locales/workspace.ts'
+import * as connections from './locales/connections.ts'
+import * as conversation from './locales/conversation.ts'
+import * as work from './locales/work.ts'
+import * as goals from './locales/goals.ts'
+import * as library from './locales/library.ts'
+import * as activity from './locales/activity.ts'
+import * as memory from './locales/memory.ts'
+/** `athena` namespace dictionaries: the Athena root page's copy. */
+
+import type {} from '@athena/platform/client-ui-slots'
+
+/** Dictionary namespace owned by this plugin. */
+export const NS = 'athena'
+
+/** Simplified Chinese dictionary — the key-set source of truth. */
+export const zh = {
+  ...assistants.zh,
+  ...workspace.zh,
+  ...connections.zh,
+  ...conversation.zh,
+  ...work.zh,
+  ...goals.zh,
+  ...library.zh,
+  ...activity.zh,
+  ...memory.zh,
+} as const
+
+/** Dictionary key union for this namespace. */
+export type AthenaKey = keyof typeof zh
+
+/** Minimal English dictionary matching the key set above. */
+export const en: Record<AthenaKey, string> = {
+  ...assistants.en,
+  ...workspace.en,
+  ...connections.en,
+  ...conversation.en,
+  ...work.en,
+  ...goals.en,
+  ...library.en,
+  ...activity.en,
+  ...memory.en,
+}
+
+/** Short business wording for one observed event kind. */
+const KIND_KEYS: Readonly<Record<string, AthenaKey>> = {
+  'user-message': 'activity.userMessage',
+  'assistant-message': 'activity.assistantMessage',
+  'turn-start': 'activity.turnStart',
+  'turn-end': 'activity.turnEnd',
+}
+
+/**
+ * @param kind - backend event kind, treated as an opaque value.
+ * @param t - dictionary binding for this namespace.
+ * @returns the localized activity sentence.
+ */
+export function kindLabel(kind: string, t: (key: AthenaKey) => string): string {
+  return t(KIND_KEYS[kind] ?? 'activity.unknown')
+}
+
+declare module '@athena/platform/client-ui-slots' {
+  interface LocaleNamespaceMap {
+    /** Athena root-page copy. */
+    'athena': AthenaKey
+  }
+}

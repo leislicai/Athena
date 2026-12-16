@@ -1,0 +1,5 @@
+- insert:
+    - id: athena-memory
+      name: '@athena/memory'
+      config:
+        injectContext: false

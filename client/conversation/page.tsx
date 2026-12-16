@@ -1,0 +1,118 @@
+import { PlanEditor } from './plan-editor.tsx'
+import { ConversationProgress } from './work-receipt.tsx'
+import { ReplyContent } from './reply-content.tsx'
+import css from './conversation.module.css'
+import { type ConversationPageProps } from './page-types.tsx'
+import { useTranscriptScroll } from './use-transcript-scroll.tsx'
+import { useChatState } from './use-chat-state.tsx'
+import { useTranscript } from './use-transcript.tsx'
+import { useTurnCards } from './use-turn-cards.tsx'
+import { useChatResources } from './use-chat-resources.tsx'
+import { renderTurnRow } from './turn-row.tsx'
+import { renderChatComposer } from './chat-composer.tsx'
+import { renderChatPicker } from './chat-picker.tsx'
+
+export { type ConversationPageProps } from './page-types.tsx'
+
+/** Main conversation surface. */
+export function ConversationPage({
+  t, state, conversation, companion, work, goals, library, memory, focusTick, topicId, topicWorkId,
+  positions, receiptButtons, onRequest, blocked, onRetry, onStartNewWorkFromArtifact,
+  onContinueArtifactWork, assistantChoice, assistants, onAssistantChoice
+}: ConversationPageProps) {
+  const { scroll, stick, above, setAbove } = useTranscriptScroll({ state, positions, topicId })
+  const {
+    workState, messageResourcesRequest, setMessageResources, records, tail, handledDraftQuoteRevision,
+    libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
+    pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
+    setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
+    messageResources, plans, openFile, preview, reactionMenu, reactions, copied, setCopied,
+    setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
+    editing
+  } = useChatState({ state, work, companion, goals, library, conversation, memory })
+  const {
+    attachmentOwners, finalReplies, requestIds, indexedTurns, finalTurns, shownOutputs, hasTranscript,
+    quote, startedAt, showWorking, activeTurn, currentWork
+  } = useTranscript({
+    state, workState, messageResourcesRequest, setMessageResources, library, records, scroll, stick,
+    tail
+  })
+  const { resultsFor, failed, failureText, notice } = useTurnCards({
+    handledDraftQuoteRevision, libraryState, setPickerOpen, cards, work, setPlans, workState,
+    setDetails, state, t, details
+  })
+  const {
+    openPicker, pickerRelations, pickerFiles, setPickerMode, selectPickerRelation, togglePickerFile,
+    changePickerVersion, confirmPicker, loadPickerMore
+  } = useChatResources({
+    pickerScope, workState, goalState, libraryState, pickerLinks, setPickerScope, setPickerRelationId,
+    setPickerLinks, setPickerLinksCursor, setPickerSelection, draftFiles, library, setPickerOpen,
+    work, goals, setDraftFiles, pickerRelationId, pickerLinksCursor
+  })
+  return (
+    <section data-chat-page="" className={css.page} data-empty={!hasTranscript && !failed}>
+      <div className={css.scroll} ref={scroll} onScroll={event => {
+        const node = event.currentTarget
+        stick.current = node.scrollHeight - node.clientHeight - node.scrollTop < 48
+        setAbove(!stick.current)
+      }}>
+        {failed && !hasTranscript ? (
+          <div className={css.failure}>
+            <p>{failureText}</p>
+            <button type="button" className={css.retry} onClick={onRetry}>{t('action.retry')}</button>
+          </div>
+        ) : !hasTranscript ? (
+          <div className={css.welcome}>
+            <h1>{t('conversation.welcomeTitle')}</h1>
+            <p className={css.welcomeHint}>{t(topicId === null ? 'conversation.welcomeHint' : 'topics.sideHint')}</p>
+          </div>
+        ) : (
+          <div className={css.messages}>
+            {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
+              {new Date(startedAt).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',
+                { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </time> : null}
+            {renderTurnRow({
+              state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+              resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
+              onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
+              copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+              actions, finalTurns, shownOutputs, setEditing
+            })}
+            {tail !== undefined ? <article className={css.assistantMessage} data-streaming="true" aria-busy="true">
+              <span className={css.role}>{t('role.assistant')}</span>
+              <ReplyContent t={t} text={tail.text} streaming />
+            </article> : showWorking && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress t={t} writing={false}
+              pending={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pending}
+              pendingFile={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pendingFile}
+              title={currentWork === undefined ? undefined : cards.tasks.get(currentWork.taskId)?.title} /> : null}
+          </div>
+        )}
+      </div>
+      {renderChatComposer({
+        above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
+        memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
+        onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
+        onAssistantChoice
+      })}
+      {renderChatPicker({
+        pickerOpen, t, pickerScope, libraryState, pickerRelations, pickerRelationId, pickerFiles,
+        pickerSelection, pickerLinksCursor, setPickerMode, library, selectPickerRelation,
+        togglePickerFile, changePickerVersion, openFile, setPickerOpen, confirmPicker, loadPickerMore
+      })}
+      {editing === null ? null : (
+        <PlanEditor
+          t={t}
+          plan={editing}
+          busy={workState.busy}
+          onCancel={() => setEditing(null)}
+          onSubmit={(steps, summary) => {
+            const plan = editing
+            setEditing(null)
+            void work.revisePlan(plan, steps, summary)
+          }}
+        />
+      )}
+    </section>
+  )
+}

@@ -1,0 +1,20 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 7px;
+  border: 0;
+  border-radius: var(--athena-radius-pill);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+button.chip { cursor: pointer; min-height: 32px; white-space: nowrap; }
+button.chip:hover { background: var(--athena-chat-hover); color: var(--athena-text); }
+.chip::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentcolor; }
+.neutral { background: var(--athena-raised); color: var(--athena-muted); }
+.ok { background: transparent; color: var(--athena-text-secondary); }
+.ok::before { background: var(--athena-success); }
+.busy { background: var(--athena-choice); color: var(--athena-choice-ink); }
+.danger { background: var(--athena-danger-soft); color: var(--athena-danger); }
+.warning { background: var(--athena-warning-soft); color: var(--athena-warning); }

@@ -1,0 +1,198 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { SessionBinding, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { SharedConversation, messagesOf, type ConversationState } from '../../client/state/shared-conversation.ts'
+import type { AssistantChoice } from '../../client/state/assistants.ts'
+import type { AthenaResourceRef } from '@athena/contracts'
+import { hasVisibleAssistantContent } from '../../client/conversation/message-visibility.ts'
+
+describe('artifact-only assistant transcript messages', () => {
+  it('keeps the real assistant seq without exposing tool-call content', () => {
+    const entry: SessionEventLikeEntry = {
+      type: 'event',
+      event: {
+        type: 'assistant/message',
+        seq: SessionSeq(1731),
+        time: 1,
+        data: {
+          turn: 1,
+          step: 4,
+          message: createAssistantMessage({
+            content: [{ type: 'tool-call', id: ToolCallId('call-1731'), name: 'athena_work_artifact_register', arguments: '{"private":"tool payload"}' }],
+            source: { provider: 'test', model: 'test' },
+          }),
+          stream: [],
+        },
+        surfaceOp: 'append',
+      },
+    }
+
+    expect(messagesOf([entry])).toEqual([{ id: '1731', role: 'assistant', text: '', intermediate: true }])
+  })
+
+  it('shows an empty assistant row only when it has a visible card', () => {
+    expect(hasVisibleAssistantContent('', 2, 0)).toBe(true)
+    expect(hasVisibleAssistantContent('', 0, 0)).toBe(false)
+    expect(hasVisibleAssistantContent('Report complete', 0, 0)).toBe(true)
+  })
+})
+
+it('shows an unfinished reply only for turns with a human message', () => {
+  const entries: SessionEventLikeEntry[] = [
+    { type: 'event', event: { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'interrupted' } } } },
+    { type: 'event', event: { type: 'turn/start', seq: SessionSeq(2), time: 2, data: { turn: 2 } } },
+    { type: 'event', event: { type: 'user/message', seq: SessionSeq(3), time: 3,
+      data: createUserMessage({ content: [{ type: 'text', text: '整理调研材料' }], source: { kind: 'user', rpcId: 'request-1' } }) } },
+  ]
+  const end = { type: 'event' as const, event: { type: 'turn/end' as const, seq: SessionSeq(4), time: 4,
+    data: { turn: 2, reason: { kind: 'interrupted' as const } } } }
+  expect(messagesOf([...entries, end])).toEqual([
+    { id: '3', role: 'user', text: '整理调研材料', requestId: 'request-1', turnSeq: 2 },
+    { id: '4', role: 'reply-failed', text: '', turnSeq: 2 },
+  ])
+  expect(messagesOf([...entries, { ...end, event: { ...end.event, data: { turn: 2, reason: { kind: 'completed' } } } }])).toHaveLength(1)
+})
+
+describe('assistant selection on resource prompts', () => {
+  it('uses one request identity for the helper selection and the resource-backed prompt', async () => {
+    const requestId = 'request-42'
+    const selection: AssistantChoice = { assistantId: 'assistant-a', versionId: 'version-3' }
+    const refs: readonly AthenaResourceRef[] = [{ fileId: 'file-a', versionId: 'version-2', purpose: 'conversation-message' }]
+    const beginSubmission = vi.fn(() => ({ requestId: requestId as never, abandon: vi.fn() }))
+    const prompt = vi.fn(async () => ({ ok: true as const, value: { accepted: true as const } }))
+    const assistantRequestSelectionSet = vi.fn(async () => ({ ok: true as const, value: {} as never }))
+    const librarySendWithResources = vi.fn(async () => ({ ok: true as const, value: { accepted: true as const } }))
+    const session = { beginSubmission, prompt }
+    const conversation = new SharedConversation({
+      sessions: {} as never,
+      athena: {
+        currentConversation: vi.fn(), librarySendWithResources,
+        assistantRequestSelectionSet, assistantRequestSelectionClear: vi.fn(),
+      } as never,
+      remoteSession: {} as never,
+    })
+    const mutable = conversation as unknown as { state: ConversationState; binding: SessionBinding }
+    mutable.state = { ...conversation.getSnapshot(), phase: 'subscribed', sessionId: 'session-a' }
+    mutable.binding = { sessionId: 'session-a' } as SessionBinding
+    Object.defineProperty(mutable.binding, 'session', { value: session })
+
+    const sent = await conversation.send('use this source', refs, selection)
+
+    expect(sent).toBe(true)
+    expect(beginSubmission).toHaveBeenCalledOnce()
+    expect(assistantRequestSelectionSet).toHaveBeenCalledWith({
+      sessionId: 'session-a', requestId, assistantId: selection.assistantId, versionId: selection.versionId,
+    })
+    expect(librarySendWithResources).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-a', requestId, text: 'use this source', refs }))
+    expect(prompt).not.toHaveBeenCalled()
+  })
+})
+
+it('reconnects the same conversation after its history stream fails, keeping history and draft', async () => {
+  vi.useFakeTimers()
+  const sessionId = 'session-a'
+  const entry: SessionEventLikeEntry = {
+    type: 'event', event: { type: 'user/message', seq: SessionSeq(1), time: 1,
+      data: createUserMessage({ content: [{ type: 'text', text: '之前的消息' }], source: { kind: 'user', rpcId: 'request-1' } }) },
+  }
+  const watch = new Set<() => void>()
+  let openState: 'open' | 'error' = 'open'
+  const release = vi.fn()
+  const prompt = vi.fn()
+  const binding = {
+    sessionId,
+    session: {
+      getSnapshot: () => ({ openState, running: false }),
+      subscribe: (listener: () => void) => { watch.add(listener); return () => watch.delete(listener) },
+      projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+      prompt,
+    },
+    eventSource: { getSnapshot: () => ({ entries: [entry] }), subscribe: () => () => undefined },
+  } as unknown as SessionBinding
+  const retain = vi.fn(() => {
+    openState = 'open'
+    return { ready: Promise.resolve(binding), release }
+  })
+  const conversation = new SharedConversation({
+    sessions: { retain, refresh: async () => undefined } as never,
+    athena: { currentConversation: async () => ({ ok: true, value: { sessionId } }) } as never,
+    remoteSession: {} as never,
+  })
+  try {
+    await conversation.open()
+    conversation.setDraft('还没发出的草稿')
+    const disconnect = (): void => { openState = 'error'; for (const listener of watch) listener() }
+    disconnect()
+    expect(conversation.getSnapshot()).toMatchObject({ phase: 'failed', draft: '还没发出的草稿', messages: [{ text: '之前的消息' }] })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(conversation.getSnapshot()).toMatchObject({ phase: 'subscribed', sessionId, draft: '还没发出的草稿', messages: [{ text: '之前的消息' }] })
+    expect(retain.mock.calls).toEqual([
+      [sessionId, { source: 'athenaConversation' }],
+      [sessionId, { source: 'athenaConversation' }],
+    ])
+    expect(release).toHaveBeenCalledOnce()
+    expect(prompt).not.toHaveBeenCalled()
+    disconnect()
+    await conversation.dispose()
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(retain).toHaveBeenCalledTimes(2)
+  } finally {
+    await conversation.dispose()
+    vi.useRealTimers()
+  }
+})
+
+it('retains only the last side chat on a rapid switch and restores the main session on return', async () => {
+  const requests: Array<string | undefined> = []
+  let finishA!: () => void
+  const slow = new Promise<void>(resolve => { finishA = resolve })
+  const retain = vi.fn((sessionId: string) => {
+    const binding = {
+      sessionId, session: {
+        getSnapshot: () => ({ openState: 'open', running: false }),
+        subscribe: () => () => undefined, projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+      },
+      eventSource: { getSnapshot: () => ({ entries: [] }), subscribe: () => () => undefined },
+    }
+    return { ready: Promise.resolve(binding), release: vi.fn() }
+  })
+  const store = new SharedConversation({
+    sessions: { retain, refresh: async () => undefined } as never,
+    athena: { currentConversation: async ({ sideChatId }: { sideChatId?: string }) => {
+      requests.push(sideChatId)
+      if (sideChatId === 'a') await slow
+      return { ok: true, value: { sessionId: sideChatId ?? 'main' } }
+    } } as never,
+    remoteSession: {} as never,
+  })
+  await store.open()
+  expect(store.getSnapshot().mainSessionId).toBe('main')
+  store.selectSideChat('a')
+  expect(store.getSnapshot().phase).toBe('connecting')
+  const abandoned = store.whenReady()
+  store.selectSideChat('b')
+  finishA()
+  expect(await abandoned).toBe(false)
+  expect(await store.whenReady()).toBe(true)
+  expect(store.getSnapshot()).toMatchObject({ sessionId: 'b', mainSessionId: 'main', sideChatId: 'b' })
+  store.selectSideChat(null)
+  expect(await store.whenReady()).toBe(true)
+  expect(store.getSnapshot().sessionId).toBe('main')
+  expect(requests).toEqual([undefined, 'a', 'b', undefined])
+  expect(retain.mock.calls.map(row => row[0])).toEqual(['main', 'b', 'main'])
+  await store.dispose()
+})
+
+it('shows a delivered side summary once at inbox insertion, before or after model admission', () => {
+  const summary = createUserMessage({ content: [{ type: 'text', text: '这是「拜访」旁聊的汇总。\n\n周五回访。' }],
+    source: { kind: 'plugin:athena-side-summary', side: 'visit', requestId: 'request', files: [] } })
+  const entries: SessionEventLikeEntry[] = [
+    { type: 'event', event: { type: 'agent/inbox/spliced', seq: SessionSeq(3), time: 1,
+      data: { target: 'next-step', start: 0, inserted: [summary] } } },
+  ]
+  const visible = [{ id: '3', role: 'assistant', text: '这是「拜访」旁聊的汇总。\n\n周五回访。', settled: true, summaryFiles: [] }]
+  expect(messagesOf(entries)).toEqual(visible)
+  entries.push({ type: 'event', event: { type: 'user/message', seq: SessionSeq(7), time: 2, data: summary, surfaceOp: 'append' } })
+  expect(messagesOf(entries)).toEqual(visible)
+})

@@ -1,0 +1,26 @@
+.list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.listMeta, .stateActive, .stateDisabled, .version, .pagination { color: var(--athena-text-secondary); font-size: 12px; }
+.stateDisabled { color: var(--athena-danger); }
+.muted, .notice { font-size: 13px; color: var(--athena-muted); }
+.notice { margin-bottom: 12px; color: var(--athena-success); }
+.history, .history label, .pagination { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.history label { min-width: 0; font-size: 13px; }
+.form, .skillFieldset { margin: 0; padding: 0; border: none; min-width: 0; }
+.form:not(:has(> :not([hidden]))) { display: none; }
+.basics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.basics .field:first-child, .basics .field:nth-child(n+4) { grid-column: 1 / -1; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; color: var(--athena-text-secondary); font-size: 13px; }
+.field textarea { resize: vertical; }
+.field :is(input, textarea):read-only:not(:disabled) { background: var(--athena-chat-hover); border-color: transparent; }
+.skillFieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.skillFieldset legend { padding: 0 0 6px; }
+.skillFieldset[hidden], .basics[hidden] { display: none; }
+.checkList { display: grid; gap: 4px; }
+.checkRow { display: flex; align-items: start; gap: 9px; padding-block: 6px; }
+.checkRow span { display: grid; min-width: 0; gap: 4px; }
+.checkRow small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pagination { justify-content: space-between; }
+.detail > div:last-of-type { justify-content: flex-end; }
+@container (max-width: 540px) {
+  .basics { grid-template-columns: minmax(0, 1fr); }
+}

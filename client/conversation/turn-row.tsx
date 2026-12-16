@@ -1,0 +1,238 @@
+import { Fragment } from 'react'
+import type { AthenaPlanValue as PlanValue } from '@athena/contracts'
+import { PlanCard } from './plan-card.tsx'
+import { ResultCard } from './result-card.tsx'
+import { ResourceReference } from './resource-reference.tsx'
+import { ArtifactCard } from '../library/artifact-card.tsx'
+import { hasVisibleAssistantContent } from './message-visibility.ts'
+import { WorkReceipt } from './work-receipt.tsx'
+import { WorkActionCard } from './work-action-card.tsx'
+import { ReplyContent } from './reply-content.tsx'
+import css from './conversation.module.css'
+import { planKeyOf, MemoryProposalActions, reactionsForChat, type ConversationPageProps } from './page-types.tsx'
+import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
+import type { useChatState } from './use-chat-state.tsx'
+import type { useTranscript } from './use-transcript.tsx'
+import type { useTurnCards } from './use-turn-cards.tsx'
+
+type Inputs = { companion: ConversationPageProps['companion'] }
+  & { receiptButtons: ConversationPageProps['receiptButtons'] }
+  & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId'>
+  & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
+  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'copied' | 'setCopied' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
+  & Pick<ReturnType<typeof useTranscript>, 'attachmentOwners' | 'finalReplies' | 'requestIds' | 'indexedTurns' | 'finalTurns' | 'shownOutputs'>
+  & Pick<ReturnType<typeof useTurnCards>, 'resultsFor'>
+
+/** turn row. */
+export function renderTurnRow({
+  state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+  resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
+  onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
+  copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+  actions, finalTurns, shownOutputs, setEditing
+}: Inputs) {
+  return (
+    <>
+    {state.messages.map((message) => {
+      if (message.role === 'reply-failed') {
+        const prompt = state.messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
+        return <article key={message.id} className={css.assistantMessage}>
+        {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
+        <p className={css.error}>{t(message.stopped ? 'messages.stopped' : 'messages.replyFailed')}</p>
+        {prompt === undefined || message !== state.messages.at(-1) ? null : (
+          <button type="button" className={css.retry} disabled={state.draft !== '' || blocked || state.sending}
+            onClick={() => setDraft(prompt.text)}>{t('messages.editRetry')}</button>
+        )}
+      </article>
+      }
+      const proposal = message.role === 'tool' && message.toolCallId !== undefined
+        ? memory.proposalForToolCall(message.toolCallId)
+        : undefined
+      if (message.role === 'tool' && proposal === undefined) return null
+      const userRequestId = message.role === 'user' ? message.requestId : undefined
+      const messageSeq = Number(message.id)
+      const sourceRefs = message.role === 'user' ? messageResources[String(messageSeq)] ?? [] : []
+      const messageArtifacts = message.role === 'assistant' && Number.isSafeInteger(messageSeq)
+        ? message.summaryFiles ?? (workState.messageArtifacts[String(messageSeq)] ?? []).filter(file =>
+          attachmentOwners.get([file.taskId, file.fileId, file.versionId].join(':')) === message.id) : []
+      const cardRefs = cards.plans.get(message.id) ?? []
+      const planList = cardRefs
+        .map(ref => plans.get(planKeyOf(ref.planId, ref.version)))
+        .filter((plan): plan is PlanValue => plan !== undefined)
+      const resultRows = resultsFor(cards.results.get(message.id) ?? [])
+      const showReply = finalReplies.has(message.id)
+      const responseRequestId = !showReply || message.supplemental || message.turnSeq === undefined ? undefined
+        : requestIds.get(message.turnSeq) ?? indexedTurns.get(message.turnSeq)?.requestId
+      if (message.role === 'assistant'
+        && !hasVisibleAssistantContent(showReply ? message.text : '',  messageArtifacts.length, planList.length + resultRows.length)) return null
+      const binding = cards.bindings.get(message.id)
+      const taskTitle = binding === undefined ? undefined : cards.tasks.get(binding.taskId)?.title
+      const receiptTask = workState.index?.results.find(result => result.messageSeq === messageSeq)?.taskId ?? messageArtifacts[0]?.taskId
+      const receiptTitle = receiptTask === undefined ? undefined : cards.tasks.get(receiptTask)?.title
+      const delivered = messageArtifacts.find(file => file.kind === 'deliverable')
+      const deliverySummary = delivered && details.get(delivered.taskId)?.results.find(result =>
+        result.messageId === message.id && result.executionId === delivered.executionId)?.report.summary.trim()
+      const showBody = message.role !== 'assistant' || showReply
+      return (
+        <Fragment key={message.id}>
+          <article
+            id={`${companion ? "alongside-" : ""}message-${message.id}`}
+            className={message.role === 'user' ? css.userMessage : css.assistantMessage}
+          >
+            {!showBody || message.supplemental ? null : <span className={css.role}>{message.role === 'user' ? t('role.user') : message.role === 'tool' ? t('memory.proposalTitle') : t('role.assistant')}</span>}
+            {!showBody ? null : message.role === 'tool' && proposal !== undefined
+              ? <MemoryProposalActions t={t} row={proposal} store={memory} />
+              : message.text === '' ? null : message.supplemental ? (
+                <details className={css.followUp}>
+                  <summary>{t('messages.followUp')}{receiptTitle === undefined ? '' : ' · ' + receiptTitle}</summary>
+                  <ReplyContent t={t} text={message.text} />
+                </details>
+              ) : deliverySummary && deliverySummary !== message.text.trim() && (message.text.length > 120 || message.text.includes('\n')) ? (
+                <>
+                  <ReplyContent t={t} text={deliverySummary} />
+                  <details className={css.followUp}>
+                    <summary>{t('topics.original')}</summary>
+                    <ReplyContent t={t} text={message.text} />
+                  </details>
+                </>
+              ) : message.role === 'assistant' ? <ReplyContent t={t} text={message.text} />
+                : <p className={css.text}>{message.text}</p>}
+            {sourceRefs.map(reference => (
+              <ResourceReference
+                key={reference.linkId}
+                fileName={reference.fileName}
+                versionNumber={reference.versionNumber}
+                {...reference.excerpt === undefined ? {} : { excerpt: reference.excerpt }}
+                versionLabel={t('library.version')}
+                openLabel={t('library.referenceOpen')}
+                onOpen={() => { void openFile(reference.fileId, reference.versionId, reference.sourceExtractionId) }}
+              />
+            ))}
+            {messageArtifacts.map((artifact) => {
+              const detail = details.get(artifact.taskId)
+              const pinned = detail?.results.find(row => row.executionId === artifact.executionId)
+              const review = message.summaryFiles === undefined && artifact.kind === 'deliverable' && pinned !== undefined &&
+                messageArtifacts.find(row => row.executionId === artifact.executionId && row.kind === 'deliverable') === artifact
+              const plan = detail?.plans.find(item => item.version === artifact.planVersion) ?? detail?.plan
+              const sourceStep = artifact.stepId === undefined ? undefined : plan?.steps.find(step => step.stepId === artifact.stepId)
+              const sourceValue = sourceStep?.title ?? (artifact.messageSeq === undefined ? undefined : t('work.artifacts.analysis'))
+              return <ArtifactCard
+                key={`${artifact.artifactId}:${artifact.versionId}`}
+                artifact={artifact}
+                chat
+                moreLabel={t('topics.more')}
+                {...preview === undefined ? {} : { preview }}
+                {...pinned === undefined || artifact.kind !== 'deliverable' ? {} : {
+                  stateLabel: t(pinned.accepted === true ? 'work.result.accepted' : pinned.accepted === false ? 'work.result.changesRequested' : 'work.result.pending'),
+                }}
+                versions={workState.artifactVersionsById[artifact.artifactId] ?? []}
+                processLabel={t('work.artifacts.process')}
+                deliverableLabel={t('work.artifacts.deliverable')}
+                versionLabel={t('library.version')}
+                openLabel={t('work.drawer.view')}
+                versionsLabel={t('work.artifacts.versions')}
+                relatedWorkLabel={t('work.artifacts.viewProcess')}
+                sourceLabel={t('work.artifacts.source')}
+                formatLabel={t('work.artifacts.format')}
+                otherFormatLabel={t('work.artifacts.otherFormat')}
+                createdLabel={t('work.artifacts.created')}
+                {...sourceValue === undefined ? {} : { sourceValue }}
+                inputsLabel={t('work.artifacts.inputs')}
+                {...detail?.results.some(result => result.executionId === artifact.executionId && result.accepted === undefined)
+                  ? { continueWorkLabel: t('work.artifacts.continueWork'), onContinueWork: onContinueArtifactWork }
+                  : {}}
+                newWorkLabel={t('work.artifacts.newWork')}
+                onOpenVersion={(fileId, versionId) => { void openFile(fileId, versionId) }}
+                onLoadVersions={() => { void work.loadArtifactVersions(artifact.artifactId) }}
+                workDetailsLabel={t('work.drawer.title')}
+                onOpenWork={(taskId) => { void work.openTask(taskId, false) }}
+                onStartNewWork={onStartNewWorkFromArtifact}
+                onOpenInputs={(taskId, _executionId, snapshotId) => {
+                  void work.openTask(taskId, false).then(() => work.selectContextSnapshot(snapshotId))
+                }}
+              >
+                {!review || pinned?.accepted !== undefined || pinned === undefined || detail?.status !== 'awaiting_confirm' ||
+                  detail.results.at(-1)?.executionId !== pinned.executionId ? null : (
+                    <ResultCard t={t} taskId={artifact.taskId} result={pinned} embedded compact hasLinkedOutputs busy={workState.busy} onConfirm={work.confirmResult.bind(work)} />
+                  )}
+              </ArtifactCard>
+            })}
+            {responseRequestId === undefined ? null : <WorkReceipt key={responseRequestId} t={t} requestId={responseRequestId}
+              title={receiptTitle} preview={preview}
+              receiptButtons={receiptButtons} executionId={resultRows[0]?.ref.executionId ?? delivered?.executionId}
+              trace={message.turnSeq === undefined ? undefined : state.turnWork?.get(message.turnSeq)}
+              output={messageArtifacts}
+              run={resultRows[0]?.detail.executions.find(item => item.executionId === resultRows[0]?.ref.executionId)}
+              onRead={requestId => work.readRequestContext(requestId)}
+              onOpenFile={(fileId, versionId, extractionId) => { void openFile(fileId, versionId, extractionId) }} />}
+            {message.role === 'assistant' && showReply && message.text && !message.supplemental ? (
+              <div className={css.messageTools} data-visible={reactionMenu === message.id || reactions[message.id] !== undefined}>
+                <button type="button" aria-label={t(copied === message.id ? 'topics.copied' : 'topics.copy')}
+                  title={t(copied === message.id ? 'topics.copied' : 'topics.copy')} onClick={() => {
+                  void navigator.clipboard?.writeText(message.text).then(() => setCopied(message.id), () => setCopied(undefined))
+                }}><svg viewBox="0 0 20 20" aria-hidden="true">{copied === message.id ? <path d="m3 10 5 5 9-10"/> :
+                  <><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V3h10v1"/></>}</svg></button>
+                <button type="button" title={t('topics.quote')} aria-label={t('topics.quote')} onClick={() => {
+                  const draft = conversation.getSnapshot().draft
+                  setDraft(message.text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + draft)
+                  scroll.current?.parentElement?.querySelector('textarea')?.focus()
+                }}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M9 3 2 10l7 6v-4c4 0 6 1 9 5C17 10 14 7 9 7Z"/></svg></button>
+                <button type="button" aria-label={t('topics.reaction')} aria-expanded={reactionMenu === message.id}
+                  onClick={() => setReactionMenu(previous => previous === message.id ? undefined : message.id)}>
+                  {reactions[message.id] ?? <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M7 8h.1m5.9 0h.1M7 12q3 4 6 0"/></svg>}
+                </button>
+                {reactionMenu !== message.id ? null : <div className={css.reactions}>
+                  {reactionsForChat.map(mark => <button key={mark} type="button"
+                    aria-pressed={reactions[message.id] === mark} onClick={() => {
+                      const next = { ...reactions }
+                      if (next[message.id] === mark) delete next[message.id]
+                      else next[message.id] = mark
+                      setReactions(next)
+                      setReactionMenu(undefined)
+                      try { localStorage.setItem('athena.reactions.' + state.sessionId, JSON.stringify(next)) } catch { /* best effort */ }
+                    }}>{mark}</button>)}
+                </div>}
+              </div>
+            ) : null}
+          </article>
+          {taskTitle === undefined || topicId?.startsWith('side:') || taskTitle === cards.tasks.get(topicWorkId ?? '')?.title ? null : (
+            <p className={css.taskTag}>{t('quick.work')} · {taskTitle}</p>
+          )}
+          {userRequestId === undefined ? null : actions.get(userRequestId)?.map(card => {
+            const turn = workState.index?.bindings.find(row => row.requestId === (card.continuationRequestId ?? card.actionId))?.turnSeq
+            return <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => { void work.openTask(card.taskId, false) }}
+              showResult={turn === undefined || !finalTurns.has(turn)} hiddenOutputKeys={shownOutputs}
+              onOpenFile={(fileId, versionId) => { void openFile(fileId, versionId) }} />
+          })}
+          {planList.map(plan => (
+            <PlanCard
+              key={planKeyOf(plan.planId, plan.version)}
+              t={t}
+              plan={plan}
+              busy={workState.busy}
+              onApprove={(value) => { void work.approvePlan(value) }}
+              onRevise={value => setEditing(value)}
+            />
+          ))}
+          {resultRows.map(({ taskId, ref, detail }) => {
+            const result = detail.results.find(item => item.executionId === ref.executionId)
+            if (result === undefined || messageArtifacts.some(item => item.kind === 'deliverable' && item.executionId === ref.executionId)) return null
+            return (
+              <ResultCard
+                key={ref.executionId}
+                t={t}
+                taskId={taskId}
+                result={result}
+                compact={showReply}
+                hasLinkedOutputs={messageArtifacts.length > 0}
+                busy={workState.busy}
+                onConfirm={work.confirmResult.bind(work)}
+              />
+            )
+          })}
+        </Fragment>
+      )
+    })}
+    </>
+  )
+}

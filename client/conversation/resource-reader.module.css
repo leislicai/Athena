@@ -1,0 +1,27 @@
+/* Preview may open over a still-active resource picker. */
+.backdrop[role=presentation] { z-index: 1110; }
+.reader[role=dialog] {
+  width: min(820px, 100%);
+  height: min(760px, 100%);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.reader > * { flex: none; }
+.header, .title, .footer { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.header { justify-content: space-between; padding: 16px 22px 8px; }
+.title h2, .path p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title span, .path p, .lineCount, .blockLocation { color: var(--athena-muted); font-size: 12px; }
+.title span { flex: none; }
+.close { flex: none; background: transparent; width: 34px; height: 34px; padding: 0; }
+.path { padding: 0 22px 14px; border-bottom: 1px solid var(--athena-chat-line); min-width: 0; }
+.path p span { margin-inline-end: 8px; }
+.lineCount { padding: 8px 22px 0; text-align: right; }
+.reader .text, .reader .message { flex: 1; min-height: 80px; overflow: auto; overscroll-behavior: contain; padding: 20px clamp(20px, 5vw, 42px); }
+.text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; font-size: 15px; }
+pre.text { font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.blockLocation { display: block; margin: 6px 0; }
+.text article { margin-bottom: 14px; }
+.message { display: grid; justify-items: center; align-content: center; gap: 12px; color: var(--athena-muted); }
+.footer { justify-content: flex-end; gap: 6px; flex-wrap: wrap; padding: 14px 18px; border-top: 1px solid var(--athena-chat-line); }
+.continue { align-self: center; margin-bottom: 12px; }

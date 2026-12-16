@@ -1,0 +1,88 @@
+.rowDetail {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--athena-radius-lg) 0 0 var(--athena-radius-lg);
+  text-align: start;
+}
+
+.workIcon,
+.emptyIcon {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--athena-radius-md);
+  background: var(--athena-choice);
+  color: var(--athena-choice-ink);
+}
+
+.rowText {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.rowText strong {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: var(--athena-radius-sm);
+  background: var(--athena-chat-hover);
+  color: var(--athena-text-secondary);
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.detailHeading .status { margin-top: 4px; }
+.status[data-group='active'] { background: var(--athena-choice); color: var(--athena-choice-ink); }
+.status:is([data-group='needs_you'], [data-group='needs_materials']) {
+  background: var(--athena-warning-soft);
+  color: var(--athena-warning);
+}
+
+.rowEnter {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 7px;
+  padding: 7px 10px;
+  border-radius: var(--athena-radius-pill);
+  background: var(--athena-choice);
+  color: var(--athena-choice-ink);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.rowEnter .icon,
+.back .icon,
+.files .icon { width: 12px; height: 12px; }
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -3px 0 7px -4px;
+  padding: 4px;
+  border-radius: var(--athena-radius-sm);
+  color: var(--athena-text-secondary);
+  font-size: 12px;
+}
+

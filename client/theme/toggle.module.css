@@ -1,0 +1,9 @@
+.toggle { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 4px; padding: 5px 7px;
+  border: 1px solid var(--athena-border); border-radius: var(--athena-radius-sm); background: transparent;
+  color: var(--athena-muted); font: inherit; font-size: 11px; cursor: pointer; -webkit-app-region: no-drag; }
+.toggle:hover { color: var(--athena-text); background: var(--athena-hover); }
+.toggle:focus-visible { outline: none; box-shadow: var(--athena-focus-ring); }
+@media (prefers-reduced-motion: no-preference) {
+  .toggle svg { animation: reveal var(--athena-duration) var(--athena-ease); }
+  @keyframes reveal { from { transform: rotate(-20deg) scale(.84); opacity: .5; } }
+}

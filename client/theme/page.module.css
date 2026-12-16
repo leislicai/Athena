@@ -1,0 +1,204 @@
+/* Workspace pages use the chat canvas. Only the content viewport scrolls. */
+.page {
+  container-type: inline-size;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px max(clamp(16px, 4cqi, 48px), (100% - var(--page-width, 860px)) / 2) 40px;
+  color: var(--athena-text);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.wide { --page-width: 1040px; }
+
+:where(.page, .dialog) :where(button, input, textarea, select) {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--athena-text);
+}
+:where(.page, .dialog) :where(button) {
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--athena-radius-pill);
+  padding: 7px 14px;
+  background: var(--athena-chat-hover);
+  line-height: 20px;
+  transition: background-color var(--athena-duration-fast) var(--athena-ease);
+}
+:where(.page, .dialog) :where(button:enabled:hover) { background: var(--athena-incoming); }
+:where(.page, .dialog) :where(button:disabled) { opacity: .5; cursor: default; }
+:where(.page, .dialog) :where(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) {
+  padding: 8px 12px;
+  border: 1px solid var(--athena-chat-line);
+  background: var(--athena-panel);
+  border-radius: var(--athena-radius-md);
+  line-height: 1.5;
+}
+:where(.page, .dialog) :where(select, input[type=search]) { border-radius: var(--athena-radius-pill); }
+:where(.page, .dialog) :where(input[type=checkbox], input[type=radio]) { accent-color: var(--athena-marker); }
+:where(.page, .dialog) :where(input, textarea)::placeholder { color: var(--athena-muted); }
+:where(.page, .dialog) :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--athena-marker);
+  outline-offset: -2px;
+}
+:where(.page, .dialog) :where(h1, h2, h3, h4, strong) { font-weight: 500; }
+:where(.page, .dialog) :where(h1, h2, h3, h4, p) { margin: 0; }
+:where(.page, .dialog) :where(h2) { font-size: 18px; line-height: 1.4; }
+:where(.page, .dialog) :where(h3, h4) { font-size: 14px; }
+:where(.page, .dialog) :where(small) { font-size: 12px; color: var(--athena-muted); }
+:where(.page, .dialog) :where(button) > svg { flex: none; vertical-align: -3px; }
+.heading, .row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+.heading { margin-bottom: 22px; flex: none; }
+.heading h1 { margin: 0; font-size: 24px; line-height: 34px; letter-spacing: -.02em; font-weight: 500; }
+.heading p { margin: 4px 0 0; color: var(--athena-text-secondary); font-size: 13px; }
+.heading > div:first-child { flex: 1 1 240px; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.primary, .subtle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.primary { background: var(--athena-outgoing); color: var(--athena-text); font-weight: 500; }
+.primary:enabled:hover { background: color-mix(in srgb, var(--athena-outgoing) 82%, var(--athena-marker)); }
+.subtle { background: transparent; color: var(--athena-text-secondary); }
+.subtle:enabled:hover { color: var(--athena-text); background: var(--athena-chat-hover); }
+.tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+  box-sizing: border-box;
+  width: fit-content;
+  background: var(--athena-chat-hover);
+  padding: 4px;
+  border-radius: var(--athena-radius-pill);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  gap: 2px;
+}
+.tabs > button {
+  flex: 1 0 auto;
+  padding: 5px 14px;
+  min-height: 30px;
+  background: transparent;
+  color: var(--athena-text-secondary);
+  white-space: nowrap;
+  scroll-margin-inline: 8px;
+}
+.tabs > button:where(:enabled:hover) { background: var(--athena-incoming); color: var(--athena-text); }
+.tabs > button:is([aria-current=page], [aria-pressed=true], [aria-selected=true]) {
+  background: var(--athena-panel);
+  box-shadow: var(--athena-float);
+  color: var(--athena-text);
+  font-weight: 500;
+}
+.tabs > button span { margin-inline-start: 4px; color: var(--athena-muted); font-size: 12px; }
+.search {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  gap: 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--athena-chat-line);
+  border-radius: var(--athena-radius-pill);
+  color: var(--athena-text-secondary);
+  background: var(--athena-panel);
+}
+.search svg { flex: none; }
+.search:focus-within { border-color: var(--athena-marker); }
+.search input, .search input:focus-visible {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  padding: 6px 0;
+  background: transparent;
+}
+.empty, .loading { color: var(--athena-muted); text-align: center; font-size: 14px; }
+.empty { display: grid; justify-items: center; gap: 12px; padding: clamp(36px, 12vh, 100px) 16px; }
+.empty > svg { padding: 14px; border-radius: 20px; background: var(--athena-chat-hover); color: var(--athena-text-secondary); }
+.loading { padding: 20px; font-size: 13px; }
+.error { color: var(--athena-danger); margin: 12px 0; font-size: 13px; }
+.error button { margin-inline-start: 8px; }
+.more { display: block; margin: 18px auto; }
+.split {
+  display: grid;
+  grid-template-columns: minmax(200px, 28%) minmax(0, 1fr);
+  gap: 28px;
+  min-height: 0;
+  align-items: start;
+}
+.index, .detail { min-width: 0; min-height: 0; }
+.index { display: flex; flex-direction: column; gap: 6px; }
+.catalog > .index {
+  max-height: max(310px, calc(100dvh - 300px - var(--dsh-frame-top-clearance, 0px)));
+  overflow: auto;
+  padding-right: 4px;
+}
+.catalog > .index > * { flex: none; }
+.catalog > .index > :where(ul, div) { min-width: 0; }
+.catalog > .index > :where(input, select) { width: 100%; margin-bottom: 4px; }
+.catalog > .index > label { font-size: 13px; color: var(--athena-text-secondary); }
+.catalog > .detail { display: flex; flex-direction: column; gap: 16px; }
+.catalog > .detail > .actions:empty { display: none; }
+.index > .tabs { width: 100%; margin-bottom: 8px; }
+.index > h2 { font-size: 14px; margin: 0 0 6px 10px; }
+.index > p, .detail > p:only-child { color: var(--athena-muted); font-size: 13px; padding: 12px; }
+.detail { padding-inline-start: 28px; border-inline-start: 1px solid var(--athena-chat-line); }
+.detail .row > h2 { font-size: 19px; }
+@container (max-width: 680px) {
+  .heading { margin-bottom: 16px; }
+  .heading h1 { font-size: 21px; }
+  .tabs > button { padding-inline: 10px; }
+  .heading > .tabs { width: 100%; }
+  .page > .tabs { max-width: 100%; }
+  .split { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .catalog > .index, .index { max-height: min(36dvh, 270px); overflow-y: auto; }
+  .detail { border-inline-start: none; padding: 18px 0 0; border-top: 1px solid var(--athena-chat-line); }
+}
+
+/* Dialogs share inset, elevation and the native title-bar clearance. */
+.backdrop {
+  position: fixed;
+  inset: var(--dsh-frame-top-clearance, 0px) 0 0;
+  z-index: 1100;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: clamp(12px, 3vw, 28px);
+  background: var(--athena-scrim);
+}
+.dialog {
+  box-sizing: border-box;
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--athena-panel);
+  color: var(--athena-text);
+  padding: clamp(18px, 4vw, 26px);
+  border-radius: var(--athena-radius-xl);
+  box-shadow: var(--athena-shadow-dialog);
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow-wrap: anywhere;
+}
+.dialog h2 { font-size: 19px; font-weight: 500; }
+.dialog > p { color: var(--athena-text-secondary); font-size: 13px; }
+.dialog > .actions:last-child { justify-content: flex-end; margin-top: 12px; }
+.dialog :where(label) { font-size: 13px; }

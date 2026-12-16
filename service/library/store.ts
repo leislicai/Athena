@@ -1,0 +1,1194 @@
+/** Athena library metadata, immutable text versions, and execution input manifests. */
+
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { RemoteError } from '@athena/platform/typert-protocol'
+import type {
+  AthenaExecutionFileInputValue, AthenaExecutionFileInputsValue, AthenaLibraryBrowseEntry, AthenaLibraryFileValue,
+  AthenaLibraryRootValue, AthenaLibraryVersionValue,
+  AthenaDocumentBlockValue, AthenaExtractionState, AthenaLibraryDocumentReadValue,
+  AthenaResourceLinkValue, AthenaResourceRef, AthenaResourceTarget,
+} from '../../contracts/types.ts'
+import type { WorkStore } from '../work/store.ts'
+import { AthenaWorkingDirectory } from '../working-directory.ts'
+import {
+  checkRelocationTarget, copyVerified, rebaseExternalRoots, rebaseLibraryPaths, rebaseProjectPaths, refuseTarget,
+} from './relocate.ts'
+
+const MANAGED_ROOT_ID = 'athena-managed-library'
+const IMPORT_DIR = '00_待整理'
+const BLOB_DIR = join('.athena', 'library', 'blobs')
+const MAX_TEXT_BYTES = 32 * 1024 * 1024
+const MAX_PAGE_LINES = 5000
+const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
+  '.txt': 'text/plain', '.md': 'text/markdown', '.markdown': 'text/markdown',
+  '.csv': 'text/csv', '.json': 'application/json', '.ts': 'text/typescript',
+  '.tsx': 'text/typescript', '.js': 'text/javascript', '.jsx': 'text/javascript',
+  '.mjs': 'text/javascript', '.cjs': 'text/javascript', '.py': 'text/x-python',
+  '.rs': 'text/x-rust', '.go': 'text/x-go', '.java': 'text/x-java', '.sql': 'text/x-sql',
+  '.html': 'text/html', '.css': 'text/css', '.yml': 'text/yaml', '.yaml': 'text/yaml',
+  '.xml': 'application/xml', '.sh': 'text/x-shellscript', '.toml': 'text/x-toml',
+  '.pdf': 'application/pdf', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+interface RootRow { root_id: string; root_kind: 'managed' | 'external'; display_name: string; absolute_path: string; status: 'online' | 'offline'; attached_at: string }
+interface FileRow { file_id: string; name: string; source_kind: 'imported' | 'external'; current_version_id: string; current_version_number: number; current_mime_type: string; updated_at: string; display_path: string; source_path: string | null; root_id: string | null; relative_path: string | null; source_status: 'online' | 'missing' }
+interface VersionRow {
+  version_id: string
+  file_id: string
+  version_number: number
+  sha256: string
+  bytes: number
+  mime_type: string
+  storage_locator: string
+  source_modified_at: string | null
+  created_at: string
+}
+interface LinkRow {
+  link_id: string
+  file_id: string
+  file_name: string
+  version_id: string
+  version_number: number
+  target_kind: AthenaResourceTarget
+  target_id: string
+  purpose: string
+  excerpt: string | null
+  source_request_id: string | null
+  source_extraction_id: string | null
+  block_ids_json: string | null
+  location_json: string | null
+  excerpt_sha256: string | null
+  created_at: string
+}
+interface InputRow {
+  execution_id: string
+  file_id: string
+  file_name: string
+  version_id: string
+  version_number: number
+  sha256: string
+  purpose: string
+  excerpt: string | null
+  source_request_id: string | null
+  source_extraction_id: string | null
+  block_ids_json: string | null
+  location_json: string | null
+  excerpt_sha256: string | null
+}
+interface SendRow { request_id: string; session_id: string; mode: 'queue' | 'steer'; refs_json: string; status: string; message_seq: number | null; created_at: string }
+interface ExtractionRow {
+  extraction_id: string
+  file_id: string
+  version_id: string
+  extractor_name: string
+  extractor_version: string
+  state: AthenaExtractionState
+  error_code: string | null
+  error_message: string | null
+}
+export interface LibraryDocumentParser {
+  readonly name: string
+  readonly version: string
+  extract(path: string, mimeType: string, name: string): Promise<readonly Omit<AthenaDocumentBlockValue, 'blockId' | 'ordinal'>[]>
+}
+export interface LibraryContentValue {
+  readonly content: string
+  readonly extractionId?: string
+  readonly extractorName?: string
+  readonly extractorVersion?: string
+  readonly blockIds?: readonly string[]
+  readonly locations?: readonly AthenaDocumentBlockValue['location'][]
+  readonly excerptSha256?: string
+}
+export interface AthenaLibraryPageValue<T> { items: readonly T[]; nextCursor?: string }
+
+/** Owns stable library entities and immutable, content-verified text snapshots. */
+export class LibraryStore {
+  private readonly extractionJobs = new Map<string, Promise<void>>()
+  private writeDepth = 0
+  /** True while `relocateManagedRoot` runs, so that a second move is refused instead of racing the first. */
+  private relocating = false
+  private parserProvider: (() => Promise<LibraryDocumentParser>) | undefined
+  private readonly directory: AthenaWorkingDirectory
+
+  /**
+   * @param db - open work database.
+   * @param managedRoot - the working directory shared with the work runtime; a string names a fixed folder.
+   * @param work - work store whose transaction library writes join.
+   */
+  constructor(
+    private readonly db: DatabaseSync,
+    managedRoot: string | AthenaWorkingDirectory,
+    private readonly work?: WorkStore,
+  ) {
+    this.directory = typeof managedRoot === 'string' ? new AthenaWorkingDirectory(managedRoot) : managedRoot
+  }
+
+  /** Current managed root; follows completed relocations. */
+  private get managedRootPath(): string { return this.directory.root() }
+
+  /**
+   * Read the working directory recorded by an earlier start.
+   * @param db - work database.
+   * @returns the recorded absolute path, or undefined for a new data set.
+   */
+  static recordedManagedRoot(db: DatabaseSync): string | undefined {
+    const row = db.prepare('SELECT absolute_path FROM library_roots WHERE root_id=?').get(MANAGED_ROOT_ID) as
+      { absolute_path: string } | undefined
+    return row?.absolute_path
+  }
+
+  /** Create the working directory and record its location when this data set has none. */
+  async recordManagedRoot(): Promise<void> { await this.ensureManagedRoot() }
+
+  /**
+   * Move the working directory and everything in it to an empty location.
+   *
+   * The folder is copied and verified first, the stored paths are rewritten in one transaction, and only then does the working
+   * directory switch and the old folder get deleted. A failure before the switch leaves the old folder, the database and the
+   * working directory unchanged and removes what the copy created. Once the switch has happened the move is complete: a
+   * failed deletion of the old folder is reported through `oldRootRemoved`, not as an error.
+   * @param target - chosen location; must be missing or empty.
+   * @param protectedRoots - canonical directories the working directory must stay out of.
+   * @param remove - deletes the old folder after the switch; injectable for tests.
+   * @returns the canonical new root and whether the old folder was deleted.
+   * @throws `athena-working-directory/busy` while documents are being read or another move runs, or when a work is active
+   * once the copy is done (the new folder is cleaned), `athena-working-directory/invalid-target` when the current folder is
+   * missing or contains a protected directory, or the location is refused, and `athena-working-directory/copy-failed` when
+   * copying or verifying fails.
+   */
+  async relocateManagedRoot(
+    target: string,
+    protectedRoots: readonly string[],
+    remove: (path: string) => Promise<void> = path => rm(path, { recursive: true, force: true }),
+  ): Promise<{ root: string; oldRootRemoved: boolean }> {
+    if (this.relocating || this.extractionJobs.size > 0) {
+      throw new RemoteError('athena-working-directory/busy', 'athena-working-directory: documents are being read or a move is running',
+        { taskIds: [] })
+    }
+    this.relocating = true
+    try {
+      return await this.moveManagedRoot(target, protectedRoots, remove)
+    } finally {
+      this.relocating = false
+    }
+  }
+
+  private async moveManagedRoot(
+    target: string,
+    protectedRoots: readonly string[],
+    remove: (path: string) => Promise<void>,
+  ): Promise<{ root: string; oldRootRemoved: boolean }> {
+    const recorded = this.managedRootPath
+    let current: string
+    try { current = await realpath(recorded) } catch (missing) {
+      throw refuseTarget(recorded, 'source-missing', missing)
+    }
+    const next = await checkRelocationTarget({ current, target, protectedRoots })
+    const created = !(await pathExists(next))
+    const cleanup = async (): Promise<void> => {
+      if (created) await rm(next, { recursive: true, force: true })
+      else for (const name of await readdir(next)) await rm(join(next, name), { recursive: true, force: true })
+    }
+    try { await copyVerified(current, next) } catch (copyError) {
+      await cleanup()
+      throw new RemoteError('athena-working-directory/copy-failed', 'athena-working-directory: copy failed', { path: next },
+        { cause: copyError })
+    }
+    // The copy can take long enough for a work to start in the old folder; the check and the commit below run without an await between.
+    const started = this.work?.activeTaskIds() ?? []
+    if (started.length > 0) {
+      await cleanup()
+      throw new RemoteError('athena-working-directory/busy', 'athena-working-directory: a work started during the copy',
+        { taskIds: started })
+    }
+    try {
+      this.write(() => {
+        // Paths recorded before the first move may use a non-canonical spelling of the root (a symlinked parent, say).
+        for (const old of new Set([recorded, current])) {
+          rebaseLibraryPaths(this.db, old, next)
+          rebaseProjectPaths(this.db, old, next)
+          rebaseExternalRoots(this.db, old, next)
+        }
+        this.db.prepare("UPDATE library_roots SET absolute_path=?, status='online' WHERE root_id=?").run(next, MANAGED_ROOT_ID)
+      })
+    } catch (dbError) {
+      await cleanup()
+      throw dbError
+    }
+    this.directory.moveTo(next)
+    let oldRootRemoved = true
+    try { await remove(current) } catch (removeError) {
+      // The move is committed; the leftover folder is reported through `oldRootRemoved` instead of failing the move.
+      void removeError
+      oldRootRemoved = false
+    }
+    return { root: next, oldRootRemoved }
+  }
+
+  /**
+   * Run synchronous library writes in one transaction, or join the transaction
+   * already owning this connection. SQLite refuses a nested `BEGIN`, and these
+   * methods are reached both from inside `WorkStore.atomic()` and from one
+   * another (`adoptRefsToTask` calls `setSelection`), so the counter decides
+   * which call commits.
+   */
+  private write<T>(operation: () => T): T {
+    if (this.writeDepth > 0 || this.work?.inTransaction() === true) return operation()
+    this.db.exec('BEGIN IMMEDIATE')
+    this.writeDepth = 1
+    try {
+      const value = operation()
+      this.db.exec('COMMIT')
+      return value
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    } finally {
+      this.writeDepth = 0
+    }
+  }
+
+  setDocumentParserProvider(provider: () => Promise<LibraryDocumentParser>): void { this.parserProvider = provider }
+
+  async documentParser(): Promise<LibraryDocumentParser> {
+    if (this.parserProvider === undefined) throw new Error('athena-library: Desktop Office runtime provider is unavailable in this profile')
+    return this.parserProvider()
+  }
+
+  /** Return exact text or a parser-cited projection of one exact binary version. */
+  async readAllContent(fileId: string, versionId: string, citation?: Pick<AthenaResourceRef, 'sourceExtractionId' | 'blockIds' | 'excerpt'>): Promise<LibraryContentValue> {
+    const version = this.version(fileId, versionId)
+    if (isTextMime(version.mime_type)) {
+      const content = citation?.excerpt ?? await this.readAllText(fileId, versionId)
+      return { content, ...(citation?.excerpt === undefined ? {} : { excerptSha256: sha256(Buffer.from(content)) }) }
+    }
+    const parser = await this.documentParser()
+    const accumulated: AthenaDocumentBlockValue[] = []
+    let cursor: string | undefined
+    let first: AthenaLibraryDocumentReadValue | undefined
+    do {
+      const page = await this.readDocument({ fileId, versionId,
+        ...(citation?.sourceExtractionId === undefined ? {} : { extractionId: citation.sourceExtractionId }),
+        ...(cursor === undefined ? {} : { cursor }), limit: 500 }, parser)
+      first ??= page
+      if (page.error !== undefined) throw new Error(`athena-library: ${page.error.message}`)
+      accumulated.push(...page.blocks)
+      cursor = page.nextCursor
+    } while (cursor !== undefined)
+    if (first === undefined || !first.readable) throw new Error(`athena-library: document version is not readable (${first?.extractionState ?? 'failed'})`)
+    const citedBlockIds = citation?.blockIds?.length ? citation.blockIds : undefined
+    const selected = citedBlockIds === undefined ? accumulated : accumulated.filter(block => citedBlockIds.includes(block.blockId))
+    if (citedBlockIds !== undefined && selected.length !== new Set(citedBlockIds).size) {
+      throw new Error('athena-library: citation block does not belong to this exact extraction')
+    }
+    const content = citation?.excerpt ?? selected.map(block => `${block.text}\n[source block=${block.blockId} location=${JSON.stringify(block.location)}]`).join('\n\n')
+    return { content, ...(first.extractionId === undefined ? {} : { extractionId: first.extractionId }),
+      ...(first.extractorName === undefined ? {} : { extractorName: first.extractorName }),
+      ...(first.extractorVersion === undefined ? {} : { extractorVersion: first.extractorVersion }),
+      blockIds: selected.map(block => block.blockId), locations: selected.map(block => block.location),
+      ...(citation?.excerpt === undefined ? {} : { excerptSha256: sha256(Buffer.from(content)) }) }
+  }
+
+  /** List the virtual managed root and explicitly attached roots. */
+  async roots(): Promise<readonly AthenaLibraryRootValue[]> {
+    const rows = this.db.prepare('SELECT * FROM library_roots ORDER BY root_kind, display_name, root_id').all() as unknown as RootRow[]
+    const managed = rows.find(row => row.root_kind === 'managed')
+    const managedValue: AthenaLibraryRootValue = {
+      rootId: MANAGED_ROOT_ID, kind: 'managed', displayName: 'Athena资料库', displayPath: this.managedRootPath,
+      status: await pathExists(this.managedRootPath) ? 'online' : 'offline', attachedAt: managed?.attached_at ?? '',
+    }
+    return [managedValue, ...rows.filter(row => row.root_kind === 'external').map(rootValue)]
+  }
+
+  /** Register one user-selected external root without walking its contents. */
+  async attachRoot(sourcePath: string, displayName?: string): Promise<AthenaLibraryRootValue> {
+    const absolutePath = await realpath(sourcePath)
+    if (!isAbsolute(sourcePath) || !(await stat(absolutePath)).isDirectory()) throw new Error('athena-library: selected root must be an existing directory')
+    if (resolve(absolutePath) === resolve(this.managedRootPath)) throw new Error('athena-library: managed library root cannot be attached as an external root')
+    const existing = this.db.prepare('SELECT * FROM library_roots WHERE absolute_path = ?').get(absolutePath) as RootRow | undefined
+    if (existing !== undefined) {
+      if (existing.root_kind !== 'external') throw new Error('athena-library: selected path is the managed library root')
+      this.db.prepare("UPDATE library_roots SET status = 'online' WHERE root_id = ?").run(existing.root_id)
+      return rootValue({ ...existing, status: 'online' })
+    }
+    const root: RootRow = {
+      root_id: randomUUID(), root_kind: 'external', display_name: displayName?.trim() || basename(absolutePath),
+      absolute_path: absolutePath, status: 'online', attached_at: new Date().toISOString(),
+    }
+    this.db.prepare('INSERT INTO library_roots(root_id, root_kind, display_name, absolute_path, status, attached_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(root.root_id, root.root_kind, root.display_name, root.absolute_path, root.status, root.attached_at)
+    return rootValue(root)
+  }
+
+  /** Detach one external root without deleting source files or cached versions. */
+  detachRoot(rootId: string): void {
+    if (rootId === MANAGED_ROOT_ID) throw new Error('athena-library: the managed library root cannot be detached')
+    this.write(() => {
+      const root = this.db.prepare("SELECT root_id FROM library_roots WHERE root_id=? AND root_kind='external'").get(rootId)
+      if (root === undefined) throw new Error('athena-library: unknown external root')
+      this.db.prepare('UPDATE library_sources SET root_id=NULL WHERE root_id=?').run(rootId)
+      this.db.prepare("DELETE FROM library_roots WHERE root_id=? AND root_kind='external'").run(rootId)
+    })
+  }
+
+  /** List one direct directory level under a managed or explicitly attached root. */
+  async browse(rootId: string, relativePath = '', cursor?: string, limit = 100): Promise<AthenaLibraryPageValue<AthenaLibraryBrowseEntry>> {
+    const root = this.root(rootId)
+    const base = safeRootJoin(root.absolute_path, relativePath)
+    if (!(await pathExists(base))) return { items: [] }
+    const rows = await readdir(base, { withFileTypes: true })
+    const visible = rows.filter(entry => !(root.root_kind === 'managed' && relativePath === '' && entry.name === '.athena'))
+      .map(entry => ({
+        name: entry.name,
+        kind: entry.isDirectory() ? 'directory' as const : entry.isFile() ? supportedExtension(entry.name) ? 'file' as const : 'unsupported' as const : 'unsupported' as const,
+        relativePath: relativePath === '' ? entry.name : `${relativePath}/${entry.name}`,
+      })).sort((a, b) => a.name.localeCompare(b.name))
+    return page(visible, cursor, limit)
+  }
+
+  /** Import a picker-selected source as a visible managed copy plus immutable version blob. */
+  async importFile(sourcePath: string, displayName?: string): Promise<{
+    file: AthenaLibraryFileValue
+    version: AthenaLibraryVersionValue
+    created: boolean
+  }> {
+    const canonicalSource = await realpath(sourcePath)
+    const info = await stat(canonicalSource)
+    if (!info.isFile()) throw new Error('athena-library: selected import must be a regular file')
+    const name = displayName?.trim() || basename(canonicalSource)
+    const bytes = new Uint8Array(await readFile(canonicalSource))
+    const mime = fileMime(name, bytes)
+    const sourceKey = `imported:${canonicalSource}`
+    const existing = this.db.prepare('SELECT file_id FROM library_sources WHERE source_key = ?').get(sourceKey) as { file_id: string } | undefined
+    if (existing !== undefined) {
+      const fileId = existing.file_id
+      const managed = this.db.prepare('SELECT display_path FROM library_sources WHERE file_id=?').get(fileId) as { display_path: string }
+      await replaceVisibleCopy(managed.display_path, bytes)
+      const version = await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
+      return { file: this.file(fileId), version, created: false }
+    }
+    const fileId = randomUUID()
+    const root = await this.ensureManagedRoot()
+    const folder = join(root.absolute_path, IMPORT_DIR)
+    await mkdir(folder, { recursive: true, mode: 0o700 })
+    const physicalName = managedName(name, fileId)
+    const displayPath = join(folder, physicalName)
+    await writeExclusive(displayPath, bytes)
+    this.db.prepare('INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at) VALUES (?,? ,\'imported\',\'\',?,?)')
+      .run(fileId, name, new Date().toISOString(), new Date().toISOString())
+    this.db.prepare('INSERT INTO library_sources(file_id,source_key,display_path,source_path,root_id,relative_path) VALUES (?,?,?,?,?,?)')
+      .run(fileId, sourceKey, displayPath, canonicalSource, root.root_id, `${IMPORT_DIR}/${physicalName}`)
+    const version = await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
+    return { file: this.file(fileId), version, created: true }
+  }
+
+  /** Register or explicitly refresh one file inside an external root; preserve its source location. */
+  async registerExternalFile(rootId: string, relativePath: string): Promise<{
+    file: AthenaLibraryFileValue
+    version: AthenaLibraryVersionValue
+    created: boolean
+  }> {
+    const root = this.root(rootId)
+    if (root.root_kind !== 'external') throw new Error('athena-library: file registration requires an external root')
+    const source = safeRootJoin(root.absolute_path, relativePath)
+    const canonicalSource = await realpath(source)
+    if (!isWithin(root.absolute_path, canonicalSource)) throw new Error('athena-library: file is outside the attached root')
+    const info = await stat(canonicalSource)
+    if (!info.isFile()) throw new Error('athena-library: selected entry must be a regular file')
+    const name = basename(canonicalSource)
+    const bytes = new Uint8Array(await readFile(canonicalSource))
+    const mime = fileMime(name, bytes)
+    const sourceKey = `external:${canonicalSource}`
+    const sourceRow = this.db.prepare('SELECT file_id FROM library_sources WHERE source_key = ?').get(sourceKey) as { file_id: string } | undefined
+    let created = false
+    let fileId: string
+    if (sourceRow === undefined) {
+      created = true
+      fileId = randomUUID()
+      const versionId = randomUUID()
+      const versionNumber = 1
+      const now = new Date().toISOString()
+      const locator = await this.writeBlob(fileId, versionId, bytes)
+      this.db.prepare('INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at) VALUES (?,?,\'external\',?,?,?)')
+        .run(fileId, name, versionId, now, now)
+      this.db.prepare('INSERT INTO library_sources(file_id,source_key,display_path,source_path,root_id,relative_path) VALUES (?,?,?,?,?,?)')
+        .run(fileId, sourceKey, canonicalSource, canonicalSource, rootId, normalizeRelative(root.absolute_path, canonicalSource))
+      this.db.prepare('INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,source_modified_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(versionId, fileId, versionNumber, sha256(bytes), bytes.byteLength, mime, locator, info.mtime.toISOString(), now)
+    } else {
+      fileId = sourceRow.file_id
+      this.db.prepare('UPDATE library_sources SET root_id = ?, relative_path = ?, display_path = ?, source_path = ? WHERE file_id = ?')
+        .run(rootId, normalizeRelative(root.absolute_path, canonicalSource), canonicalSource, canonicalSource, fileId)
+      await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
+    }
+    this.db.prepare("UPDATE library_roots SET status = 'online' WHERE root_id = ?").run(rootId)
+    return { file: this.file(fileId), version: this.currentVersion(fileId), created }
+  }
+
+  /** Refresh explicitly selected file or direct child files of one attached root. */
+  async refresh(rootId: string, relativePath?: string): Promise<readonly AthenaLibraryFileValue[]> {
+    const root = this.root(rootId)
+    if (root.root_kind !== 'external') throw new Error('athena-library: refresh requires an external root')
+    const targetPath = safeRootJoin(root.absolute_path, relativePath ?? '')
+    const info = await stat(targetPath)
+    const paths: string[] = info.isDirectory()
+      ? (await readdir(targetPath, { withFileTypes: true })).filter(entry => entry.isFile() && supportedExtension(entry.name))
+        .map(entry => join(targetPath, entry.name))
+      : [targetPath]
+    const changed: AthenaLibraryFileValue[] = []
+    for (const path of paths) {
+      if (!supportedExtension(path)) continue
+      const before = this.db.prepare('SELECT s.file_id, f.current_version_id FROM library_sources s JOIN library_files f USING(file_id) WHERE s.source_key = ?')
+        .get(`external:${await realpath(path)}`) as { file_id: string; current_version_id: string } | undefined
+      const registered = await this.registerExternalFile(rootId, normalizeRelative(root.absolute_path, path))
+      if (before === undefined || before.current_version_id !== registered.file.currentVersionId) changed.push(registered.file)
+    }
+    return changed
+  }
+
+  /** Read one page of registered files by name/root/folder. */
+  async list(request: { view?: 'all' | 'recent'; query?: string; rootId?: string; relativePath?: string; sourceKind?: 'imported' | 'external'; cursor?: string; limit?: number }): Promise<AthenaLibraryPageValue<AthenaLibraryFileValue>> {
+    const where: string[] = []
+    const args: (string | number)[] = []
+    if (request.query?.trim()) { where.push('f.name LIKE ?'); args.push(`%${request.query.trim()}%`) }
+    if (request.rootId !== undefined) { where.push('s.root_id = ?'); args.push(request.rootId) }
+    if (request.sourceKind !== undefined) { where.push('f.source_kind = ?'); args.push(request.sourceKind) }
+    const relativePath = request.relativePath === undefined ? undefined : normalizeLibraryRelativePath(request.relativePath)
+    if (relativePath !== undefined && relativePath !== '') {
+      where.push("(s.relative_path = ? OR s.relative_path LIKE ? ESCAPE '\\')")
+      args.push(relativePath, `${escapeLike(relativePath)}/%`)
+    }
+    const recentJoin = `LEFT JOIN (SELECT file_id,MAX(used_at) AS last_used_at FROM (
+      SELECT file_id,created_at AS used_at FROM resource_links WHERE target_kind='message'
+      UNION ALL SELECT i.file_id,m.frozen_at AS used_at FROM execution_file_inputs i JOIN execution_input_manifests m USING(execution_id)
+    ) GROUP BY file_id) recent USING(file_id)`
+    if (request.view === 'recent') where.push('recent.last_used_at IS NOT NULL')
+    const rows = this.db.prepare(`SELECT f.file_id,f.name,f.source_kind,f.current_version_id,f.updated_at,s.display_path,s.source_path,s.root_id,s.relative_path,
+      CASE WHEN s.root_id IS NULL THEN 'missing' WHEN r.root_kind='managed' THEN 'online' ELSE r.status END AS source_status,
+      v.version_number AS current_version_number,v.mime_type AS current_mime_type,recent.last_used_at
+      FROM library_files f JOIN library_sources s USING(file_id) LEFT JOIN library_roots r USING(root_id)
+      LEFT JOIN library_file_versions v ON v.version_id=f.current_version_id ${recentJoin}
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(recent.last_used_at,f.updated_at) DESC,f.file_id DESC`).all(...args) as unknown as (FileRow & { last_used_at: string | null })[]
+    const files = rows.map(row => ({ ...this.fileValue(row), ...(row.last_used_at === null ? {} : { lastUsedAt: row.last_used_at }) }))
+    return page(files, request.cursor, request.limit ?? 50)
+  }
+
+  /** Read one file and immutable version history. */
+  file(fileId: string): AthenaLibraryFileValue {
+    const row = this.db.prepare(`SELECT f.*, s.display_path, s.source_path, s.root_id, s.relative_path,
+      CASE WHEN s.root_id IS NULL THEN 'missing' WHEN r.root_kind = 'managed' THEN 'online' ELSE r.status END AS source_status
+      , v.version_number AS current_version_number, v.mime_type AS current_mime_type
+      FROM library_files f JOIN library_sources s USING(file_id) LEFT JOIN library_roots r USING(root_id)
+      LEFT JOIN library_file_versions v ON v.version_id=f.current_version_id WHERE f.file_id = ?`).get(fileId) as FileRow | undefined
+    if (row === undefined) throw new Error('athena-library: unknown file')
+    return this.fileValue(row)
+  }
+
+  private fileValue(row: FileRow): AthenaLibraryFileValue {
+    return {
+      fileId: row.file_id, name: row.name, kind: isTextMime(row.current_mime_type) ? 'text' : isDocumentMime(row.current_mime_type, row.name) ? 'office' : 'unsupported',
+      supported: isTextMime(row.current_mime_type) || isDocumentMime(row.current_mime_type, row.name), sourceKind: row.source_kind,
+      currentVersionId: row.current_version_id, currentVersionNumber: row.current_version_number, displayPath: row.display_path,
+      ...(row.source_path === null ? {} : { sourcePath: row.source_path }),
+      ...(row.root_id === null ? {} : { rootId: row.root_id }), ...(row.relative_path === null ? {} : { relativePath: row.relative_path }),
+      sourceStatus: row.source_status, updatedAt: row.updated_at,
+    }
+  }
+
+  /** Get a file value and all immutable versions, newest first. */
+  async fileDetail(fileId: string): Promise<{ file: AthenaLibraryFileValue; versions: readonly AthenaLibraryVersionValue[] }> {
+    const versions = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id = ? ORDER BY version_number DESC').all(fileId) as unknown as VersionRow[]
+    return { file: this.file(fileId), versions: versions.map(row => this.versionDisplay(row)) }
+  }
+
+  /** Read one version's display fields after verifying that it belongs to the file. */
+  versionValueFor(fileId: string, versionId: string): AthenaLibraryVersionValue {
+    return this.versionDisplay(this.version(fileId, versionId))
+  }
+
+  /** Read a complete text version through bounded pages without silently truncating it. */
+  async readAllText(fileId: string, versionId: string): Promise<string> {
+    const chunks: string[] = []
+    let offset = 1
+    for (;;) {
+      const current = await this.readText(fileId, versionId, offset, MAX_PAGE_LINES)
+      chunks.push(current.text)
+      if (current.eof) return chunks.join('\n')
+      if (current.lines === 0) throw new Error('athena-library: text reader did not advance')
+      offset += current.lines
+    }
+  }
+
+  /** Read an exact version with bounded 1-based line paging and content-hash verification. */
+  async readText(fileId: string, versionId: string, offset = 1, limit = 500): Promise<{
+    fileId: string
+    versionId: string
+    sha256: string
+    offset: number
+    text: string
+    lines: number
+    eof: boolean
+  }> {
+    if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_LINES) throw new Error('athena-library: invalid text page')
+    const version = this.version(fileId, versionId)
+    if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: text version exceeds the readable size limit')
+    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
+    if (sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    if (text.includes('\0')) throw new Error('athena-library: binary files are not readable as text')
+    const allLines = text.split(/\r?\n/)
+    const start = offset - 1
+    const selected = allLines.slice(start, start + limit)
+    return { fileId, versionId, sha256: version.sha256, offset, text: selected.join('\n'), lines: selected.length, eof: start + selected.length >= allLines.length }
+  }
+
+  /** Read a bounded byte range from a verified immutable version. */
+  async readVersionBytes(fileId: string, versionId: string, offset: number, limit = 256 * 1024): Promise<{
+    fileId: string
+    versionId: string
+    sha256: string
+    mimeType: string
+    offset: number
+    nextOffset?: number
+    eof: boolean
+    bytesBase64: string
+  }> {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1024 * 1024) {
+      throw new Error('athena-library: invalid binary page')
+    }
+    const version = this.version(fileId, versionId)
+    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
+    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    if (offset > bytes.byteLength) throw new Error('athena-library: binary offset exceeds version size')
+    const end = Math.min(bytes.byteLength, offset + limit)
+    return {
+      fileId, versionId, sha256: version.sha256, mimeType: version.mime_type, offset,
+      ...(end < bytes.byteLength ? { nextOffset: end } : {}), eof: end === bytes.byteLength,
+      bytesBase64: Buffer.from(bytes.subarray(offset, end)).toString('base64'),
+    }
+  }
+
+  /** Materialize one verified immutable version for an OS open/reveal action. */
+  async materializeVersion(fileId: string, versionId: string): Promise<string> {
+    const version = this.version(fileId, versionId)
+    const file = this.file(fileId)
+    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
+    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const safeName = basename(file.name).replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_') || 'file'
+    const directory = join(this.managedRootPath, '.athena', 'library', 'opened', fileId, versionId)
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const target = join(directory, safeName)
+    if (await pathExists(target)) {
+      const existing = new Uint8Array(await readFile(target))
+      if (sha256(existing) !== version.sha256) throw new Error('athena-library: immutable materialization path was altered')
+      return target
+    }
+    const temporary = `${target}.${randomUUID()}.tmp`
+    await writeExclusive(temporary, bytes)
+    try { await rename(temporary, target) } catch (error) {
+      if (await pathExists(target)) await rm(temporary, { force: true })
+      else throw error
+    }
+    return target
+  }
+
+  /** Copy one exact immutable input version into the task's fixed, read-only input folder. */
+  async copyVersionToInput(fileId: string, versionId: string, inputDirectory: string): Promise<string> {
+    const version = this.version(fileId, versionId)
+    const file = this.file(fileId)
+    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
+    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const extension = extname(file.name)
+    const stem = basename(file.name, extension).replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_') || 'file'
+    const target = join(inputDirectory, `${stem}__${fileId.slice(0, 8)}${extension}`)
+    await mkdir(inputDirectory, { recursive: true, mode: 0o700 })
+    if (await pathExists(target)) {
+      const existing = new Uint8Array(await readFile(target))
+      if (sha256(existing) !== version.sha256) throw new Error('athena-library: fixed input version copy was altered')
+      return target
+    }
+    const temporary = `${target}.${randomUUID()}.tmp`
+    await writeExclusive(temporary, bytes)
+    await chmod(temporary, 0o400)
+    try { await rename(temporary, target) } catch (error) {
+      if (await pathExists(target)) await rm(temporary, { force: true })
+      else throw error
+    }
+    return target
+  }
+
+  /** Read an exact parser cache or lazily extract the requested immutable binary version. */
+  async readDocument(input: { fileId: string; versionId: string; extractionId?: string; cursor?: string; limit?: number },
+    parser: { name: string; version: string; extract(path: string, mimeType: string, name: string): Promise<readonly Omit<AthenaDocumentBlockValue, 'blockId' | 'ordinal'>[]> }): Promise<AthenaLibraryDocumentReadValue> {
+    const file = this.file(input.fileId)
+    const version = this.version(input.fileId, input.versionId)
+    if (!isDocumentMime(version.mime_type, file.name)) return { fileId: input.fileId, versionId: input.versionId,
+      extractionState: 'unsupported', readable: false, blocks: [], error: { code: 'UNSUPPORTED_FORMAT', message: `No bundled extractor supports ${file.name}.` } }
+    const limit = input.limit ?? 100
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new Error('athena-library: invalid document page size')
+    const extractionSql = input.extractionId === undefined
+      ? 'SELECT * FROM library_document_extractions WHERE file_id=? AND version_id=? AND extractor_name=? AND extractor_version=?'
+      : 'SELECT * FROM library_document_extractions WHERE file_id=? AND version_id=? AND extraction_id=?'
+    const extractionArgs = input.extractionId === undefined
+      ? [input.fileId, input.versionId, parser.name, parser.version] : [input.fileId, input.versionId, input.extractionId]
+    let extraction = this.db.prepare(extractionSql).get(...extractionArgs) as ExtractionRow | undefined
+    if (input.extractionId !== undefined && extraction === undefined) throw new Error('athena-library: unknown extraction for this immutable version')
+    if (input.extractionId === undefined && (extraction === undefined || extraction.state === 'failed' || extraction.state === 'extracting')) {
+      const key = `${input.fileId}:${input.versionId}:${parser.name}:${parser.version}`
+      let pending = this.extractionJobs.get(key)
+      if (pending === undefined) {
+        const extractionId = extraction?.extraction_id ?? randomUUID()
+        const at = new Date().toISOString()
+        this.db.prepare(`INSERT INTO library_document_extractions(extraction_id,file_id,version_id,extractor_name,extractor_version,state,created_at,updated_at)
+          VALUES(?,?,?,?,?,'extracting',?,?) ON CONFLICT(file_id,version_id,extractor_name,extractor_version)
+          DO UPDATE SET state='extracting',error_code=NULL,error_message=NULL,updated_at=excluded.updated_at`)
+          .run(extractionId, input.fileId, input.versionId, parser.name, parser.version, at, at)
+        pending = (async () => {
+          try {
+            const path = await this.materializeVersion(input.fileId, input.versionId)
+            const blocks = await parser.extract(path, version.mime_type, file.name)
+            const record = this.db.prepare('SELECT extraction_id FROM library_document_extractions WHERE file_id=? AND version_id=? AND extractor_name=? AND extractor_version=?')
+              .get(input.fileId, input.versionId, parser.name, parser.version) as { extraction_id: string }
+            const state = this.write(() => {
+              this.db.prepare('DELETE FROM library_document_blocks WHERE extraction_id=?').run(record.extraction_id)
+              const insert = this.db.prepare('INSERT INTO library_document_blocks(extraction_id,block_id,ordinal,kind,text,location_json) VALUES(?,?,?,?,?,?)')
+              blocks.forEach((block, ordinal) => {
+                const blockId = createHash('sha256').update(`${ordinal}\0${block.kind}\0${JSON.stringify(block.location)}\0${block.text}`).digest('hex').slice(0, 32)
+                insert.run(record.extraction_id, blockId, ordinal, block.kind, block.text, JSON.stringify(block.location))
+              })
+              const nextState = blocks.length === 0 ? 'no_text' : 'ready'
+              this.db.prepare('UPDATE library_document_extractions SET state=?,updated_at=? WHERE extraction_id=?').run(nextState, new Date().toISOString(), record.extraction_id)
+              return nextState
+            })
+            this.work?.append('library.extraction.ready', { payload: { fileId: input.fileId, versionId: input.versionId, extractionId: record.extraction_id, extractionState: state } })
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error)
+            this.db.prepare("UPDATE library_document_extractions SET state='failed',error_code='EXTRACTION_FAILED',error_message=?,updated_at=? WHERE file_id=? AND version_id=? AND extractor_name=? AND extractor_version=?")
+              .run(message.slice(0, 2000), new Date().toISOString(), input.fileId, input.versionId, parser.name, parser.version)
+          }
+        })().finally(() => this.extractionJobs.delete(key))
+        this.extractionJobs.set(key, pending)
+      }
+      await pending
+      extraction = this.db.prepare(extractionSql).get(...extractionArgs) as ExtractionRow | undefined
+    }
+    if (extraction === undefined) throw new Error('athena-library: extraction state was not recorded')
+    const offset = documentOffset(input.cursor, extraction.extraction_id)
+    const all = this.db.prepare('SELECT block_id,ordinal,kind,text,location_json FROM library_document_blocks WHERE extraction_id=? ORDER BY ordinal').all(extraction.extraction_id) as
+      { block_id: string; ordinal: number; kind: AthenaDocumentBlockValue['kind']; text: string; location_json: string }[]
+    const blocks = all.slice(offset, offset + limit).map(row => ({ blockId: row.block_id, ordinal: row.ordinal, kind: row.kind,
+      text: row.text, location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }))
+    const readable = (extraction.state === 'ready' || extraction.state === 'partial') && all.length > 0
+    return { fileId: input.fileId, versionId: input.versionId, extractionId: extraction.extraction_id,
+      extractorName: extraction.extractor_name, extractorVersion: extraction.extractor_version, extractionState: extraction.state,
+      readable, blocks, ...(offset + blocks.length < all.length ? { nextCursor: Buffer.from(JSON.stringify({ extractionId: extraction.extraction_id, offset: offset + blocks.length })).toString('base64url') } : {}),
+      ...(extraction.error_code === null ? {} : { error: { code: extraction.error_code, message: extraction.error_message ?? 'Extraction failed.' } }),
+    }
+  }
+
+  /** List file versions with service-owned display labels. */
+  versions(fileId: string): readonly AthenaLibraryVersionValue[] {
+    return (this.db.prepare('SELECT * FROM library_file_versions WHERE file_id = ? ORDER BY version_number DESC').all(fileId) as unknown as VersionRow[]).map(versionValue)
+  }
+
+  /** Add an idempotent resource link to a file version. */
+  link(
+    input: AthenaResourceRef & { targetKind: AthenaResourceTarget; targetId: string; sourceRequestId?: string },
+  ): AthenaResourceLinkValue {
+    this.version(input.fileId, input.versionId)
+    this.validateReference(input)
+    const prior = this.db.prepare('SELECT link_id FROM resource_links WHERE file_id=? AND version_id=? AND target_kind=? AND target_id=? AND purpose=?')
+      .get(input.fileId, input.versionId, input.targetKind, input.targetId, input.purpose) as { link_id: string } | undefined
+    const linkId = prior?.link_id ?? randomUUID()
+    const citation = [input.sourceExtractionId ?? null, input.blockIds === undefined ? null : JSON.stringify(input.blockIds),
+      input.location === undefined ? null : JSON.stringify(input.location), input.excerptSha256 ?? null]
+    if (prior === undefined) this.db.prepare(`INSERT INTO resource_links(link_id,file_id,version_id,target_kind,target_id,purpose,excerpt,source_request_id,created_at,
+      source_extraction_id,block_ids_json,location_json,excerpt_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(linkId, input.fileId, input.versionId, input.targetKind, input.targetId, input.purpose, input.excerpt ?? null,
+        input.sourceRequestId ?? null, new Date().toISOString(), ...citation)
+    else this.db.prepare('UPDATE resource_links SET excerpt=?,source_request_id=?,source_extraction_id=?,block_ids_json=?,location_json=?,excerpt_sha256=? WHERE link_id=?')
+      .run(input.excerpt ?? null, input.sourceRequestId ?? null, ...citation, linkId)
+    return this.linkById(linkId)
+  }
+
+  /** Remove one relation without deleting its file. */
+  unlink(linkId: string): boolean { return this.db.prepare('DELETE FROM resource_links WHERE link_id=?').run(linkId).changes > 0 }
+
+  /** Page references and attach display labels for the referenced version. */
+  links(targetKind: AthenaResourceTarget, targetId: string, cursor?: string, limit = 50): AthenaLibraryPageValue<AthenaResourceLinkValue> {
+    const rows = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
+      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
+      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
+      WHERE l.target_kind=? AND l.target_id=? ORDER BY l.created_at,l.link_id`).all(targetKind, targetId) as unknown as LinkRow[]
+    return page(rows.map(linkValue), cursor, limit)
+  }
+
+  /** Read refs for a bounded message-sequence set in one SQLite query. */
+  messageLinksForSequences(
+    sessionId: string,
+    messageSeqs: readonly number[],
+  ): Readonly<Record<string, readonly AthenaResourceLinkValue[]>> {
+    const seqs = [...new Set(messageSeqs)].filter(seq => Number.isSafeInteger(seq) && seq > 0)
+    if (seqs.length > 500) throw new Error('athena-library: too many message sequences')
+    const result: Record<string, AthenaResourceLinkValue[]> = Object.fromEntries(seqs.map(seq => [String(seq), []]))
+    if (seqs.length === 0) return result
+    const targetIds = seqs.map(seq => `${sessionId}:${String(seq)}`)
+    const placeholders = targetIds.map(() => '?').join(',')
+    const rows = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
+      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
+      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
+      WHERE l.target_kind='message' AND l.target_id IN (${placeholders}) ORDER BY l.created_at,l.link_id`).all(...targetIds) as unknown as LinkRow[]
+    for (const row of rows) result[row.target_id.slice(sessionId.length + 1)]?.push(linkValue(row))
+    return result
+  }
+
+  /** Persist a resource-send request before invoking the real Session prompt. */
+  stageSend(request: { requestId: string; sessionId: string; mode: 'queue' | 'steer'; refs: readonly AthenaResourceRef[] }): void {
+    const refs = this.normalizeRefs(request.refs)
+    const existing = this.db.prepare('SELECT * FROM resource_sends WHERE request_id=?').get(request.requestId) as SendRow | undefined
+    if (existing !== undefined) {
+      if (existing.session_id !== request.sessionId || existing.refs_json !== JSON.stringify(refs)) throw new Error('athena-library: requestId was already used for another resource send')
+      return
+    }
+    this.db.prepare('INSERT INTO resource_sends(request_id,session_id,mode,refs_json,status,created_at) VALUES (?,?,?,?,?,?)')
+      .run(request.requestId, request.sessionId, request.mode, JSON.stringify(refs), 'sending', new Date().toISOString())
+  }
+
+  /** Mark prompt accepted; the durable user event later binds its sequence. */
+  acceptedSend(requestId: string): void { this.db.prepare("UPDATE resource_sends SET status=CASE WHEN message_seq IS NULL THEN 'accepted' ELSE 'bound' END WHERE request_id=? AND status='sending'").run(requestId) }
+  /** Delete a send that did not become an accepted durable user message. */
+  failedSend(requestId: string): void { this.db.prepare("DELETE FROM resource_sends WHERE request_id=? AND status='sending'").run(requestId) }
+
+  /** Link a staged send to the exact durable message sequence once. */
+  bindSendMessage(requestId: string, sessionId: string, seq: number): readonly AthenaResourceLinkValue[] {
+    const row = this.db.prepare("SELECT * FROM resource_sends WHERE request_id=? AND session_id=? AND status IN ('accepted','sending')").get(requestId, sessionId) as SendRow | undefined
+    if (row === undefined) return []
+    if (row.message_seq !== null) return this.links('message', `${sessionId}:${String(row.message_seq)}`).items
+    const refs = JSON.parse(row.refs_json) as AthenaResourceRef[]
+    const targetId = `${sessionId}:${String(seq)}`
+    const created: AthenaResourceLinkValue[] = []
+    this.write(() => {
+      for (const ref of refs) created.push(this.link({ ...ref, targetKind: 'message', targetId, sourceRequestId: requestId }))
+      this.db.prepare('UPDATE resource_sends SET status=?, message_seq=? WHERE request_id=?').run('bound', seq, requestId)
+    })
+    return created
+  }
+
+  /** Read durable message refs for the exact requestId that submitted the prompt. */
+  messageRefsForRequest(sessionId: string, requestId: string): readonly AthenaResourceRef[] {
+    const send = this.db.prepare("SELECT message_seq FROM resource_sends WHERE request_id=? AND session_id=? AND status='bound'")
+      .get(requestId, sessionId) as { message_seq: number | null } | undefined
+    if (send === undefined || send.message_seq === null) return []
+    return this.links('message', sessionId + ':' + String(send.message_seq)).items.map(link => ({
+      fileId: link.fileId, versionId: link.versionId, purpose: link.purpose,
+      ...(link.excerpt === undefined ? {} : { excerpt: link.excerpt }),
+    }))
+  }
+
+  /** Read refs for the exact in-flight request before its user message gets a durable sequence. */
+  requestRefsForContext(sessionId: string, requestId: string): readonly AthenaResourceRef[] {
+    const send = this.db.prepare('SELECT status,refs_json FROM resource_sends WHERE request_id=? AND session_id=?')
+      .get(requestId, sessionId) as { status: string; refs_json: string } | undefined
+    if (send === undefined || !['sending', 'accepted', 'bound'].includes(send.status)) return []
+    if (send.status === 'bound') return this.messageRefsForRequest(sessionId, requestId)
+    return JSON.parse(send.refs_json) as AthenaResourceRef[]
+  }
+
+  /** Read the fixed execution inputs, or the selected inputs and exact attachments for this work request. */
+  workRefsForContext(binding: { session_id: string; request_id: string; task_id: string | null; execution_id: string | null }): readonly AthenaResourceRef[] {
+    const frozen = binding.execution_id === null ? undefined : this.executionInputs(binding.execution_id)
+    if (frozen?.frozen) return frozen.items
+    const selected = binding.task_id === null ? [] : this.selection(binding.task_id).refs
+    return [...new Map([...selected, ...this.requestRefsForContext(binding.session_id, binding.request_id)]
+      .map(item => [`${item.fileId}:${item.versionId}`, item])).values()]
+  }
+
+  /** Link message refs to a task and initialize the task's next-run selection once. */
+  attachMessageToTask(sessionId: string, seq: number, requestId: string, taskId: string): void {
+    const targetId = `${sessionId}:${String(seq)}`
+    const refs = this.links('message', targetId).items
+    this.adoptRefsToTask(requestId, taskId, refs.map(({ fileId, versionId, purpose, excerpt }) => ({
+      fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }),
+    })))
+  }
+
+  /** Adopt this exact request's accepted refs before message persistence, once per task/request. */
+  adoptRequestToTask(sessionId: string, requestId: string, taskId: string): void {
+    this.adoptRefsToTask(requestId, taskId, this.requestRefsForContext(sessionId, requestId))
+  }
+
+  private adoptRefsToTask(requestId: string, taskId: string, refs: readonly AthenaResourceRef[]): void {
+    if (refs.length === 0) return
+    this.write(() => {
+      const adopted = this.db.prepare('SELECT 1 AS present FROM task_input_message_adoptions WHERE task_id=? AND request_id=?').get(taskId, requestId)
+      if (adopted !== undefined) return
+      for (const ref of refs) this.link({ ...ref, targetKind: 'task', targetId: taskId, sourceRequestId: requestId })
+      const current = this.selection(taskId)
+      this.setSelection(taskId, refs.map(({ fileId, versionId, purpose, excerpt }) =>
+        ({ fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }) })), current.revision)
+      this.db.prepare('INSERT INTO task_input_message_adoptions(task_id,request_id,adopted_at) VALUES (?,?,?)')
+        .run(taskId, requestId, new Date().toISOString())
+    })
+  }
+
+  /** Replace a task's next-execution input selection under a compare-and-set revision. */
+  setSelection(
+    taskId: string,
+    refs: readonly AthenaResourceRef[],
+    expectedRevision?: number,
+  ): { taskId: string; selectionRevision: number; refs: readonly AthenaResourceLinkValue[] } {
+    const normalized = this.normalizeRefs(refs)
+    const current = this.selection(taskId)
+    if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('athena-library: input selection revision conflict')
+    const currentNormalized = current.refs.map(({ fileId, versionId, purpose, excerpt }) =>
+      ({ fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }) }))
+    if (JSON.stringify(currentNormalized) === JSON.stringify(normalized)) {
+      return { taskId, selectionRevision: current.revision, refs: current.refs }
+    }
+    const next = current.revision + 1
+    const stamp = new Date().toISOString()
+    this.db.prepare(`INSERT INTO task_file_input_selections(task_id,selection_revision,refs_json,updated_at) VALUES (?,?,?,?)
+      ON CONFLICT(task_id) DO UPDATE SET selection_revision=excluded.selection_revision,refs_json=excluded.refs_json,updated_at=excluded.updated_at`)
+      .run(taskId, next, JSON.stringify(normalized), stamp)
+    const linkValues = normalized.map(ref => this.link({ ...ref, targetKind: 'task', targetId: taskId }))
+    this.work?.bumpDetailRevision(taskId)
+    return { taskId, selectionRevision: next, refs: linkValues }
+  }
+
+  /** Read the explicit next-run selection, including an empty revision-zero selection. */
+  selection(taskId: string): { revision: number; refs: readonly AthenaResourceLinkValue[] } {
+    const row = this.db.prepare('SELECT selection_revision,refs_json,updated_at FROM task_file_input_selections WHERE task_id=?').get(taskId) as { selection_revision: number; refs_json: string; updated_at: string } | undefined
+    if (row === undefined) return { revision: 0, refs: [] }
+    const refs = JSON.parse(row.refs_json) as AthenaResourceRef[]
+    return { revision: row.selection_revision, refs: refs.map((ref) => {
+      const version = this.version(ref.fileId, ref.versionId)
+      return { linkId: '', fileId: ref.fileId, fileName: this.file(ref.fileId).name, versionId: ref.versionId,
+        versionNumber: version.version_number, targetKind: 'task', targetId: taskId, purpose: ref.purpose,
+        ...(ref.excerpt === undefined ? {} : { excerpt: ref.excerpt }), createdAt: row.updated_at }
+    }) }
+  }
+
+  /** Create one immutable execution manifest, including a durable zero-input record. */
+  freezeExecution(
+    executionId: string,
+    taskId: string,
+    sourceRequestId?: string,
+    refsOverride?: readonly AthenaResourceRef[],
+  ): { selectionRevision: number; refs: readonly AthenaExecutionFileInputValue[] } {
+    const manifest = this.db.prepare('SELECT selection_revision FROM execution_input_manifests WHERE execution_id=?').get(executionId) as { selection_revision: number } | undefined
+    if (manifest !== undefined) return { selectionRevision: manifest.selection_revision, refs: this.executionInputs(executionId).items }
+    const selection = this.selection(taskId)
+    this.write(() => this.freezeExecutionInTransaction(executionId, taskId, sourceRequestId, refsOverride))
+    return { selectionRevision: selection.revision, refs: this.executionInputs(executionId).items }
+  }
+
+  /** Freeze file inputs under a WorkStore-owned transaction without opening a nested SQLite transaction. */
+  freezeExecutionInTransaction(
+    executionId: string,
+    taskId: string,
+    sourceRequestId?: string,
+    refsOverride?: readonly AthenaResourceRef[],
+  ): { selectionRevision: number; refs: readonly AthenaExecutionFileInputValue[] } {
+    const manifest = this.db.prepare('SELECT selection_revision FROM execution_input_manifests WHERE execution_id=?').get(executionId) as { selection_revision: number } | undefined
+    if (manifest !== undefined) return { selectionRevision: manifest.selection_revision, refs: this.executionInputs(executionId).items }
+    const selection = this.selection(taskId)
+    const refs = this.normalizeRefs(refsOverride ?? selection.refs)
+    this.db.prepare('INSERT INTO execution_input_manifests(execution_id,selection_revision,source_request_id,frozen_at) VALUES (?,?,?,?)')
+      .run(executionId, selection.revision, sourceRequestId ?? null, new Date().toISOString())
+    for (const ref of refs) {
+      const version = this.version(ref.fileId, ref.versionId)
+      this.db.prepare(`INSERT INTO execution_file_inputs(execution_id,file_id,version_id,sha256,purpose,excerpt,source_request_id,
+        source_extraction_id,block_ids_json,location_json,excerpt_sha256) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(executionId, ref.fileId, ref.versionId, version.sha256, ref.purpose, ref.excerpt ?? null, sourceRequestId ?? null,
+          ref.sourceExtractionId ?? null, ref.blockIds === undefined ? null : JSON.stringify(ref.blockIds),
+          ref.location === undefined ? null : JSON.stringify(ref.location), ref.excerptSha256 ?? null)
+    }
+    return { selectionRevision: selection.revision, refs: this.executionInputs(executionId).items }
+  }
+
+  /** Read the manifest's immutable file inputs with display labels. */
+  executionInputs(executionId: string, cursor?: string, limit = 100): AthenaExecutionFileInputsValue {
+    const manifest = this.db.prepare('SELECT selection_revision FROM execution_input_manifests WHERE execution_id=?').get(executionId) as { selection_revision: number } | undefined
+    if (manifest === undefined) return { executionId, frozen: false, items: [] }
+    const rows = this.db.prepare(`SELECT i.execution_id,i.file_id,f.name AS file_name,i.version_id,v.version_number,i.sha256,i.purpose,i.excerpt,i.source_request_id,
+      i.source_extraction_id,i.block_ids_json,i.location_json,i.excerpt_sha256
+      FROM execution_file_inputs i JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
+      WHERE i.execution_id=? ORDER BY f.name,i.file_id`).all(executionId) as unknown as InputRow[]
+    const result = page(rows.map(inputValue), cursor, limit)
+    return { executionId, frozen: true, selectionRevision: manifest.selection_revision, ...result }
+  }
+
+  /** Return frozen manifest state and selection revision for plan confirmation. */
+  selectionForPlan(taskId: string): { selectionRevision: number; refs: readonly AthenaResourceLinkValue[] } {
+    const current = this.selection(taskId)
+    return { selectionRevision: current.revision, refs: current.refs }
+  }
+
+  /** Compare-and-set plan confirmation input selection before freezing. */
+  assertSelectionRevision(taskId: string, expectedRevision?: number): number {
+    const selection = this.selection(taskId)
+    if (selection.refs.length > 0 && expectedRevision === undefined) throw new Error('athena-library: selected inputs must be confirmed with the plan')
+    if (expectedRevision !== undefined && expectedRevision !== selection.revision) throw new Error('athena-library: input selection changed; refresh the plan confirmation')
+    return selection.revision
+  }
+
+  /** Resolve an exact file version row and verify that it belongs to the file. */
+  private version(fileId: string, versionId: string): VersionRow {
+    const row = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id=? AND version_id=?').get(fileId, versionId) as VersionRow | undefined
+    if (row === undefined) throw new Error('athena-library: unknown file version')
+    return row
+  }
+
+  private currentVersion(fileId: string): AthenaLibraryVersionValue {
+    const file = this.db.prepare('SELECT current_version_id FROM library_files WHERE file_id=?').get(fileId) as { current_version_id: string } | undefined
+    if (file === undefined) throw new Error('athena-library: unknown file')
+    return this.versionDisplay(this.version(fileId, file.current_version_id))
+  }
+
+  private versionDisplay(row: VersionRow): AthenaLibraryVersionValue {
+    const value = versionValue(row)
+    if (isTextMime(row.mime_type)) return value
+    const extraction = this.db.prepare('SELECT extraction_id,state FROM library_document_extractions WHERE file_id=? AND version_id=? ORDER BY updated_at DESC LIMIT 1')
+      .get(row.file_id, row.version_id) as { extraction_id: string; state: AthenaExtractionState } | undefined
+    return { ...value, extractionState: extraction?.state ?? (value.supported ? 'not_extracted' : 'unsupported'),
+      ...(extraction === undefined ? {} : { extractionId: extraction.extraction_id }) }
+  }
+
+  private async addVersion(
+    fileId: string,
+    name: string,
+    bytes: Uint8Array,
+    mime: string,
+    mtime: string,
+  ): Promise<AthenaLibraryVersionValue> {
+    const hash = sha256(bytes)
+    const prior = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id=? AND sha256=?').get(fileId, hash) as VersionRow | undefined
+    if (prior !== undefined) {
+      this.db.prepare('UPDATE library_files SET name=?,current_version_id=?,updated_at=? WHERE file_id=?').run(name, prior.version_id, new Date().toISOString(), fileId)
+      return this.versionDisplay(prior)
+    }
+    const next = this.db.prepare('SELECT COALESCE(MAX(version_number),0)+1 AS n FROM library_file_versions WHERE file_id=?').get(fileId) as { n: number }
+    const versionId = randomUUID()
+    const createdAt = new Date().toISOString()
+    const locator = await this.writeBlob(fileId, versionId, bytes)
+    this.db.prepare('INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,source_modified_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(versionId, fileId, next.n, hash, bytes.byteLength, mime, locator, mtime, createdAt)
+    this.db.prepare('UPDATE library_files SET name=?,current_version_id=?,updated_at=? WHERE file_id=?').run(name, versionId, createdAt, fileId)
+    return this.versionDisplay(this.version(fileId, versionId))
+  }
+
+  private async writeBlob(fileId: string, versionId: string, bytes: Uint8Array): Promise<string> {
+    const locator = join(BLOB_DIR, fileId.slice(0, 2), `${versionId}.blob`)
+    const absolute = this.blobPath(locator)
+    await mkdir(dirname(absolute), { recursive: true, mode: 0o700 })
+    const handle = await open(absolute, 'wx', 0o600)
+    try { await handle.writeFile(bytes) } finally { await handle.close() }
+    return locator
+  }
+
+  private blobPath(locator: string): string {
+    if (isAbsolute(locator) || locator.split(/[\\/]/).includes('..')) throw new Error('athena-library: invalid blob locator')
+    const base = resolve(this.managedRootPath)
+    const result = resolve(base, locator)
+    if (!isWithin(base, result)) throw new Error('athena-library: blob path escaped managed storage')
+    return result
+  }
+
+  private async ensureManagedRoot(): Promise<RootRow> {
+    const existing = this.db.prepare('SELECT * FROM library_roots WHERE root_id=?').get(MANAGED_ROOT_ID) as RootRow | undefined
+    if (existing !== undefined) return existing
+    const createdAt = new Date().toISOString()
+    const root: RootRow = { root_id: MANAGED_ROOT_ID, root_kind: 'managed', display_name: 'Athena资料库', absolute_path: this.managedRootPath, status: 'online', attached_at: createdAt }
+    await mkdir(this.managedRootPath, { recursive: true, mode: 0o700 })
+    this.db.prepare('INSERT INTO library_roots(root_id,root_kind,display_name,absolute_path,status,attached_at) VALUES (?,?,?,?,?,?)')
+      .run(root.root_id, root.root_kind, root.display_name, root.absolute_path, root.status, root.attached_at)
+    return root
+  }
+
+  private root(rootId: string): RootRow {
+    if (rootId === MANAGED_ROOT_ID) return { root_id: MANAGED_ROOT_ID, root_kind: 'managed', display_name: 'Athena资料库', absolute_path: this.managedRootPath, status: 'online', attached_at: '' }
+    const root = this.db.prepare('SELECT * FROM library_roots WHERE root_id=?').get(rootId) as RootRow | undefined
+    if (root === undefined) throw new Error('athena-library: unknown attached root')
+    return root
+  }
+
+  private normalizeRefs(refs: readonly AthenaResourceRef[]): AthenaResourceRef[] {
+    const result: AthenaResourceRef[] = []
+    const seen = new Set<string>()
+    for (const ref of refs) {
+      const purpose = ref.purpose.trim()
+      if (!purpose || purpose.length > 256) throw new Error('athena-library: each resource needs a short purpose')
+      this.version(ref.fileId, ref.versionId)
+      this.validateReference(ref)
+      const key = `${ref.fileId}:${ref.versionId}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      result.push({ fileId: ref.fileId, versionId: ref.versionId, purpose,
+        ...(ref.excerpt === undefined ? {} : { excerpt: ref.excerpt.slice(0, 2000) }),
+        ...(ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: ref.sourceExtractionId }),
+        ...(ref.blockIds === undefined ? {} : { blockIds: [...ref.blockIds] }),
+        ...(ref.location === undefined ? {} : { location: ref.location }),
+        ...(ref.excerptSha256 === undefined ? {} : { excerptSha256: ref.excerptSha256 }) })
+      if (result.length > 100) throw new Error('athena-library: too many resource refs')
+    }
+    return result
+  }
+
+  /** Require a user-selected excerpt to occur in the exact immutable text version. */
+  private validateReference(ref: AthenaResourceRef): void {
+    const version = this.version(ref.fileId, ref.versionId)
+    if (isTextMime(version.mime_type)) {
+      if (ref.sourceExtractionId !== undefined || ref.blockIds !== undefined || ref.location !== undefined) throw new Error('athena-library: text references cannot carry Office extraction citations')
+      this.validateExcerpt(ref.fileId, ref.versionId, ref.excerpt)
+      return
+    }
+    if (ref.sourceExtractionId === undefined) {
+      if (ref.excerpt !== undefined || ref.blockIds !== undefined || ref.location !== undefined || ref.excerptSha256 !== undefined) throw new Error('athena-library: document excerpts require an exact extraction id')
+      return
+    }
+    const extractionId = ref.sourceExtractionId
+    const extraction = this.db.prepare('SELECT state FROM library_document_extractions WHERE extraction_id=? AND file_id=? AND version_id=?')
+      .get(extractionId, ref.fileId, ref.versionId) as { state: AthenaExtractionState } | undefined
+    if (extraction === undefined || !['ready', 'partial'].includes(extraction.state)) throw new Error('athena-library: citation extraction is not readable for this exact version')
+    const blocks = ref.blockIds ?? []
+    const candidates = blocks.length ? blocks.map(id => this.db.prepare('SELECT text,location_json FROM library_document_blocks WHERE extraction_id=? AND block_id=?').get(extractionId, id) as { text: string; location_json: string } | undefined)
+      : this.db.prepare('SELECT text,location_json FROM library_document_blocks WHERE extraction_id=?').all(extractionId) as { text: string; location_json: string }[]
+    if (candidates.some(block => block === undefined)) throw new Error('athena-library: citation block does not belong to this exact extraction')
+    const selected = candidates.filter((block): block is { text: string; location_json: string } => block !== undefined)
+    if (ref.location !== undefined && !selected.some(block => JSON.stringify(JSON.parse(block.location_json)) === JSON.stringify(ref.location))) throw new Error('athena-library: citation location does not belong to this exact extraction')
+    const excerpt = ref.excerpt?.trim()
+    if (excerpt !== undefined && !selected.some(block => block.text.includes(excerpt))) {
+      throw new Error('athena-library: excerpt does not belong to the selected document blocks')
+    }
+    if (ref.excerptSha256 !== undefined && ref.excerpt !== undefined && sha256(Buffer.from(ref.excerpt)) !== ref.excerptSha256) throw new Error('athena-library: excerpt hash does not match its text')
+  }
+
+  private validateExcerpt(fileId: string, versionId: string, excerpt: string | undefined): void {
+    if (excerpt === undefined) return
+    const selected = excerpt.trim()
+    if (selected.length === 0 || selected.length > 2000) throw new Error('athena-library: excerpt must contain at most 2000 characters of selected text')
+    const version = this.version(fileId, versionId)
+    if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: excerpt source exceeds the readable size limit')
+    const bytes = new Uint8Array(readFileSync(this.blobPath(version.storage_locator)))
+    if (sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    if (text.includes('\0') || !text.includes(selected)) throw new Error('athena-library: excerpt does not belong to the selected file version')
+  }
+
+  private linkById(linkId: string): AthenaResourceLinkValue {
+    const row = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
+      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
+      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id) WHERE l.link_id=?`).get(linkId) as unknown as LinkRow | undefined
+    if (row === undefined) throw new Error('athena-library: missing resource link')
+    return linkValue(row)
+  }
+
+}
+
+/** Normalize root-relative paths and reject traversal before filesystem access. */
+function safeRootJoin(root: string, relativePath: string): string {
+  const normalized = relativePath.replace(/\\/g, '/')
+  if (normalized.startsWith('/') || normalized.split('/').some(part => part === '..')) throw new Error('athena-library: path must stay within the selected root')
+  const target = resolve(root, ...normalized.split('/').filter(part => part !== '' && part !== '.'))
+  if (!isWithin(root, target)) throw new Error('athena-library: path must stay within the selected root')
+  return target
+}
+function normalizeLibraryRelativePath(path: string): string {
+  const normalized = path.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (normalized === '') return ''
+  if (normalized.split('/').some(segment => segment === '.' || segment === '..' || segment === '')) {
+    throw new Error('athena-library: invalid relative path')
+  }
+  return normalized
+}
+function escapeLike(value: string): string { return value.replace(/[\\%_]/g, character => `\\${character}`) }
+function normalizeRelative(root: string, target: string): string { return relative(root, target).split(sep).join('/') }
+function isWithin(root: string, target: string): boolean { const rel = relative(resolve(root), resolve(target)); return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel)) }
+function supportedExtension(path: string): boolean { return Object.hasOwn(MIME_BY_EXTENSION, extname(path).toLowerCase()) }
+function isTextMime(mime: string): boolean { return mime.startsWith('text/') || ['application/json', 'application/xml'].includes(mime) }
+function textMime(name: string, bytes: Uint8Array): string {
+  const mime = MIME_BY_EXTENSION[extname(name).toLowerCase()]
+  if (mime === undefined || bytes.byteLength > MAX_TEXT_BYTES) throw new Error('athena-library: only bounded UTF-8 text, Markdown, CSV, JSON, and source files are supported')
+  if (bytes.includes(0)) throw new Error('athena-library: binary content is not supported in M3A')
+  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error('athena-library: source file is not valid UTF-8') }
+  return mime
+}
+function fileMime(name: string, bytes: Uint8Array): string {
+  const extension = extname(name).toLowerCase()
+  const mime = MIME_BY_EXTENSION[extension]
+  if (mime === undefined) return 'application/octet-stream'
+  if (isTextMime(mime)) return textMime(name, bytes)
+  if (isDocumentMime(mime, name)) return mime
+  return 'application/octet-stream'
+}
+function isDocumentMime(mime: string, name: string): boolean {
+  return mime === 'application/pdf' || mime.startsWith('application/vnd.openxmlformats-officedocument.')
+    || ['.pdf', '.docx', '.xlsx', '.pptx'].includes(extname(name).toLowerCase())
+}
+function sha256(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
+function managedName(name: string, fileId: string): string {
+  const extension = extname(name)
+  const stem = basename(name, extension).replace(/[\\/:*?"<>|]/g, '_').slice(0, 100) || '资料'
+  return `${stem}__${fileId.slice(0, 8)}${extension}`
+}
+async function writeExclusive(path: string, bytes: Uint8Array): Promise<void> {
+  const handle = await open(path, 'wx', 0o600)
+  try { await handle.writeFile(bytes) } finally { await handle.close() }
+}
+async function replaceVisibleCopy(path: string, bytes: Uint8Array): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await writeExclusive(temporary, bytes)
+  await rename(temporary, path)
+}
+async function pathExists(path: string): Promise<boolean> { try { await stat(path); return true } catch { return false } }
+function page<T>(rows: readonly T[], cursor: string | undefined, requestedLimit: number): AthenaLibraryPageValue<T> {
+  const limit = Math.max(1, Math.min(100, requestedLimit))
+  const offset = cursor === undefined ? 0 : Number(cursor)
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('athena-library: invalid page cursor')
+  const items = rows.slice(offset, offset + limit)
+  return offset + items.length < rows.length ? { items, nextCursor: String(offset + items.length) } : { items }
+}
+function documentOffset(cursor: string | undefined, extractionId: string): number {
+  if (cursor === undefined) return 0
+  try {
+    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { extractionId: string; offset: number }
+    if (value.extractionId !== extractionId || !Number.isSafeInteger(value.offset) || value.offset < 0) throw new Error()
+    return value.offset
+  } catch { throw new Error('athena-library: invalid or mismatched document cursor') }
+}
+function rootValue(root: RootRow): AthenaLibraryRootValue {
+  return { rootId: root.root_id, kind: root.root_kind, displayName: root.display_name, displayPath: root.absolute_path,
+    status: root.status, attachedAt: root.attached_at }
+}
+function versionValue(row: VersionRow): AthenaLibraryVersionValue {
+  return { versionId: row.version_id, versionNumber: row.version_number, sha256: row.sha256, bytes: row.bytes,
+    mimeType: row.mime_type, createdAt: row.created_at,
+    ...(row.source_modified_at === null ? {} : { sourceModifiedAt: row.source_modified_at }),
+    contentKind: isTextMime(row.mime_type) ? 'utf8' : 'binary', supported: isTextMime(row.mime_type) || isDocumentMime(row.mime_type, ''),
+    ...(isTextMime(row.mime_type) ? {} : { extractionState: 'not_extracted' as const }), readable: isTextMime(row.mime_type) }
+}
+function linkValue(row: LinkRow): AthenaResourceLinkValue {
+  return { linkId: row.link_id, fileId: row.file_id, fileName: row.file_name, versionId: row.version_id,
+    versionNumber: row.version_number, targetKind: row.target_kind, targetId: row.target_id, purpose: row.purpose,
+    ...(row.excerpt === null ? {} : { excerpt: row.excerpt }),
+    ...(row.source_extraction_id === null ? {} : { sourceExtractionId: row.source_extraction_id }),
+    ...(row.block_ids_json === null ? {} : { blockIds: JSON.parse(row.block_ids_json) as string[] }),
+    ...(row.location_json === null ? {} : { location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }),
+    ...(row.excerpt_sha256 === null ? {} : { excerptSha256: row.excerpt_sha256 }), createdAt: row.created_at }
+}
+function inputValue(row: InputRow): AthenaExecutionFileInputValue {
+  return { executionId: row.execution_id, fileId: row.file_id, fileName: row.file_name, versionId: row.version_id,
+    versionNumber: row.version_number, sha256: row.sha256, purpose: row.purpose,
+    ...(row.excerpt === null ? {} : { excerpt: row.excerpt }),
+    ...(row.source_extraction_id === null ? {} : { sourceExtractionId: row.source_extraction_id }),
+    ...(row.block_ids_json === null ? {} : { blockIds: JSON.parse(row.block_ids_json) as string[] }),
+    ...(row.location_json === null ? {} : { location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }),
+    ...(row.excerpt_sha256 === null ? {} : { excerptSha256: row.excerpt_sha256 }),
+    ...(row.source_request_id === null ? {} : { sourceRequestId: row.source_request_id }) }
+}

@@ -1,0 +1,60 @@
+.composer[data-compact=false] {
+  --composer-input-min: 32px;
+  --composer-action-size: 32px;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: end;
+  column-gap: 8px;
+  max-width: 768px;
+  min-height: 58px;
+  border: 0;
+  padding: 13px;
+  border-radius: 29px;
+  box-shadow: var(--athena-float);
+  container-type: normal;
+}
+.composer[data-compact=false]:focus-within { box-shadow: var(--athena-float), 0 0 0 1px var(--athena-chat-line); }
+.composer[data-compact=false] .textarea { grid-column: 2; grid-row: 2; padding: 5px 0; font-size: 15px; }
+.composer[data-compact=false] .composerFoot { display: contents; }
+.composer[data-compact=false] .toolSlot { grid-column: 1; grid-row: 2; }
+.composer[data-compact=false] .composerSubmit { grid-column: 3; grid-row: 2; }
+.composer[data-compact=false] :is(.resourceDrafts,.resourceNext,small[role]) { grid-column: 1/-1; }
+.composer[data-compact=false] .resourceDrafts { grid-row: 1; }
+.composer[data-compact=false] { row-gap: 0; }
+.composer[data-compact=false] .send:not(:disabled), .composer[data-compact=false] .stop { background: var(--athena-outgoing); color: var(--athena-text); }
+.composer[data-compact=false] .composerIcon { width: 20px; height: 20px; stroke-width: 1.6; }
+.composer[data-compact=false] .composerTool { color: var(--athena-text); padding: 0 6px; }
+.plus { display: grid; place-items: center; width: 32px; height: 32px; background: none; border-radius: 50%; border: 0; color: var(--athena-text); cursor: pointer; }
+.plus:hover, .plus[aria-expanded=true] { background: var(--athena-chat-hover); }
+.composer[data-compact=false] .composerTools[data-open=true] {
+  position: absolute;
+  z-index: 5;
+  left: -8px;
+  bottom: calc(100% + 16px);
+  display: grid;
+  gap: 6px;
+  width: min(224px,60vw);
+  padding: 8px;
+  background: var(--athena-panel);
+  color: var(--athena-text);
+  box-shadow: var(--athena-shadow-popover);
+  border: 1px solid var(--athena-chat-line);
+  border-radius: 18px;
+}
+.composer[data-compact=false] .composerTools[data-open=false]:not([data-selected=true]),
+.composer[data-compact=false] .composerTools[data-open=false] > button { display: none; }
+.composer[data-compact=false] .composerTools[data-open=false][data-selected=true] .assistantControl { max-width: min(124px,22vw); }
+.composer[data-compact=false] .toolSlot { display: flex; }
+.composer[data-compact=false] .assistantChoice { font-size: 14px; }
+.composer[data-compact=false] .assistantControl > svg { width: 13px; }
+.composer[data-compact=false] .attachLabel { display: inline; font-size: 14px; }
+.composer[data-compact=true] .assistantControl[data-default=true] { width: 29px; }
+.composer[data-compact=true] .assistantControl[data-default=true] .assistantChoice { color: transparent; padding: 0; }
+.assistantChoice option { color: var(--athena-text); }
+.page { container-type: inline-size; }
+@container (max-width: 740px) {
+  .scroll { padding: 12px 16px 14px; scroll-padding-block: 12px; }
+  .assistantMessage { max-width: 96%; }
+  .messageTools { left: auto; right: 2px; top: -14px; background: var(--athena-panel); box-shadow: var(--athena-float); border-radius: 18px; padding: 0; }
+  .assistantMessage:not(:hover,:focus-within) .messageTools:not([data-visible=true]) { pointer-events: none; }
+}
+@media (hover: none) { .messageTools { position: static; align-self: flex-end; opacity: 1; pointer-events: auto !important; } }
