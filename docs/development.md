@@ -44,4 +44,4 @@ DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
 
 ## 数据目录
 
-Web 示例将 DSH_HOME 设为 runtime/dev/dsh-home。已有 macOS 开发启动器可以沿用原有独立数据目录。启动不同实例时避免共用同一个运行库。专用演示数据、历史迁移脚本和本地安装包不随仓库发布。分享日志前清除访问链接、模型凭据及个人内容。
+Web 示例通过 `scripts/init-web-profile.py` 在 runtime/dev/dsh-home/profiles/athena 创建 Cordis 配置和本地包链接，工作目录为 runtime/dev/workspace。启动前将 DSH_HOME 设为 runtime/dev/dsh-home。已有 macOS 开发启动器可以沿用原有独立数据目录。启动不同实例时避免共用同一个运行库。专用演示数据、历史迁移脚本和本地安装包不随仓库发布。分享日志前清除访问链接、模型凭据及个人内容。

@@ -63,12 +63,12 @@ node --test plugins/memory/tests/*.test.js
 ### 3. 启动 Web 开发版
 
 ```sh
+python3 scripts/init-web-profile.py
 export DSH_HOME="$PWD/runtime/dev/dsh-home"
-mkdir -p "$DSH_HOME"
 node vendor/deepseek-harness/apps/cli/lib/bin.js --profile athena --no-open --port 8792
 ```
 
-打开终端输出的本机地址。首次使用时在「设置 → 模型连接」中配置模型。启动链接可能包含访问凭据，请勿转发或提交。停止服务可在终端按 Ctrl+C。
+初始化脚本只在 `runtime/dev/` 下创建开发配置并关联本地插件。再次运行会保留已有配置。打开终端输出的本机地址。首次使用时在「设置 → 模型连接」中配置模型。启动链接可能包含访问凭据，请勿转发或提交。停止服务可在终端按 Ctrl+C。
 
 ## 日常开发
 
