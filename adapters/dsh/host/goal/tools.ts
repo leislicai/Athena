@@ -1,3 +1,4 @@
+import { goalEvidence } from './evidence.ts'
 /** Model-facing Athena goal suggestion tool. */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -15,6 +16,7 @@ export function installGoalTools(ctx: Context, runtime: GoalRuntime): void {
     parameters: {
       generationId: { type: 'string', required: true, description: 'The generationId from the active goal context.' },
       analysis: { type: 'object', additionalProperties: false, required: true, description: 'Current goal analysis in concise business language.', properties: {
+        ...goalEvidence,
         summary: { type: 'string', required: true, description: 'Current situation grounded in the supplied materials and work outcomes.' },
         gaps: { type: 'string', required: true, description: 'What remains to reach the goal.' },
         changes: { type: 'string', required: true, description: 'What changed since the previous analysis and the recommended next focus.' },
@@ -26,7 +28,9 @@ export function installGoalTools(ctx: Context, runtime: GoalRuntime): void {
             complexity: { type: 'string', required: true, enum: ['simple', 'complex'], description: 'simple executes directly after the user sends the start message; complex requires a proposed plan and user approval.' },
             title: { type: 'string', required: true, description: 'Short work title.' },
             objective: { type: 'string', required: true, description: 'Concrete outcome of this work.' },
-            rationale: { type: 'string', description: 'Why the work helps the goal and is not covered by linked work.' },
+            rationale: { type: 'string', description: 'Why this helps the goal and how it relates to current work.' },
+            matchTaskId: { type: 'string', description: 'Optional ID of one open task listed in this goal context.' },
+            matchKind: { type: 'string', enum: ['same', 'supplement'], description: 'Same deliverable, or a new requirement for that work. Omit for independent work.' },
           },
         },
       },

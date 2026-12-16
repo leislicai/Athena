@@ -68,7 +68,7 @@ export function useWorkspaceNavigation({
     return () => compact.removeEventListener('change', update)
   }, [compact])
   const narrow = useSyncExternalStore(subscribeWidth, () => compact.matches)
-  const modalDetails = detailsOpen && narrow
+  const modalDetails = detailsOpen && (narrow || view === 'goals')
   const showOverview = overview && mode === 'workspace' && !detailsOpen
   const quickVisible = showOverview || mode === 'quick'
   const quickGeneration = useRef(0)

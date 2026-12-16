@@ -129,3 +129,7 @@
   padding: 0;
 }
 .card[data-compact=true] .more { font-size: 13px; }
+
+.card.fileLink { box-sizing: border-box; display: flex; }
+.fileLink .open { flex: none; font-size: 13px; color: var(--athena-marker); }
+.fileLink:hover { border-color: var(--athena-marker); }

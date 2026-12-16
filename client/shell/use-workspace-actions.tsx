@@ -63,13 +63,13 @@ export function useWorkspaceActions({
     if ((view === 'activity' || quickVisible) && workState.activities === null) void work.loadActivity()
   }, [view, quickVisible, work, workState.activities])
 
-  const openTask = useCallback((taskId: string, select = true) => {
+  const openTask = useCallback((taskId: string, select = true, destination: 'conversation' | 'goals' = 'conversation') => {
     panel.setMode('workspace')
     setOverview(false)
     setSideBySide(false)
     chooseTopic(sideIdFor(taskId))
     setArtifactContinuation(null)
-    setView('conversation')
+    setView(destination)
     void work.openTask(taskId, select)
   }, [chooseTopic, panel, work, sideIdFor])
 

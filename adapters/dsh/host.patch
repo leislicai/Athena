@@ -3714,7 +3714,7 @@ index 050548e8..ab78e1b1 100644
  export function resolveDesktopLocale(locale: string): DesktopLocale {
    const primary = locale.toLowerCase().split('-')[0]
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index dd314122..1974f463 100644
+index dd314122..764e6899 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
 @@ -14,9 +14,11 @@ import {
@@ -3735,7 +3735,7 @@ index dd314122..1974f463 100644
  import { resolveDesktopPaths } from './paths.ts'
 +import { currentProduct, type PanelMode } from './product.ts'
 +import { enterQuickMode, enterWorkspaceMode, type WorkspaceBounds } from './panel-window.ts'
-+import { inForeground } from './athena-visibility.ts'
++import { inForeground, shouldAutoOpenDevTools } from './athena-visibility.ts'
 +import { createAthenaOrb } from './athena-orb.ts'
  import { DesktopProjectManager } from './project-manager.ts'
  import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -3805,7 +3805,7 @@ index dd314122..1974f463 100644
    window.webContents.setWindowOpenHandler(({ url }) => {
      if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
      return { action: 'deny' }
-@@ -398,7 +434,47 @@ async function main(): Promise<void> {
+@@ -398,7 +434,48 @@ async function main(): Promise<void> {
    let startup: Promise<void> | undefined
    let workspaceRecovery: Promise<void> | undefined
    let mainWindow: BrowserWindow | undefined
@@ -3813,6 +3813,7 @@ index dd314122..1974f463 100644
    let welcomeWindow: BrowserWindow | undefined
 +  const product = currentProduct()
 +  const athena = product.id === 'athena'
++  const autoOpenDevTools = shouldAutoOpenDevTools(athena, development, process.env.DSH_DESKTOP_OPEN_DEVTOOLS)
 +  let panelMode: PanelMode = 'workspace'
 +  let orb: BrowserWindow | undefined
 +  let workspaceBounds: WorkspaceBounds | undefined
@@ -3853,7 +3854,7 @@ index dd314122..1974f463 100644
    const installFileDrag = (): (() => Promise<void>) => installDesktopFileDrag(
      event => assertProductSender(event),
      (address, signal) => {
-@@ -563,7 +639,7 @@ async function main(): Promise<void> {
+@@ -563,7 +640,7 @@ async function main(): Promise<void> {
            if (state.status === 'credential-stored' && attempt?.phase === 'succeeded' && welcomeWindow !== undefined) void enterWorkspace({ activate: false }).catch(() => undefined)
            if (previousAccountStatus === 'credential-stored' && state.status === 'signed-out') {
              void readWelcomeState().then(async (value) => {
@@ -3862,7 +3863,7 @@ index dd314122..1974f463 100644
                  enteredWorkspace = false
                  await showWelcome()
                  if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.webContents.send(WELCOME_IPC.state, state)
-@@ -576,7 +652,7 @@ async function main(): Promise<void> {
+@@ -576,7 +653,7 @@ async function main(): Promise<void> {
            // The stream reconnects; a transport failure does not change account state.
          }, () => {
            void readWelcomeState().then(async (value) => {
@@ -3871,7 +3872,7 @@ index dd314122..1974f463 100644
              pendingWelcomeNotice = 'session-expired'
              enteredWorkspace = false
              await showWelcome()
-@@ -804,6 +880,7 @@ async function main(): Promise<void> {
+@@ -804,6 +881,7 @@ async function main(): Promise<void> {
    })
  
    installDesktopDirectoryPicker(() => mainWindow)
@@ -3879,7 +3880,7 @@ index dd314122..1974f463 100644
    installMicrophonePermissions(session.defaultSession, () => mainWindow?.webContents)
    const shortcuts = installDesktopShortcuts(() => mainWindow, app.getPath('userData'),
      process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux', () => { refreshApplicationMenu() }, window => updateOverlays.input(window))
-@@ -825,6 +902,21 @@ async function main(): Promise<void> {
+@@ -825,6 +903,21 @@ async function main(): Promise<void> {
      reportFatal(new Error(message), 'web-boot')
    })
  
@@ -3901,7 +3902,7 @@ index dd314122..1974f463 100644
    ipcMain.handle(DESKTOP_IPC.browserAcquire, (event, workspace: unknown) => {
      assertProductSender(event)
      return browserGuests.acquire(event.sender, workspace)
-@@ -1128,10 +1220,11 @@ async function main(): Promise<void> {
+@@ -1128,10 +1221,11 @@ async function main(): Promise<void> {
      updates.dispose()
    })
  
@@ -3916,7 +3917,7 @@ index dd314122..1974f463 100644
      applicationVersion: app.getVersion(),
      // The release has no separate build number; omit Electron's bundle version.
      version: '',
-@@ -1213,7 +1306,7 @@ async function main(): Promise<void> {
+@@ -1213,7 +1307,7 @@ async function main(): Promise<void> {
      tray?.relabel()
    }
    refreshApplicationMenu()
@@ -3925,7 +3926,7 @@ index dd314122..1974f463 100644
    if (process.platform === 'win32') {
      // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
      try {
-@@ -1347,7 +1440,19 @@ async function main(): Promise<void> {
+@@ -1347,7 +1441,19 @@ async function main(): Promise<void> {
      if (isQuitting() || recovery.active || window.isDestroyed()) return
      if (activate) window.show()
      else window.showInactive()
@@ -3945,7 +3946,12 @@ index dd314122..1974f463 100644
      if (welcomeWindow !== undefined) {
        welcomeWindow.close()
        window.webContents.send(DESKTOP_IPC.enterWorkspace)
-@@ -1362,8 +1467,70 @@ async function main(): Promise<void> {
+@@ -1358,12 +1464,74 @@ async function main(): Promise<void> {
+       window.moveTop()
+       window.focus()
+     }
+-    if (activate && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
++    if (activate && autoOpenDevTools) {
        window.webContents.openDevTools({ mode: 'detach' })
      }
    }
@@ -4016,7 +4022,7 @@ index dd314122..1974f463 100644
      if (quitting) return Promise.resolve()
      if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) {
        if (!welcomeWindow.isVisible()) void track('auth_page_view', {})
-@@ -1372,7 +1539,7 @@ async function main(): Promise<void> {
+@@ -1372,7 +1540,7 @@ async function main(): Promise<void> {
        return Promise.resolve()
      }
      openingWelcome ??= (async () => {
@@ -4025,7 +4031,7 @@ index dd314122..1974f463 100644
          analytics: track,
          analyticsEnabled: () => Promise.resolve(analyticsEnabled),
          takeNotice: () => {
-@@ -1403,7 +1570,7 @@ async function main(): Promise<void> {
+@@ -1403,7 +1571,7 @@ async function main(): Promise<void> {
            return { ok: true }
          },
          skip: enterWorkspace,
@@ -4034,7 +4040,7 @@ index dd314122..1974f463 100644
        const window = welcomeWindow
        window.once('closed', () => {
          void welcomeBackend?.account.state().then((state) => {
-@@ -1432,7 +1599,7 @@ async function main(): Promise<void> {
+@@ -1432,7 +1600,7 @@ async function main(): Promise<void> {
      writeDesktopLocaleCache(app.getPath('userData'), locale.id)
      windowsLanguage = locale.id
      refreshApplicationMenu()
@@ -4043,7 +4049,7 @@ index dd314122..1974f463 100644
        // A later login must retain its own activation policy instead of replaying startup focus.
        raiseAfterUpdate = false
        await showWelcome()
-@@ -1454,16 +1621,18 @@ async function main(): Promise<void> {
+@@ -1454,16 +1622,18 @@ async function main(): Promise<void> {
      if (window.isMinimized()) window.restore()
      window.show()
      window.focus()
@@ -4064,7 +4070,7 @@ index dd314122..1974f463 100644
    })
    app.on('window-all-closed', () => {
      if (process.platform !== 'darwin') app.quit()
-@@ -1472,6 +1641,7 @@ async function main(): Promise<void> {
+@@ -1472,6 +1642,7 @@ async function main(): Promise<void> {
    const finishQuit = (): void => {
      quitting = true
      shuttingDown = true
@@ -4072,7 +4078,7 @@ index dd314122..1974f463 100644
      updateJournal?.action('quit-requested')
      quitConfirmation.dispose()
      backgroundNotice?.dispose()
-@@ -1517,6 +1687,11 @@ async function main(): Promise<void> {
+@@ -1517,6 +1688,11 @@ async function main(): Promise<void> {
    })
  
    mainWindow = createMainWindow()
@@ -4084,6 +4090,15 @@ index dd314122..1974f463 100644
    if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
    const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG
    const policyInput: unknown = app.isPackaged
+@@ -1566,7 +1742,7 @@ async function main(): Promise<void> {
+   // Window lifecycle callbacks run while backend startup is pending.
+   if (isQuitting()) return
+   const window = currentMainWindow()
+-  if (window !== undefined && development && process.env.DSH_DESKTOP_OPEN_DEVTOOLS !== '0') {
++  if (window !== undefined && autoOpenDevTools) {
+     window.webContents.openDevTools({ mode: 'detach' })
+   }
+   publishUpdate(updateState)
 diff --git a/apps/desktop/src/panel-window.ts b/apps/desktop/src/panel-window.ts
 new file mode 100644
 index 00000000..b89042ff
@@ -6632,12 +6647,17 @@ index 00000000..17f3b037
 +}
 diff --git a/apps/desktop/src/athena-visibility.ts b/apps/desktop/src/athena-visibility.ts
 new file mode 100644
-index 00000000..dcfef6c7
+index 00000000..e10d457f
 --- /dev/null
 +++ b/apps/desktop/src/athena-visibility.ts
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,39 @@
 +/** Visibility shared by the global shortcut and the passive Athena entry. */
 +import type { BrowserWindow } from 'electron'
++
++/** Legacy Athena launchers set the flag to '1'. Keep DevTools available only on demand in Athena. */
++export function shouldAutoOpenDevTools(athena: boolean, development: boolean, flag: string | undefined): boolean {
++  return !athena && development && flag !== '0'
++}
 +
 +export function inForeground(window: BrowserWindow): boolean {
 +  return !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()
@@ -6672,14 +6692,28 @@ index 00000000..dcfef6c7
 +}
 diff --git a/apps/desktop/tests/athena-visibility.spec.ts b/apps/desktop/tests/athena-visibility.spec.ts
 new file mode 100644
-index 00000000..db077fc1
+index 00000000..61f2d67e
 --- /dev/null
 +++ b/apps/desktop/tests/athena-visibility.spec.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,76 @@
 +import { EventEmitter } from 'node:events'
 +import type { BrowserWindow } from 'electron'
 +import { describe, expect, it, vi } from 'vitest'
-+import { followWindow, inForeground } from '../src/athena-visibility.ts'
++import { followWindow, inForeground, shouldAutoOpenDevTools } from '../src/athena-visibility.ts'
++
++describe('Desktop DevTools startup', () => {
++  it.each([undefined, '0', '1'])('keeps Athena quiet even with launcher flag %s', flag => {
++    expect(shouldAutoOpenDevTools(true, true, flag)).toBe(false)
++    expect(shouldAutoOpenDevTools(true, false, flag)).toBe(false)
++  })
++
++  it('preserves DSH development defaults and the opt-out', () => {
++    expect(shouldAutoOpenDevTools(false, true, undefined)).toBe(true)
++    expect(shouldAutoOpenDevTools(false, true, '1')).toBe(true)
++    expect(shouldAutoOpenDevTools(false, true, '0')).toBe(false)
++    expect(shouldAutoOpenDevTools(false, false, '1')).toBe(false)
++  })
++})
 +
 +function makeWindow() {
 +  const events = new EventEmitter()

@@ -272,7 +272,10 @@ export class GoalStore implements GoalStoreFace {
     let taskId: string | null = null
     await this.mutate(async () => {
       const result = await this.remote.goalAcceptSuggestion(request)
-      if (!result.ok) return this.reject('goalAcceptSuggestion', result.error.code)
+      if (!result.ok) {
+        await this.refresh()
+        return this.reject('goalAcceptSuggestion', result.error.code)
+      }
       taskId = result.value.task.taskId
       await this.refresh()
       return true

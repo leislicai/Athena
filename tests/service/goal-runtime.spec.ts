@@ -89,6 +89,9 @@ describe('Athena goal runtime routing', () => {
     const generation = await goalRuntime.suggest(goal.goalId, sessionId)
     expect(captured?.source).toMatchObject({ kind: 'plugin:athena-goal', generationId: generation.generationId })
     expect(captured?.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('不要复述工具名称、内部 ID') })
+    expect(captured?.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining(task.task_id) })
+    expect(captured?.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('matchKind=supplement') })
+    expect(JSON.stringify(captured?.content)).not.toContain(priorTask.task_id)
     const goalResult = await context.waterfall('agent/pre-step', {
       agent, messages: [captured!], turn: 1, step: 0, signal: new AbortController().signal,
     } as never, async () => ({ kind: 'enter' as const, messages: [captured!] }))

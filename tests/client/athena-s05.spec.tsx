@@ -68,7 +68,7 @@ it('switches to work files and keeps inputs, process files and outputs separatel
       parent: 'parent',
       folder: 'folder',
       textFile: 'textFile',
-      officeFile: 'officeFile',
+      imageFile: 'imageFile', officeFile: 'officeFile',
       unsupported: 'unsupported',
       version: 'version',
       loadMore: 'loadMore',

@@ -5,11 +5,11 @@ import { type TaskDrawerProps } from './drawer-types.tsx'
 import type { useDrawerState } from './use-drawer-state.tsx'
 
 type Inputs = Pick<TaskDrawerProps, 'onClose' | 'state' | 'library' | 'continueArtifact' | 'work' | 'onReloadContext'>
-  & Pick<ReturnType<typeof useDrawerState>, 'closeButton' | 'ending' | 'setEnding' | 'setNote' | 'setChangeOpen' | 'libraryState' | 'setCurrentPlan' | 'readPlanRef'>
+  & Pick<ReturnType<typeof useDrawerState>, 'closeButton' | 'setNote' | 'setChangeOpen' | 'libraryState' | 'setCurrentPlan' | 'readPlanRef'>
 
 /** use drawer inputs. */
 export function useDrawerInputs({
-  closeButton, ending, setEnding, onClose, state, library, continueArtifact, setNote, setChangeOpen,
+  closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
   work, onReloadContext, libraryState, setCurrentPlan, readPlanRef
 }: Inputs) {
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -31,13 +31,12 @@ export function useDrawerInputs({
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
       if (document.querySelector('dialog[open]')) return
       if (document.querySelector('[aria-modal="true"]:not([data-work-details])')) return
-      if (ending) setEnding(false)
-      else onClose()
+      onClose()
       event.preventDefault()
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [onClose, ending])
+  }, [onClose])
 
   useEffect(() => {
     const taskId = state.detail?.taskId
@@ -50,13 +49,13 @@ export function useDrawerInputs({
   useEffect(() => {
     const target = continueArtifact
     if (target === null || state.detail?.taskId !== target.taskId || handledArtifactAction.current === target.actionId) return
-    const pending = state.detail.results.some(result => result.executionId === target.executionId && result.accepted === undefined)
-    if (!pending) return
+    const result = state.detail.results.at(-1)
+    if (state.detail.status !== 'awaiting_confirm' || result?.executionId !== target.executionId || result.accepted !== undefined) return
     handledArtifactAction.current = target.actionId
     setNote('')
     setChangeOpen(target.executionId)
     requestAnimationFrame(() => document.getElementById(`result-${target.executionId}`)?.scrollIntoView({ block: 'center' }))
-  }, [continueArtifact, state.detail?.taskId, state.detail?.results])
+  }, [continueArtifact, state.detail?.taskId, state.detail?.status, state.detail?.results])
   useEffect(() => {
     const taskId = state.detail?.taskId
     if (taskId === undefined) return

@@ -161,6 +161,7 @@ export async function apply(ctx: Context): Promise<void> {
       libraryFileGet: request => scope.remote.athena.libraryFileGet(request),
       libraryFileRead: request => scope.remote.athena.libraryFileRead(request),
       libraryDocumentRead: request => scope.remote.athena.libraryDocumentRead(request),
+      libraryPreviewRead: (request, signal) => scope.remote.athena.libraryPreviewRead(request, signal),
       libraryVersionBytesRead: request => scope.remote.athena.libraryVersionBytesRead(request),
       libraryVersionAction: request => scope.remote.athena.libraryVersionAction(request),
       libraryLinkAdd: request => scope.remote.athena.libraryLinkAdd(request),

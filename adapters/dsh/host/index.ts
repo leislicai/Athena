@@ -48,6 +48,7 @@ import { GoalPlanning } from '../../../service/goal/planning.ts'
 import { GoalRuntime } from './goal/runtime.ts'
 import { installGoalTools } from './goal/tools.ts'
 import { installConversationCreationTools } from './goal/conversation-tools.ts'
+import { readLibraryPreview } from './library-preview.ts'
 import { LibraryStore } from '../../../service/library/store.ts'
 import { programDirectories } from '../../../service/library/relocate.ts'
 import { AthenaWorkingDirectory, resolveWorkingDirectory } from '../../../service/working-directory.ts'
@@ -696,11 +697,12 @@ export class AthenaAppApi extends TypertRemoteService {
   @Remote('goalSuggestions')
   async goalSuggestions(request: AthenaGoalSuggestionsRequest): Promise<AthenaGoalSuggestionsValue> {
     const main = await this.conversationSession()
-    if (this.goalStore().get(request.goalId) === undefined) throw new Error('目标不存在。')
+    const goal = this.goalStore().get(request.goalId)
+    if (goal === undefined) throw new Error('目标不存在。')
     const analysis = this.goalPlanning.read(request.goalId)
     const materials = this.goalPlanning.materials(request.goalId)
-    return { ...this.goalStore().suggestions(request.goalId), materials,
-      overview: goalOverview(this.work(), main, request.goalId, materials),
+    return { ...this.goalStore().suggestions(request.goalId, main), materials,
+      overview: goalOverview(this.work(), main, request.goalId, materials, goal.status === 'achieved'),
       ...(analysis === undefined ? {} : { analysis }) }
   }
 
@@ -851,6 +853,12 @@ export class AthenaAppApi extends TypertRemoteService {
   async libraryDocumentRead(request: M3B.AthenaLibraryDocumentReadRequest): Promise<M3B.AthenaLibraryDocumentReadValue> {
     const parser = await this.libraryStore().documentParser()
     return this.libraryStore().readDocument(request, parser)
+  }
+
+  /** Preview the selected version without accepting a client-supplied path. */
+  @Remote('libraryPreviewRead')
+  async libraryPreviewRead(request: { fileId: string; versionId: string }, signal: AbortSignal): Promise<M3B.AthenaLibraryPreviewValue> {
+    return readLibraryPreview(this.libraryStore(), this.ctx.get('officeToPdf', false), request, signal)
   }
 
   /** Read one bounded chunk from the immutable binary bytes of a specific file version. */
@@ -1607,12 +1615,12 @@ export class AthenaAppApi extends TypertRemoteService {
   async taskCancel(request: AthenaTaskCancelRequest): Promise<AthenaWorkActionResult> {
     const store = this.work()
     const task = this.taskOrThrow(request.taskId)
+    if (!store.canCancelTask(task.task_id)) return store.actionResult(task.task_id)
     const running = store.runningForTask(task.task_id)
     if (running !== undefined && running.task_id === task.task_id) {
       await this.ctx.sessionController.cancel({ sessionId: running.session_id as SessionId })
     }
     store.cancelTask(task.task_id, request.reason)
-    store.setFocus(null)
     return store.actionResult(task.task_id)
   }
 

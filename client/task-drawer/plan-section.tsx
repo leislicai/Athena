@@ -5,17 +5,17 @@ import type { useDrawerState } from './use-drawer-state.tsx'
 
 type Inputs = Pick<TaskDrawerProps, 't' | 'state' | 'onApprove' | 'onReadPlan' | 'onLocate' | 'executionAssistants'>
   & { detail: NonNullable<ReturnType<typeof useDrawerState>['detail']> }
-  & Pick<ReturnType<typeof useDrawerState>, 'processGroup' | 'currentPlan' | 'setEditing' | 'setInspected' | 'inspected'>
+  & Pick<ReturnType<typeof useDrawerState>, 'currentPlan' | 'setEditing' | 'setInspected' | 'inspected'>
 
 /** plan section. */
 export function renderPlanSection({
-  detail, processGroup, t, currentPlan, state, setEditing, onApprove, onReadPlan, setInspected,
+  detail, t, currentPlan, state, setEditing, onApprove, onReadPlan, setInspected,
   onLocate, inspected, executionAssistants
 }: Inputs) {
   return (
     <>
     {detail.plan !== undefined ? (
-      <details ref={processGroup} className={css.detailGroup} open={detail.plan.status === 'proposed'}>
+      <details className={css.detailGroup} open={detail.plan.status === 'proposed'}>
         <summary><strong>{t('work.details.process')}</strong><span>
           {detail.plan.steps.filter(step => step.status === 'completed').length}/{detail.plan.steps.length}
           {' '}{t('work.details.stepsDone')}
@@ -98,7 +98,7 @@ export function renderPlanSection({
           )}
         </div>
       </details>
-    ) : <details ref={processGroup} className={css.detailGroup}>
+    ) : <details className={css.detailGroup}>
       <summary><strong>{t('work.details.process')}</strong><span>
         {detail.executions.length} {t('work.details.processingRounds')}
       </span></summary>

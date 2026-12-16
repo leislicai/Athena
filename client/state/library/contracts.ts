@@ -55,6 +55,7 @@ export interface LibraryRemoteFace {
     eof: boolean
   }>>
   libraryDocumentRead(request: AthenaLibraryDocumentReadRequest): Promise<RemoteResult<AthenaLibraryDocumentReadValue>>
+  libraryPreviewRead?(request: { fileId: string; versionId: string }, signal: AbortSignal): Promise<RemoteResult<import('@athena/contracts').AthenaLibraryPreviewValue>>
   libraryVersionBytesRead(request: AthenaLibraryVersionBytesReadRequest): Promise<RemoteResult<{
     fileId: string
     versionId: string

@@ -34,10 +34,14 @@ it('analyzes selected material, saves the analysis and creates goal work from it
     const generation = await runtime.suggest(goal.goalId, sessionId)
     expect(captured?.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('办理人员无法查看补充进展') })]))
     runtime.submit(sessionId, generation.generationId, [{ complexity: 'complex', title: '分析补充材料协同需求', objective: '形成补充材料流程和需求清单' }], {
+      view: { kind: 'checklist', items: [{ label: '条件', state: 'unknown' }] },
+      concerns: [{ title: '待核对', detail: '需要补充信息', state: 'dependency' }],
       summary: '现有协同依赖电话。', gaps: '需要明确补充材料的职责与进度展示。', changes: '先完成需求分析。',
     })
     const saved = new GoalPlanning(() => directory, library, work).read(goal.goalId)
     expect(saved).toMatchObject({ generationId: generation.generationId, summary: '现有协同依赖电话。', sources: [{ name: '调研纪要.md' }] })
+    expect(saved?.view).toEqual({ kind: 'checklist', items: [{ label: '条件', state: 'unknown' }] })
+    expect(saved?.concerns?.[0]?.state).toBe('dependency')
     expect((await planning.prepare(goal.goalId)).text).toContain('上轮分析')
     const suggestion = goals.suggestions(goal.goalId).suggestions[0]!
     const accepted = goals.accept({ suggestionId: suggestion.suggestionId, expectedRevision: goal.revision, sessionId })

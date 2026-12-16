@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { AthenaTaskSummary } from '@athena/contracts'
 import { type AthenaKey, zh } from '../../client/locales.ts'
 import { TodayPage } from '../../client/today/page.tsx'
@@ -101,7 +101,7 @@ it('distinguishes an incomplete directory with available skills from an empty fa
 
 it('closes the preview on Escape without invoking any file action', () => {
   const close = vi.fn(), action = vi.fn()
-  render(<ResourceReader identity="v1" fileName="试点.md" versionNumber={1} displayPath="/files"
+  render(<ResourceReader t={t} identity="v1" fileName="试点.md" versionNumber={1} displayPath="/files"
     versionLabel="版本" locationLabel="位置" originLabel="来源" loadingLabel="读取中" unavailableLabel="不可用"
     linesLabel="行" continueLabel="继续" closeLabel="关闭" openSourceLabel="打开" downloadLabel="下载"
     revealLabel="查看位置" extractingLabel="解析中" extractionErrorLabel="未完成解析" text="样例"
@@ -109,4 +109,86 @@ it('closes the preview on Escape without invoking any file action', () => {
   fireEvent.keyDown(screen.getByRole('button', { name: '关闭' }), { key: 'Escape' })
   expect(close).toHaveBeenCalledOnce()
   expect(action).not.toHaveBeenCalled()
+})
+
+function readerProps() {
+  return { t, identity:'test:v1', fileName:'样例.MARKDOWN', versionNumber:1, displayPath:'/files',
+    versionLabel:'版本', locationLabel:'位置', originLabel:'来源', loadingLabel:'读取中', unavailableLabel:'不可用',
+    linesLabel:'行', continueLabel:'继续', closeLabel:'关闭', openSourceLabel:'打开', downloadLabel:'下载',
+    revealLabel:'查看位置', extractingLabel:'解析中', extractionErrorLabel:'未完成解析',
+    text:'# 阅读样稿\n\n阅读前请**核对清单**和以下信息。\n\n| 列一 | 列二 |\n| --- | --- |\n| 甲 | 乙 |\n\n- [x] 完成',
+    loading:false, readable:true, hasMore:false, onClose:vi.fn(), onReadMore:vi.fn(), onOpenSource:vi.fn(),
+    quoteLabel:'引用选中内容', onQuote:vi.fn(), onDownload:vi.fn() }
+}
+
+it('reuses Markdown for headings, GFM tables and tasks, switching to literal source without changing the file', () => {
+  const props = readerProps()
+  const view = render(<ResourceReader {...props} />)
+  expect(screen.getByRole('heading', {name:'阅读样稿'}).tagName).toBe('H1')
+  expect(screen.getByRole('table').textContent).toContain('甲')
+  expect(screen.getByText('核对清单').tagName).toBe('STRONG')
+  expect(screen.getByRole('checkbox')).toHaveProperty('checked',true)
+  fireEvent.click(screen.getByRole('button', {name:'源码'}))
+  expect(view.container.querySelector('pre')?.textContent).toBe(props.text)
+  expect(screen.queryByRole('table')).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'预览'}))
+  fireEvent.click(screen.getByRole('button', {name:'下载'}))
+  expect(props.onDownload).toHaveBeenCalledOnce()
+  expect(props.onReadMore).not.toHaveBeenCalled()
+  view.rerender(<ResourceReader {...props} fileName="样例.txt" identity="other" />)
+  expect(screen.queryByRole('button', {name:'源码'})).toBeNull()
+  expect(view.container.querySelector('pre')?.textContent).toBe(props.text)
+})
+
+it('quotes a literal source slice across formatting and drops it when the reader changes modes', async () => {
+  const props = readerProps()
+  render(<ResourceReader {...props} />)
+  const p = screen.getByText('核对清单').closest('p')!
+  const range = document.createRange()
+  range.selectNodeContents(p)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  fireEvent(document, new Event('selectionchange'))
+  const quote = screen.getByRole('button', {name:props.quoteLabel})
+  await waitFor(() => expect(quote.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(quote)
+  expect(props.onQuote).toHaveBeenCalledWith('阅读前请**核对清单**和以下信息。',{blockIds:[]})
+  fireEvent.click(screen.getByRole('button',{name:'源码'}))
+  expect(quote.hasAttribute('disabled')).toBe(true)
+  selection.removeAllRanges()
+})
+
+it('opens a visual preview independently from text extraction and cancels it when switching to text', () => {
+  const props = readerProps()
+  const loadPreview = vi.fn((_signal: AbortSignal) => new Promise<never>(() => {}))
+  render(<ResourceReader {...props} fileName="sheet.csv" loadPreview={loadPreview} text="a,b" />)
+  expect(loadPreview).toHaveBeenCalledOnce()
+  expect(screen.queryByText('a,b')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '文本' }))
+  expect(loadPreview.mock.calls[0]?.[0].aborted).toBe(true)
+  expect(screen.getByText('a,b').tagName).toBe('PRE')
+  fireEvent.click(screen.getByRole('button', { name: '预览' }))
+  expect(loadPreview).toHaveBeenCalledTimes(2)
+})
+
+it('keeps original download available on a preview-only image when the host fails', async () => {
+  const props = readerProps()
+  render(<ResourceReader {...props} fileName="image.jpg" readable={false} loadPreview={async () => { throw new Error() }} />)
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(screen.queryByRole('button', {name:'文本'})).toBeNull()
+  fireEvent.click(screen.getByRole('button', {name:'下载'}))
+  expect(props.onDownload).toHaveBeenCalledOnce()
+})
+
+it('retains rendered content on pagination and never injects raw HTML', () => {
+  const props = {...readerProps(), text:'# 第一页\n\n<script>throw 0</script>', hasMore:true }
+  const view = render(<ResourceReader {...props}/>)
+  fireEvent.click(screen.getByText('继续'))
+  expect(props.onReadMore).toHaveBeenCalledOnce()
+  view.rerender(<ResourceReader {...props} loading />)
+  expect(screen.getByRole('heading',{name:'第一页'})).toBeTruthy()
+  view.rerender(<ResourceReader {...props} hasMore={false} text={props.text+'\n\n## 第二页'}/>)
+  expect(screen.getByRole('heading',{name:'第二页'})).toBeTruthy()
+  expect(view.container.querySelector('script')).toBeNull()
 })

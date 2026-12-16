@@ -10,13 +10,13 @@ import type { useSplitView } from './use-split-view.tsx'
 type Inputs = Pick<AthenaRootProps, 't' | 'work' | 'library' | 'assistants'>
   & Pick<ReturnType<typeof useWorkspaceNavigation>, 'mode' | 'workState' | 'assistantState' | 'artifactContinuation' | 'modalDetails' | 'closeDetails' | 'libraryState' | 'readingDocument' | 'selectedReadVersion' | 'readerFile' | 'readerVersionId' | 'readingAlongside' | 'showOverview' | 'other' | 'view' | 'setView'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'loadExecutionAssistant' | 'locateMessage' | 'reloadContext' | 'openTask'>
-  & Pick<ReturnType<typeof useLibraryNavigation>, 'startNewWorkFromArtifact' | 'startTaskDraft'>
+  & Pick<ReturnType<typeof useLibraryNavigation>, 'startTaskDraft'>
   & Pick<ReturnType<typeof useSplitView>, 'parallel' | 'split'>
 
 /** workspace overlays. */
 export function renderWorkspaceOverlays({
   mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
-  startNewWorkFromArtifact, artifactContinuation, modalDetails, closeDetails, locateMessage,
+  artifactContinuation, modalDetails, closeDetails, locateMessage,
   startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
   readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView
 }: Inputs) {
@@ -38,7 +38,6 @@ export function renderWorkspaceOverlays({
         onSetAssistantSelection={(taskId, choice) => { void assistants.setTaskSelection(taskId, choice) }}
         onLoadExecutionAssistant={loadExecutionAssistant}
         onRetryAssistantSelection={(taskId) => { void assistants.loadTaskSelection(taskId) }}
-        onStartNewWorkFromArtifact={startNewWorkFromArtifact}
         continueArtifact={artifactContinuation?.taskId === workState.drawerTaskId ? artifactContinuation : null}
         modal={modalDetails}
         onClose={closeDetails}
@@ -64,6 +63,7 @@ export function renderWorkspaceOverlays({
     ) : null}
     {libraryState.selectedFile !== null ? (
       <ResourceReader
+        t={t}
         key={`${libraryState.selectedFile.fileId}:${libraryState.readVersionId ?? ''}`}
         identity={`${libraryState.selectedFile.fileId}:${libraryState.readVersionId ?? ''}`}
         fileName={libraryState.selectedFile.name}
@@ -73,6 +73,9 @@ export function renderWorkspaceOverlays({
         }
         displayPath={libraryState.selectedFile.displayPath}
         {...libraryState.selectedFile.sourcePath === undefined ? {} : { originPath: libraryState.selectedFile.sourcePath }}
+        {...readerFile && readerVersionId && selectedReadVersion ? {
+          loadPreview: (signal: AbortSignal) => library.readPreview(readerFile.fileId, readerVersionId, signal),
+        } : {}}
         text={libraryState.readText}
         blocks={libraryState.readBlocks}
         extractionState={libraryState.readExtractionState}

@@ -12,6 +12,7 @@ export interface ResultCardProps {
   /** Confirmed detail result, carrying the execution's report. */
   readonly result: AthenaResultRef
   readonly busy: boolean
+  readonly cancelled?: boolean
   readonly compact?: boolean
   readonly embedded?: boolean
   readonly hasLinkedOutputs?: boolean
@@ -19,13 +20,13 @@ export interface ResultCardProps {
 }
 
 /** Result summary with confirmation or a change request. */
-export function ResultCard({ t, taskId, result, busy, embedded = false, compact = false, hasLinkedOutputs = false, onConfirm }: ResultCardProps) {
+export function ResultCard({ t, taskId, result, busy, cancelled = false, embedded = false, compact = false, hasLinkedOutputs = false, onConfirm }: ResultCardProps) {
   const [requesting, setRequesting] = useState(false)
   const [note, setNote] = useState('')
   const accepted = result.accepted
   const stateText = accepted === true
     ? t('work.result.accepted')
-    : accepted === false ? t('work.result.changesRequested') : t('work.result.pending')
+    : accepted === false ? t('work.result.changesRequested') : t(cancelled ? 'work.status.cancelled' : 'work.result.pending')
 
   return (
     <article className={embedded ? css.embedded : css.card}>
@@ -39,7 +40,7 @@ export function ResultCard({ t, taskId, result, busy, embedded = false, compact 
           {result.report.outputs.map(output => <li key={output}>{output}</li>)}
         </ul>
       )}
-      {accepted === undefined ? (
+      {accepted === undefined && !cancelled ? (
         requesting ? (
           <div className={css.actions}>
             <textarea

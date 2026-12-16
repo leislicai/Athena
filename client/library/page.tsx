@@ -33,7 +33,7 @@ export interface LibraryEntryView {
 export interface LibraryFileView {
   readonly fileId: string
   readonly name: string
-  readonly kind: 'text' | 'office' | 'unsupported'
+  readonly kind: 'text' | 'office' | 'image' | 'unsupported'
   readonly sourceKind: 'imported' | 'external'
   readonly displayPath: string
   readonly sourcePath?: string
@@ -79,6 +79,7 @@ export interface LibraryPageLabels {
   readonly parent: string
   readonly folder: string
   readonly textFile: string
+  readonly imageFile: string
   readonly officeFile: string
   readonly unsupported: string
   readonly version: string
@@ -279,7 +280,7 @@ export function LibraryPage({
                 <span className={css.fileIcon}><IconDeliverDocRegular size={20} /></span>
                 <span className={css.fileInfo}>
                   <strong>{file.name}</strong>
-                  <small>{file.kind === 'office' ? labels.officeFile : file.kind === 'unsupported' ? labels.unsupported : labels.textFile}</small>
+                  <small>{file.kind === 'image' ? labels.imageFile : file.kind === 'office' ? labels.officeFile : file.kind === 'unsupported' ? labels.unsupported : labels.textFile}</small>
                 </span>
                 <span className={css.version}>{labels.version} {file.currentVersionNumber}</span>
                 <span className={file.sourceStatus === 'online' ? css.onlineText : css.offlineText}>

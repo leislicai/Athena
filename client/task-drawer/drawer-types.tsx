@@ -47,6 +47,5 @@ export interface TaskDrawerProps {
   readonly onSetMemorySelection: (mode: 'automatic' | 'custom', memoryIds: readonly string[], excludedMemoryIds: readonly string[]) => void
   readonly onSelectContextSnapshot: (snapshotId: string | null) => void
   readonly onOpenTask: (taskId: string) => void
-  readonly onStartNewWorkFromArtifact: (fileId: string, versionId: string) => void
   readonly continueArtifact: { readonly taskId: string; readonly executionId: string; readonly actionId: number } | null
 }

@@ -15,7 +15,7 @@ export DSH_DESKTOP_PRODUCT=athena
 unset ELECTRON_RUN_AS_NODE
 unset DSH_SHELL DSH_PROFILE DSH_PROFILE_DIR DSH_SESSION_ID DSH_WEB_URL
 # One business window: the development shell must not open its extra DevTools window.
-export DSH_DESKTOP_OPEN_DEVTOOLS="${DSH_DESKTOP_OPEN_DEVTOOLS:-0}"
+export DSH_DESKTOP_OPEN_DEVTOOLS=0
 cd "$DSH"
 if [[ "${1:-}" == "--build" ]]; then
   exec node "$PNPM_PINNED" --filter @deepseek-ai/dsh-desktop run build

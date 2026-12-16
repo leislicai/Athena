@@ -38,6 +38,17 @@ function remote(overrides: Partial<LibraryRemoteFace> = {}): LibraryRemoteFace {
 describe('Athena library client state', () => {
   afterEach(() => { vi.useRealTimers() })
 
+  it('rejects a stale preview and discards a completed read after cancellation', async () => {
+    const load = vi.fn(async () => ok({ fileId: 'doc', versionId: 'v1', data: Uint8Array.of(1), missingFonts: [] }))
+    const store = new LibraryStore(remote({ libraryPreviewRead: load }))
+    const controller = new AbortController()
+    await expect(store.readPreview('doc', 'v2', controller.signal)).rejects.toThrow('preview-unavailable')
+    const pending = store.readPreview('doc', 'v1', controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(load).toHaveBeenLastCalledWith({ fileId: 'doc', versionId: 'v1' }, controller.signal)
+  })
+
   it('offers unregistered files from an attached root and registers only the confirmed sources', async () => {
     const root: AthenaLibraryRootValue = { rootId: 'external-root', kind: 'external', displayName: '推广资料',
       displayPath: '/materials', status: 'online', attachedAt: '' }

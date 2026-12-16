@@ -9,6 +9,7 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { snapshotJsonValue } from '../../../util/values/src/index.ts'
 import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
+import { readLibraryPreview } from '../../adapters/dsh/host/library-preview.ts'
 import { LibraryStore } from '../../service/library/store.ts'
 import { GoalStore } from '../../service/goal/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
@@ -306,6 +307,53 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(injected?.source).toMatchObject({ form: 'message-references', requestId: 'send-accepted', refs: [{ fileId: imported.file.fileId, versionId: imported.version.versionId }] })
     expect(injected?.source).not.toHaveProperty('executionId')
     expect(injected?.source).not.toHaveProperty('excerpt')
+  })
+
+  it('previews the archived file, rejects mixed identities and never converts an unapproved version', async () => {
+    const signal = new AbortController().signal
+    const path = join(directory, 'picture.PNG')
+    const bytes = Uint8Array.of(137, 80, 78, 71, 0, 1)
+    writeFileSync(path, bytes)
+    const first = await library.importFile(path)
+    expect(first.file.kind).toBe('image')
+    expect(first.version.mimeType).toBe('image/png')
+    const request = { fileId: first.file.fileId, versionId: first.version.versionId }
+    writeFileSync(path, Uint8Array.of(0, 1, 2))
+    await library.importFile(path)
+    const original = await readLibraryPreview(library, undefined, request, signal)
+    expect(original.data).toEqual(bytes)
+    const other = join(directory, 'deck.pptx')
+    writeFileSync(other, 'example')
+    const deck = await library.importFile(other)
+    await expect(readLibraryPreview(library, undefined, { ...request, fileId: deck.file.fileId }, signal)).rejects.toThrow()
+    await expect(readLibraryPreview(library, undefined, request, AbortSignal.abort())).rejects.toThrow()
+    const source = library.previewSource(deck.file.fileId, deck.version.versionId)
+    await expect(source.read(signal, 1)).rejects.toThrow(/admission/)
+    expect(source.extension).toBe('pptx')
+    expect(source.version).toBe(deck.version.sha256)
+    expect((await source.read(signal, 100)).bytes).toEqual(new TextEncoder().encode('example'))
+  })
+
+  it.each(['doc', 'ppt', 'xls', 'docx', 'xlsx', 'pptx', 'pdf', 'csv', 'tsv', 'gif', 'svg', 'webp', 'jpg', 'jpeg', 'bmp', 'ico'])(
+    'allows versioned %s previews without modifying original bytes', async ext => {
+      const path = join(directory, 'test.' + ext)
+      writeFileSync(path, 'a,b\n1,2')
+      const { file, version } = await library.importFile(path)
+      expect(file.kind).not.toBe('unsupported')
+      const source = library.previewSource(file.fileId, version.versionId)
+      expect(source.extension).toBe(ext)
+      expect((await source.read(new AbortController().signal, 100)).bytes).toEqual(new TextEncoder().encode('a,b\n1,2'))
+    })
+
+  it('accepts only original passages across the reader’s normalized Windows line endings', async () => {
+    const source = join(directory, 'windows.md')
+    writeFileSync(source, 'First **line**\r\nSecond line\r\n')
+    const { file, version } = await library.importFile(source)
+    const page = await library.readText(file.fileId, version.versionId, 1, 2)
+    const stage = (excerpt: string) => library.stageSend({ requestId: 'windows-quote', sessionId: 'main', mode: 'queue',
+      refs: [{ fileId: file.fileId, versionId: version.versionId, purpose: 'answer', excerpt }] })
+    expect(() => stage('First line\nSecond line')).toThrow(/excerpt/)
+    expect(() => stage(page.text)).not.toThrow()
   })
 
   it('uses the latest human request when an older work snapshot remains in model history', async () => {

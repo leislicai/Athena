@@ -55,19 +55,38 @@ export function PagePreview({ body, name }: { readonly body: string; readonly na
   </span>
 }
 
-export function ArtifactCard({ artifact, chat = false, compact = false, workDetailsLabel, moreLabel, stateLabel, children, preview, versions, processLabel, deliverableLabel, versionLabel, openLabel,
-  versionsLabel, relatedWorkLabel, sourceLabel, formatLabel, otherFormatLabel, createdLabel, sourceValue, inputsLabel, onOpenVersion, onLoadVersions, onOpenWork,
-  continueWorkLabel, newWorkLabel, onOpenInputs, onContinueWork, onStartNewWork }: ArtifactCardProps) {
-  const [expanded, setExpanded] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
+function artifactFormat(artifact: AthenaArtifactValue, otherFormatLabel: string): string {
   const mime = artifact.mimeType.toLowerCase()
   const name = artifact.name.toLowerCase()
-  const format = mime === 'application/pdf' || name.endsWith('.pdf') ? 'PDF'
+  return mime === 'application/pdf' || name.endsWith('.pdf') ? 'PDF'
     : mime.includes('wordprocessingml') || mime.includes('msword') || name.endsWith('.doc') || name.endsWith('.docx') ? 'Word'
       : mime.includes('spreadsheetml') || mime.includes('ms-excel') || name.endsWith('.xls') || name.endsWith('.xlsx') ? 'Excel'
         : mime.includes('presentationml') || mime.includes('ms-powerpoint') || name.endsWith('.ppt') || name.endsWith('.pptx') ? 'PowerPoint'
           : name.endsWith('.md') || mime.includes('markdown') ? 'Markdown'
             : mime.startsWith('text/') || name.endsWith('.txt') ? 'TXT' : otherFormatLabel
+}
+
+type FileLinkProps = Required<Pick<ArtifactCardProps, 'artifact' | 'stateLabel' | 'openLabel' | 'otherFormatLabel' | 'onOpenVersion'>>
+
+/** A single target for the exact file reviewed in the work drawer. */
+export function ArtifactLink({ artifact, stateLabel, openLabel, otherFormatLabel, onOpenVersion }: FileLinkProps) {
+  const format = artifactFormat(artifact, otherFormatLabel)
+  return <button type="button" className={`${css.card} ${css.cover} ${css.fileLink}`} data-compact="true"
+    aria-label={openLabel + ' ' + artifact.name} onClick={() => onOpenVersion(artifact.fileId, artifact.versionId)}>
+    <span className={css.sheet} aria-hidden="true">{format === 'Markdown' ? 'MD' : format === otherFormatLabel ? 'FILE' : format}</span>
+    <span className={css.info}>
+      <span className={css.heading}><strong>{artifact.name}</strong><span>{stateLabel}</span></span>
+    </span>
+    <span className={css.open}>{openLabel}</span>
+  </button>
+}
+
+export function ArtifactCard({ artifact, chat = false, compact = false, workDetailsLabel, moreLabel, stateLabel, children, preview, versions, processLabel, deliverableLabel, versionLabel, openLabel,
+  versionsLabel, relatedWorkLabel, sourceLabel, formatLabel, otherFormatLabel, createdLabel, sourceValue, inputsLabel, onOpenVersion, onLoadVersions, onOpenWork,
+  continueWorkLabel, newWorkLabel, onOpenInputs, onContinueWork, onStartNewWork }: ArtifactCardProps) {
+  const [expanded, setExpanded] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const format = artifactFormat(artifact, otherFormatLabel)
   const [excerpt, setExcerpt] = useState<{ version: string; text: string }>()
   const cover = useRef<HTMLButtonElement>(null)
   const { fileId, versionId } = artifact

@@ -164,15 +164,15 @@ it('reviews v2 once and removes the completed item without rewriting the previou
   fireEvent.click(view.getByRole('button', { name: /查看并确认：试点汇报/ }))
   expect(await view.findByText('日期已补齐')).toBeTruthy()
   expect(view.queryByText('待修改')).toBeNull()
-  fireEvent.click(view.getByRole('button', { name: '确认完成' }))
+  fireEvent.click(view.getByRole('button', { name: '确认成果' }))
   expect(props.onConfirmResult).toHaveBeenCalledExactlyOnceWith('report', 'v2', true)
   view.rerender(<QuickPanel {...review} work={{ ...review.work, busy: true }} />)
-  fireEvent.click(view.getByRole('button', { name: '确认完成' }))
+  fireEvent.click(view.getByRole('button', { name: '确认成果' }))
   expect(props.onConfirmResult).toHaveBeenCalledTimes(1)
   const confirmed: AthenaTaskSummary = { ...item, status: 'confirmed', detailRevision: 4 }
   view.rerender(<QuickPanel {...review} work={{ ...review.work, today: { ...review.work.today!, needsYou: [] },
     index: { ...review.work.index!, tasks: [confirmed] } }} />)
-  expect(view.queryByRole('button', { name: '确认完成' })).toBeNull()
+  expect(view.queryByRole('button', { name: '确认成果' })).toBeNull()
   fireEvent.keyDown(view.getByLabelText(zh['quick.open']), { key: 'Escape' })
   expect(view.queryByText('试点汇报')).toBeNull()
   expect(JSON.stringify(props.state.messages)).toBe(history)

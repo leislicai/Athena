@@ -32,6 +32,7 @@ export function renderWorkspaceContent({
   loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, assistants,
   assistantState, memory
 }: Inputs) {
+  const openGoalTask = (taskId: string) => openTask(taskId, true, 'goals')
   return (
     <div className={css.view} data-view={view}>
       {view === 'schedules' ? (
@@ -80,7 +81,7 @@ export function renderWorkspaceContent({
           selectedGoalId={goalState.selectedGoalId}
           linkedTasks={goalState.linkedTasks}
           acceptedFiles={goalState.overview?.acceptedFiles ?? []}
-          {...goalState.overview?.nextTask ? { nextTask: goalState.overview.nextTask } : {}}
+          overview={goalState.overview}
           {...goalState.linkedTaskCursor === undefined ? {} : { linkedTaskCursor: goalState.linkedTaskCursor }}
           taskChoices={goalState.taskChoices}
           {...goalState.taskChoicesCursor === undefined ? {} : { taskChoicesCursor: goalState.taskChoicesCursor }}
@@ -104,9 +105,9 @@ export function renderWorkspaceContent({
           onLoadMoreLinkedTasks={() => { void goals.loadMoreLinkedTasks() }}
           onLoadMoreTaskChoices={() => { void goals.loadTaskChoices(true) }}
           onSuggest={(goalId) => { void goals.suggest(goalId) }}
-          onAccept={(request) => { void goals.accept(request).then((taskId) => { if (taskId !== null) openTask(taskId) }) }}
+          onAccept={(request) => { void goals.accept(request).then((taskId) => { if (taskId !== null) openGoalTask(taskId) }) }}
           onConfirmAchieved={(request) => { void goals.confirmAchieved(request) }}
-          onOpenTask={openTask}
+          onOpenTask={openGoalTask}
           onStartDraft={startTaskDraft}
           onRetry={() => { void goals.refresh() }}
         />
@@ -119,7 +120,7 @@ export function renderWorkspaceContent({
             attachFolder: t('library.attachFolder'), importFile: t('library.importFile'), refresh: t('library.refresh'),
             emptyRoots: t('library.emptyRoots'), emptyFiles: t('library.emptyFiles'), emptyRelations: t('library.emptyRelations'),
             parent: t('library.parent'), folder: t('library.folder'), textFile: t('library.textFile'),
-            officeFile: t('library.officeFile'),
+            imageFile: t('library.imageFile'), officeFile: t('library.officeFile'),
             unsupported: t('library.unsupported'), version: t('library.version'), loadMore: t('library.loadMore'),
             loading: t('library.loading'), error: t(directoryPickerError ? 'library.error.pickFolder' : 'library.error'), online: t('library.online'), missing: t('library.missing'),
             origin: t('library.origin'), location: t('library.location'), detach: t('library.detach'),

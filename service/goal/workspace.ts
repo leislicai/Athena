@@ -1,4 +1,5 @@
 /** Goal-wide decisions, independent of the active chat, pane or client cursor. */
+import { pickGoalWork } from './action.ts'
 import { createHash } from 'node:crypto'
 import type { AthenaGoalOverview, AthenaGoalSetMaterialsRequest, AthenaResourceLinkValue } from '../../contracts/types.ts'
 import type { LibraryStore } from '../library/store.ts'
@@ -20,10 +21,21 @@ function selectionOf(links: readonly AthenaResourceLinkValue[]): string {
  * @param main - trusted main chat id.
  * @param goalId - goal being displayed.
  * @param materials - exact links returned to the viewer.
+ * @param achieved - set only after explicit user confirmation.
  * @returns goal-level actions and selection identity.
  */
-export function goalOverview(work: WorkStore, main: string, goalId: string, materials: readonly AthenaResourceLinkValue[]): AthenaGoalOverview {
-  return { ...work.goalOutcomes(main, goalId), selection: selectionOf(materials) }
+export function goalOverview(work: WorkStore, main: string, goalId: string, materials: readonly AthenaResourceLinkValue[], achieved = false): AthenaGoalOverview {
+  const { tasks, acceptedFiles } = work.goalOutcomes(main, goalId)
+  const selection = selectionOf(materials)
+  if (achieved) return { action: 'achieved', acceptedFiles, selection }
+  const next = pickGoalWork(tasks)
+  const blockedTasks = tasks.filter(item => item.status === 'blocked' || item.status === 'interrupted')
+    .slice(0, 3).map(item => work.summary(work.task(item.task_id)!))
+  return {
+    action: next?.action ?? (tasks.length ? 'review' : 'empty'),
+    ...(next ? { nextTask: work.summary(work.task(next.id)!) } : {}),
+    blockedTasks, acceptedFiles, selection,
+  }
 }
 
 /**

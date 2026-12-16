@@ -19,6 +19,10 @@ export async function openFile(ctx: Access, fileId: string, versionId?: string, 
     readText: '', readLines: 0, readOffset: 1, readEof: false, readBlocks: [], readExtractionId: sourceExtractionId ?? null,
     readExtractionState: version?.extractionState ?? null, readBlockCursor: undefined, readErrorMessage: null,
     reading: false, error: null })
+  if (/\.(doc|ppt|xls|png|jpe?g|gif|webp|bmp|ico|svg)$/iu.test(result.value.file.name)) {
+    ctx.patch({ readEof: true, readExtractionState: null })
+    return
+  }
   if (result.value.file.kind === 'office' || version?.contentKind === 'binary') {
     await ctx.readDocumentMore()
     return

@@ -1,3 +1,4 @@
+import { normalizeAnalysis } from './analysis.ts'
 /** Assemble goal materials and keep one readable planning document per goal. */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,13 +33,13 @@ export class GoalPlanning {
     const file = this.file(goalId)
     if (!existsSync(file)) return undefined
     const first = readFileSync(file, 'utf8').split('\n')[0]!
-    return JSON.parse(first.slice('<!-- athena-analysis '.length, -' -->'.length)) as AthenaGoalAnalysis
+    return normalizeAnalysis(JSON.parse(first.slice('<!-- athena-analysis '.length, -' -->'.length)) as AthenaGoalAnalysis)
   }
 
   /** @param goalId - goal to analyze. @returns actual materials, outcomes and previous analysis. */
-  async prepare(goalId: string): Promise<GoalPlanningContext> {
+  async prepare(goalId: string, sessionId?: string): Promise<GoalPlanningContext> {
     const references = this.materials(goalId).map(link => ({ fileId: link.fileId, versionId: link.versionId, name: link.fileName }))
-    const tasks = this.work.tasks().filter(task => task.goal_id === goalId)
+    const tasks = (sessionId ? this.work.personalTasks(sessionId) : this.work.tasks()).filter(task => task.goal_id === goalId)
     const outcomes: string[] = []
     for (const task of tasks) {
       const detail = this.work.detail(task)
@@ -68,7 +69,7 @@ export class GoalPlanning {
 
   /** @param goalId - goal. @param generationId - analysis batch. @param input - model analysis. @param context - adopted sources. */
   save(goalId: string, generationId: string, input: AthenaGoalAnalysisInput, context: GoalPlanningContext): AthenaGoalAnalysis {
-    const analysis = { ...input, generationId, analyzedAt: new Date().toISOString(), sources: context.sources }
+    const analysis = { ...normalizeAnalysis(input), generationId, analyzedAt: new Date().toISOString(), sources: context.sources }
     const folder = join(this.root(), '.athena', 'goals', goalId)
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     const file = this.file(goalId)

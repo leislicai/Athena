@@ -226,14 +226,14 @@
     "apps/desktop/scripts/prepare-runtime.ts": "7956b4e26e5ac557cc0121657992494eabd71b9a8ff533bcfb6fb389bd0d2ef8",
     "apps/desktop/scripts/smoke-packaged-runtime.ts": "19adb80dffd5fccae40db72bd4d81247d384d6437bab4b65012e74d9a6bc2176",
     "apps/desktop/src/athena-orb.ts": "6f42fa4e6f2c3de49e1214d6fc6b464e7d793d02cb3bfb7a7b32d300a583c18e",
-    "apps/desktop/src/athena-visibility.ts": "d0710d2e24fb0f1f36a978f4a6ce7d94535d9389da0e67e74678d74f635a2d90",
+    "apps/desktop/src/athena-visibility.ts": "80496e8775f504684088fb542aacd5d3f610500664776626f6d79af3861b485a",
     "apps/desktop/src/client/WelcomePage.tsx": "2e2130ddea9be6993c64b29dc4837862fb911b766ae66ab97b1c2718b8b20162",
     "apps/desktop/src/core-package-set.ts": "63d4c0952066a5255802ce897c8ce839b4d67ca274ba97733b837162e47acbc8",
     "apps/desktop/src/directory-picker.ts": "35fc392f7ccb1a14706d362a8384fe85e30a472c02d513eb806b0a040fc3aa31",
     "apps/desktop/src/file-picker.ts": "7aec83cc42db85f827956df1958ce043e64ed56603ca09992a2246cab9934b0c",
     "apps/desktop/src/ipc.ts": "7dda4c1e4ac213f481fb2726355e6315592e08c0bc85a762a0424e4a86d666b0",
     "apps/desktop/src/locale.ts": "b677092c57f3aad0c257440bd698de1753ca60e1dab4bc9ef2a99c85568dfb63",
-    "apps/desktop/src/main.ts": "c5cb15079d24a3e7e3225a545f71c14452724d2b1ad04fe5477d496dc2ab6c04",
+    "apps/desktop/src/main.ts": "695d1247bf7b3df1ba2a57e5120ec846ef61085eb321ed98227db0d0b8a346c8",
     "apps/desktop/src/panel-window.ts": "d0526c7ffb90a962d3977a7a19f62ad946b2973bd5a215a457ba3fc2444fab33",
     "apps/desktop/src/preload-app.ts": "3d0afdb6783797c7eabd2157f02cc500ad07efb0552546c7336379ca1650e3dc",
     "apps/desktop/src/preload-welcome.ts": "c2b944e26d9bf0f3f91920778b30c3a50deace9d0edffbc50456fafb87ddf944",
@@ -243,7 +243,7 @@
     "apps/desktop/src/welcome-api.ts": "708a0113105bc8e9ddae09751b7f2f06d998250eb36e086426125e3fdda35d98",
     "apps/desktop/src/welcome-window.ts": "7a94cf91b513ccb7b39e89920caccb09fa9cc1518a67d1a8de3bb90d5cec4b9f",
     "apps/desktop/tests/athena-product-profile.spec.ts": "eab62de1915ad16b73785d8138fcd2e62bb981f1d6803ea0ff9b794d175e067d",
-    "apps/desktop/tests/athena-visibility.spec.ts": "826e767975ea0a3ce7b2c396a7fa6041122a6459b1c75fab7011fc8beaf15c78",
+    "apps/desktop/tests/athena-visibility.spec.ts": "c4082563610d3192a190eb7bf1f54fc30965afc7e26dd6497eead008cb2e3e4d",
     "apps/desktop/tests/core-package-set.spec.ts": "13e0a5d370775281fc90ebc72d4ee98626dc95e015b2b507e714d168c7802d6b",
     "apps/desktop/tests/development-app.spec.ts": "dec2878a8334ea0effb32578963cc944f195525f1cebdcabae713b1e4984b3b5",
     "apps/desktop/tests/development-project.spec.ts": "54ba3ce5d98cac5512e1b9b4457eb9dd3a5025df2f45c38d34e2b00d9f20ce98",
@@ -294,6 +294,6 @@
     "tsconfig.base.client.json": "fb64ac4bb2e616c1839c7c85934c6502874f2865ed9113f26e25675071e33c91",
     "vendor/cordis/package.json": "f2f434042ae760e4a19a792873a174c9c69b5a984d0a3a196a0b5cfc42e1f2f1"
   },
-  "patch": "5db33daf4899fdb03bfb7e9b15c2e2ffd016624b5710ab76205721686a2966d2",
+  "patch": "ba0fff7ee31c30009974ea806c833b755a321452c36a343b3267e212a1221b8a",
   "upstream": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159"
 }

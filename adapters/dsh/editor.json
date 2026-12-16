@@ -159,6 +159,18 @@
       ],
       "@deepseek-ai/dsh-util-values": [
         "../.././vendor/deepseek-harness/packages/util/values/lib/types/index.d.ts"
+      ],
+      "@athena/platform/document-view": [
+        "../.././vendor/deepseek-harness/apps/athena-client/lib/types/client/document-view.d.ts"
+      ],
+      "@athena/platform/office-types": [
+        "../.././vendor/deepseek-harness/packages/document/office-to-pdf/lib/types/index.d.ts"
+      ],
+      "@athena/platform/preview/*.ts": [
+        "../.././vendor/deepseek-harness/packages/client/ui-sidebar-documentpreview/lib/types/client/*.d.ts"
+      ],
+      "@athena/platform/preview/*.tsx": [
+        "../.././vendor/deepseek-harness/packages/client/ui-sidebar-documentpreview/lib/types/client/*.d.ts"
       ]
     }
   }

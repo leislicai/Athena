@@ -238,7 +238,15 @@ export class LibraryStore {
     return reader.versionAction(this.access, fileId, versionId, action)
   }
 
-  /** Download the exact immutable version from Host supplied byte chunks. */
+  /** Fetch a cancellable visual preview and reject any mismatched version. */
+  async readPreview(fileId: string, versionId: string, signal: AbortSignal) {
+    const result = await this.access.remote.libraryPreviewRead?.({ fileId, versionId }, signal)
+    signal.throwIfAborted()
+    if (!result?.ok || result.value.fileId !== fileId || result.value.versionId !== versionId
+      || !(result.value.data instanceof Uint8Array) || !result.value.data.byteLength) throw new Error('preview-unavailable')
+    return result.value
+  }
+
   downloadVersion(fileId: string, versionId: string, fileName: string): Promise<boolean> {
     return reader.downloadVersion(this.access, fileId, versionId, fileName)
   }

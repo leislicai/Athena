@@ -1,10 +1,13 @@
 /** SQLite persistence for Athena goals and model-originated suggestions. */
 
+import { decideSuggestion, eligibleWork, goalCandidates, normalizeWork } from './matching.ts'
+import { needsOwner } from './action.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '@athena/platform/session/types'
 import type {
   AthenaGoalAcceptResult,
+  AthenaGoalAcceptSuggestionRequest,
   AthenaGoalSuggestionGenerationValue,
   AthenaGoalSuggestionValue,
   AthenaGoalValue,
@@ -54,7 +57,9 @@ export interface SuggestionRow {
   created_at: string
   accepted_at: string | null
   task_id: string | null
-  disposition: 'created' | 'linked' | null
+  disposition: AthenaGoalAcceptResult['disposition'] | null
+  match_task_id: string | null
+  match_kind: 'same' | 'supplement' | null
 }
 
 /** One suggestion submitted by the generation tool. */
@@ -63,6 +68,8 @@ export interface GoalSuggestionInput {
   title: string
   objective: string
   rationale?: string
+  matchTaskId?: string
+  matchKind?: 'same' | 'supplement'
 }
 
 const now = (): string => new Date().toISOString()
@@ -193,15 +200,24 @@ export class GoalStore {
   }
 
   /** Read suggestions, projecting prior-revision proposals as stale. @param goalId - goal to read. @returns saved suggestions and generation batches. */
-  suggestions(goalId: string): { suggestions: AthenaGoalSuggestionValue[]; generations: AthenaGoalSuggestionGenerationValue[] } {
+  suggestions(goalId: string, sessionId?: string): { suggestions: AthenaGoalSuggestionValue[]; generations: AthenaGoalSuggestionGenerationValue[] } {
     const goal = this.require(goalId)
     const suggestions = this.db.prepare('SELECT * FROM athena_goal_suggestions WHERE goal_id = ? ORDER BY created_at DESC, suggestion_id DESC')
       .all(goalId) as unknown as SuggestionRow[]
     const generations = this.db.prepare('SELECT * FROM athena_goal_suggestion_generations WHERE goal_id = ? ORDER BY started_at DESC, generation_id DESC')
       .all(goalId) as unknown as GenerationRow[]
+    const owner = sessionId ?? generations[0]?.session_id
+    const root = owner && this.work.mainFor(owner)
+    const visible = generations.filter(g => g.session_id === owner || this.work.mainFor(g.session_id) === root)
+    const batches = new Set(visible.map(g => g.generation_id))
+    const pool = batches.size && owner && goal.status === 'active' ? goalCandidates(this.work, owner, goalId) : []
     return {
-      suggestions: suggestions.map(row => this.suggestionValue(row, goal.revision)),
-      generations: generations.map(row => this.generationValue(row)),
+      suggestions: suggestions.filter(row => batches.has(row.generation_id)).map(row => {
+        const value = this.suggestionValue(row, goal.revision)
+        return value.status === 'proposed' && goal.status === 'active'
+          ? { ...value, decision: decideSuggestion(row, pool) } : value
+      }),
+      generations: visible.map(row => this.generationValue(row)),
     }
   }
 
@@ -254,11 +270,17 @@ export class GoalStore {
         const title = suggestion.title.trim()
         const objective = suggestion.objective.trim()
         if (!title || !objective) throw new Error('athena-goal: suggestion title and objective are required')
+        // Model references are hints, restricted to visible work already provided for this goal.
+        const match = suggestion.matchTaskId && this.work.task(suggestion.matchTaskId)
+        const kind = match && match.goal_id === goal.goal_id && eligibleWork(match, goal.goal_id)
+          && this.work.canDiscuss(generation.session_id, match)
+          && (suggestion.matchKind === 'same' || suggestion.matchKind === 'supplement') ? suggestion.matchKind : null
         const suggestionId = randomUUID()
         this.db.prepare(`INSERT INTO athena_goal_suggestions(suggestion_id, goal_id, generation_id, goal_revision, complexity,
-          title, objective, rationale, status, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', 'model', ?)`)
+          title, objective, rationale, status, source, created_at, match_task_id, match_kind)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', 'model', ?, ?, ?)`)
           .run(suggestionId, goal.goal_id, generationId, generation.goal_revision, suggestion.complexity, title, objective,
-            suggestion.rationale?.trim() || null, now())
+            suggestion.rationale?.trim() || null, now(), kind ? suggestion.matchTaskId ?? null : null, kind)
       }
       const at = now()
       this.db.prepare(`UPDATE athena_goal_suggestion_generations SET status = 'ready', completed_at = ?, error_summary = NULL
@@ -288,13 +310,8 @@ export class GoalStore {
     for (const row of rows) this.failGeneration(row.generation_id, 'Host restarted before suggestion generation completed')
   }
 
-  /** Create or link a task and accept its suggestion in one transaction. @param input - suggestion id, expected revision, optional existing task, and current session. @returns the accepted goal, suggestion, and task. */
-  accept(input: {
-    suggestionId: string
-    expectedRevision: number
-    linkTaskId?: string
-    sessionId: SessionId
-  }): AthenaGoalAcceptResult {
+  /** Revalidate the preview and apply a single user acceptance atomically, without starting work. */
+  accept(input: AthenaGoalAcceptSuggestionRequest & { sessionId: SessionId }): AthenaGoalAcceptResult {
     return this.work.atomic(() => {
       const suggestion = this.suggestion(input.suggestionId)
       if (suggestion === undefined) throw new Error('athena-goal: unknown suggestion')
@@ -310,18 +327,36 @@ export class GoalStore {
       this.requireActive(goal)
       this.expectRevision(goal, input.expectedRevision)
       if (suggestion.goal_revision !== goal.revision) throw new Error('athena-goal: suggestion is stale; generate new suggestions')
+      const generation = this.generation(suggestion.generation_id)
+      if (!generation || this.work.mainFor(generation.session_id) !== this.work.mainFor(input.sessionId)
+        || this.work.isDeletedChat(input.sessionId)) throw new Error('athena-goal: another session')
+      if (input.forceCreate && input.linkTaskId !== undefined) throw new Error('athena-goal: conflicting choices')
+      const decision = decideSuggestion(suggestion, goalCandidates(this.work, input.sessionId, goal.goal_id))
+      if (input.decisionToken !== undefined && input.decisionToken !== decision.token) {
+        throw new Error('athena-goal: work changed, review the suggestion again')
+      }
+      const automatic = !input.forceCreate && input.linkTaskId === undefined
+      if (automatic && decision.kind === 'choose') throw new Error('athena-goal: clarify the target work first')
+      const targetId = automatic ? decision.candidates[0]?.taskId : input.linkTaskId
       const at = now()
       let task: TaskRow
-      let disposition: 'created' | 'linked'
-      if (input.linkTaskId !== undefined) {
-        const existing = this.work.task(input.linkTaskId)
-        if (existing === undefined) throw new Error('athena-goal: unknown task')
-        if (!this.work.canDiscuss(input.sessionId, existing)) throw new Error('athena-goal: task belongs to another session')
-        if (existing.goal_id !== null && existing.goal_id !== goal.goal_id) throw new Error('athena-goal: task is linked to another goal')
-        if (existing.goal_id === null) this.work.updateTask(existing.task_id, { goal_id: goal.goal_id })
-        task = this.work.task(existing.task_id)!
+      let disposition: AthenaGoalAcceptResult['disposition']
+      if (targetId !== undefined) {
+        const existing = this.work.task(targetId)
+        if (!existing || !eligibleWork(existing, goal.goal_id) || !this.work.canDiscuss(input.sessionId, existing)) {
+          throw new Error('athena-goal: work is no longer available')
+        }
+        if (existing.goal_id === null) {
+          this.work.updateTask(existing.task_id, { goal_id: goal.goal_id })
+          this.work.append('goal.task_linked', { goalId: goal.goal_id, taskId: targetId, payload: { summary: '已关联一项工作' } })
+        }
         disposition = 'linked'
-        this.work.append('goal.task_linked', { goalId: goal.goal_id, taskId: task.task_id, payload: { summary: '已关联一项工作' } })
+        if (automatic && decision.kind === 'supplement') {
+          const duplicate = this.work.requirements(targetId).some(r => normalizeWork(r.text) === normalizeWork(suggestion.objective))
+          if (!duplicate) this.work.addRequirement(targetId, suggestion.objective, 'user')
+          disposition = 'supplemented'
+        }
+        task = this.work.task(targetId)!
       } else {
         task = this.work.createTask({ title: suggestion.title, objective: suggestion.objective,
           complex: suggestion.complexity === 'complex', goalId: goal.goal_id, sessionId: input.sessionId, awaitingStart: true })
@@ -356,6 +391,7 @@ export class GoalStore {
       ...(row.achieved_at === null ? {} : { achievedAt: row.achieved_at }),
       ...(row.achieved_note === null ? {} : { achievedNote: row.achieved_note }),
       progress: { linkedTaskCount: taskRows.length, countsByStatus,
+        pendingCount: row.status === 'achieved' ? 0 : taskRows.filter(task => needsOwner(task.status)).length,
         summary: taskRows.length === 0 ? '尚未关联工作' : `已关联 ${String(taskRows.length)} 项工作${confirmedCount === 0 ? '' : `，${String(confirmedCount)} 项已确认完成`}` },
     }
   }
@@ -371,6 +407,7 @@ export class GoalStore {
       ...(row.rationale === null ? {} : { rationale: row.rationale }),
       status: row.status === 'accepted' ? 'accepted' : row.goal_revision === goalRevision ? 'proposed' : 'stale',
       source: row.source, createdAt: row.created_at,
+      ...(row.disposition && { disposition: row.disposition }),
       ...(row.accepted_at === null ? {} : { acceptedAt: row.accepted_at }),
       ...(row.task_id === null ? {} : { taskId: row.task_id }),
     }

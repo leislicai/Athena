@@ -123,7 +123,8 @@ export function renderTurnRow({
                 moreLabel={t('topics.more')}
                 {...preview === undefined ? {} : { preview }}
                 {...pinned === undefined || artifact.kind !== 'deliverable' ? {} : {
-                  stateLabel: t(pinned.accepted === true ? 'work.result.accepted' : pinned.accepted === false ? 'work.result.changesRequested' : 'work.result.pending'),
+                  stateLabel: t(pinned.accepted === true ? 'work.result.accepted' : pinned.accepted === false ? 'work.result.changesRequested'
+                    : detail?.status === 'cancelled' ? 'work.status.cancelled' : 'work.result.pending'),
                 }}
                 versions={workState.artifactVersionsById[artifact.artifactId] ?? []}
                 processLabel={t('work.artifacts.process')}
@@ -138,7 +139,7 @@ export function renderTurnRow({
                 createdLabel={t('work.artifacts.created')}
                 {...sourceValue === undefined ? {} : { sourceValue }}
                 inputsLabel={t('work.artifacts.inputs')}
-                {...detail?.results.some(result => result.executionId === artifact.executionId && result.accepted === undefined)
+                {...detail?.status === 'awaiting_confirm' && pinned && pinned.accepted === undefined && detail.results.at(-1)?.executionId === pinned.executionId
                   ? { continueWorkLabel: t('work.artifacts.continueWork'), onContinueWork: onContinueArtifactWork }
                   : {}}
                 newWorkLabel={t('work.artifacts.newWork')}
@@ -223,6 +224,7 @@ export function renderTurnRow({
                 t={t}
                 taskId={taskId}
                 result={result}
+                cancelled={detail.status === 'cancelled'}
                 compact={showReply}
                 hasLinkedOutputs={messageArtifacts.length > 0}
                 busy={workState.busy}

@@ -499,13 +499,12 @@ export class WorkStore {
    * Read approved versions from the accepted execution, never from the latest file pointer.
    * @param main - authoritative personal main session.
    * @param goalId - selected goal.
-   * @returns the next open work item and pinned deliverables.
+   * @returns all visible task states in recency order and pinned deliverables.
    */
   goalOutcomes(main: string, goalId: string) {
     const owner = '(t.session_id = ? OR t.session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?))'
-    const next = this.db.prepare(`SELECT t.* FROM tasks t WHERE t.goal_id=? AND ${owner}
-      AND t.status NOT IN ('confirmed','cancelled') ORDER BY t.updated_at DESC,t.task_id DESC LIMIT 1`)
-      .get(goalId, main, main)
+    const tasks = this.db.prepare(`SELECT t.task_id, t.status FROM tasks t WHERE t.goal_id=? AND ${owner}
+      ORDER BY t.updated_at DESC,t.task_id DESC`).all(goalId, main, main) as Pick<TaskRow, 'task_id' | 'status'>[]
     const rows = this.db.prepare(`SELECT DISTINCT a.artifact_id,av.kind,a.file_id,v.version_id,f.name,v.version_number,v.mime_type,v.sha256,av.task_id,
       av.execution_id,av.plan_id,av.plan_version,av.step_id,av.request_id,av.request_series,av.request_snapshot_id,av.baseline_id,
       av.tool_call_id,av.message_seq,av.created_at,av.description FROM tasks t JOIN executions e ON e.task_id=t.task_id
@@ -517,8 +516,7 @@ export class WorkStore {
         SELECT 1 FROM json_each(e.result_ref_json,'$.report.artifactVersions') ref
         WHERE json_extract(ref.value,'$.artifactId')=av.artifact_id AND json_extract(ref.value,'$.versionId')=av.version_id
       )) ORDER BY av.created_at DESC,a.artifact_id DESC`).all(goalId, main, main)
-    return { ...(next ? { nextTask: this.summary(WorkStore.row<TaskRow>(next)) } : {}),
-      acceptedFiles: WorkStore.row<ArtifactRecordRow[]>(rows).map(artifactValue) }
+    return { tasks, acceptedFiles: WorkStore.row<ArtifactRecordRow[]>(rows).map(artifactValue) }
   }
 
   taskArtifactRecords(taskId: string, cursor?: string, limit = 50): { rows: ArtifactRecordRow[]; nextCursor?: string } {
@@ -1134,13 +1132,25 @@ export class WorkStore {
     this.append('task.changes_requested', { taskId, executionId, payload: { note } })
   }
 
+  /** Check before stopping an agent, then recheck under the write lock after the async stop. */
+  canCancelTask(taskId: string): boolean {
+    const task = this.task(taskId)
+    if (!task) throw new Error('athena-work: unknown task')
+    if (task.status === 'confirmed') throw new Error('athena-work: confirmed work cannot be cancelled')
+    return task.status !== 'cancelled'
+  }
+
   cancelTask(taskId: string, reason?: string): void {
-    const latest = this.latestExecution(taskId)
-    if (latest !== undefined && !['confirmed', 'cancelled', 'changes_requested'].includes(latest.status)) {
-      this.setExecution(latest.execution_id, { status: 'cancelled', ended_at: now() })
-    }
-    this.updateTask(taskId, { status: 'cancelled' })
-    this.append('task.cancelled', { taskId, executionId: latest?.execution_id, payload: { reason: reason ?? '' } })
+    this.atomic(() => {
+      if (!this.canCancelTask(taskId)) return
+      const latest = this.latestExecution(taskId)
+      if (latest !== undefined && !['confirmed', 'cancelled', 'changes_requested'].includes(latest.status)) {
+        this.setExecution(latest.execution_id, { status: 'cancelled', ended_at: now() })
+      }
+      this.updateTask(taskId, { status: 'cancelled' })
+      if (this.focusTaskId() === taskId) this.setFocus(null)
+      this.append('task.cancelled', { taskId, executionId: latest?.execution_id, payload: { reason: reason ?? '' } })
+    })
   }
 
   // --- bindings ------------------------------------------------------------
@@ -1312,7 +1322,7 @@ export class WorkStore {
       case 'confirmed':
         return '已完成'
       case 'cancelled':
-        return '已结束'
+        return '已取消'
       default:
         return ''
     }
@@ -1645,7 +1655,7 @@ export class WorkStore {
         case 'task.awaiting_confirm': summary = '任务已完成，等待确认'; break
         case 'task.confirmed': summary = '已确认任务成果'; break
         case 'task.changes_requested': summary = '已提交成果修改要求'; break
-        case 'task.cancelled': summary = '已结束任务'; break
+        case 'task.cancelled': summary = '已取消工作'; break
         case 'task.pinned': summary = '已置顶任务'; break
         case 'task.unpinned': summary = '已取消置顶'; break
         case 'execution.paused': summary = '已暂停任务'; break

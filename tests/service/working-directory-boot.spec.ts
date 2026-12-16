@@ -83,6 +83,32 @@ describe('Athena app-api working directory at start', () => {
     await rm(base, { recursive: true, force: true })
   })
 
+  it('previews native bytes without Office and resolves the converter only when installed', async () => {
+    const api = await start({ workingDirectory: join(base, 'preview') })
+    const signal = new AbortController().signal
+    const register = async (name: string, text: string) => {
+      const sourcePath = join(base, name)
+      await writeFile(sourcePath, text)
+      const { file, version } = await api.libraryFilePickImport({ sourcePath })
+      return { fileId: file.fileId, versionId: version.versionId }
+    }
+    const sheet = await register('data.csv', 'name,value')
+    const original = await api.libraryPreviewRead(sheet, signal)
+    expect(new TextDecoder().decode(original.data)).toBe('name,value')
+    const doc = await register('test.docx', 'version-one')
+    await expect(api.libraryPreviewRead(doc, signal)).rejects.toThrow('office conversion unavailable')
+    const convert = vi.fn(async (request, upstream) => {
+      const input = await request.source.read(upstream, request.source.bytes)
+      expect(new TextDecoder().decode(input.bytes)).toBe('version-one')
+      expect(input.version).toBe(request.source.version)
+      return { pdf: Uint8Array.of(37, 80, 68, 70), missingFonts: ['Example'] }
+    })
+    contexts[0]!.provide('officeToPdf' as never, { convert } as never)
+    await register('test.docx', 'version-two')
+    expect(await api.libraryPreviewRead(doc, signal)).toEqual({ ...doc, data: Uint8Array.of(37, 80, 68, 70), missingFonts: ['Example'] })
+    expect(convert).toHaveBeenCalledOnce()
+  })
+
   it('reads an exact cached Word version without a Desktop runtime and never borrows it for a new version', async () => {
     const workingDirectory = join(base, 'cached')
     const api = await start({ workingDirectory })

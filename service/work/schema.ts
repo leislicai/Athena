@@ -82,7 +82,7 @@ const DDL: readonly string[] = [
     suggestion_id TEXT PRIMARY KEY, goal_id TEXT NOT NULL, generation_id TEXT NOT NULL,
     goal_revision INTEGER NOT NULL, complexity TEXT NOT NULL, title TEXT NOT NULL,
     objective TEXT NOT NULL, rationale TEXT, status TEXT NOT NULL, source TEXT NOT NULL,
-    created_at TEXT NOT NULL, accepted_at TEXT, task_id TEXT, disposition TEXT)`,
+    created_at TEXT NOT NULL, accepted_at TEXT, task_id TEXT, disposition TEXT, match_task_id TEXT, match_kind TEXT)`,
   'CREATE INDEX IF NOT EXISTS business_events_task ON business_events(task_id, seq)',
   'CREATE INDEX IF NOT EXISTS business_events_goal ON business_events(goal_id, seq)',
   'CREATE INDEX IF NOT EXISTS goals_updated ON goals(updated_at DESC, goal_id DESC)',
@@ -274,6 +274,9 @@ export async function openWorkDatabase(path: string): Promise<DatabaseSync> {
   if (!goalColumns.some(column => column.name === 'achieved_note')) db.exec('ALTER TABLE goals ADD COLUMN achieved_note TEXT')
   const suggestionColumns = db.prepare('PRAGMA table_info(athena_goal_suggestions)').all() as unknown as { name?: string }[]
   if (!suggestionColumns.some(column => column.name === 'disposition')) db.exec('ALTER TABLE athena_goal_suggestions ADD COLUMN disposition TEXT')
+  for (const name of ['match_task_id', 'match_kind']) {
+    if (!suggestionColumns.some(column => column.name === name)) db.exec(`ALTER TABLE athena_goal_suggestions ADD COLUMN ${name} TEXT`)
+  }
   const inputColumns = db.prepare('PRAGMA table_info(execution_file_inputs)').all() as unknown as { name?: string }[]
   if (!inputColumns.some(column => column.name === 'excerpt')) db.exec('ALTER TABLE execution_file_inputs ADD COLUMN excerpt TEXT')
   const snapshotColumns = new Set((db.prepare('PRAGMA table_info(context_snapshots)').all() as unknown as { name?: string }[]).map(column => column.name))

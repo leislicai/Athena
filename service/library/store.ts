@@ -31,6 +31,9 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   '.rs': 'text/x-rust', '.go': 'text/x-go', '.java': 'text/x-java', '.sql': 'text/x-sql',
   '.html': 'text/html', '.css': 'text/css', '.yml': 'text/yaml', '.yaml': 'text/yaml',
   '.xml': 'application/xml', '.sh': 'text/x-shellscript', '.toml': 'text/x-toml',
+  '.tsv': 'text/tab-separated-values', '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel',
+  '.ppt': 'application/vnd.ms-powerpoint', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.ico': 'image/x-icon', '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 }
@@ -492,7 +495,9 @@ export class LibraryStore {
 
   private fileValue(row: FileRow): AthenaLibraryFileValue {
     return {
-      fileId: row.file_id, name: row.name, kind: isTextMime(row.current_mime_type) ? 'text' : isDocumentMime(row.current_mime_type, row.name) ? 'office' : 'unsupported',
+      fileId: row.file_id, name: row.name, kind: isTextMime(row.current_mime_type) ? 'text'
+        : previewMime(row.name)?.startsWith('image/') ? 'image'
+          : isDocumentMime(row.current_mime_type, row.name) || previewMime(row.name) ? 'office' : 'unsupported',
       supported: isTextMime(row.current_mime_type) || isDocumentMime(row.current_mime_type, row.name), sourceKind: row.source_kind,
       currentVersionId: row.current_version_id, currentVersionNumber: row.current_version_number, displayPath: row.display_path,
       ...(row.source_path === null ? {} : { sourcePath: row.source_path }),
@@ -563,14 +568,37 @@ export class LibraryStore {
       throw new Error('athena-library: invalid binary page')
     }
     const version = this.version(fileId, versionId)
-    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
-    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const bytes = await this.verifiedBytes(version)
     if (offset > bytes.byteLength) throw new Error('athena-library: binary offset exceeds version size')
     const end = Math.min(bytes.byteLength, offset + limit)
     return {
       fileId, versionId, sha256: version.sha256, mimeType: version.mime_type, offset,
       ...(end < bytes.byteLength ? { nextOffset: end } : {}), eof: end === bytes.byteLength,
       bytesBase64: Buffer.from(bytes.subarray(offset, end)).toString('base64'),
+    }
+  }
+
+  private async verifiedBytes(version: VersionRow, signal?: AbortSignal): Promise<Uint8Array> {
+    const bytes = await readFile(this.blobPath(version.storage_locator), { signal })
+    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    return bytes
+  }
+
+  /** Check membership before cache lookup. Defer disk access until converter admission. */
+  previewSource(fileId: string, versionId: string) {
+    const version = this.version(fileId, versionId)
+    const name = this.file(fileId).name
+    if (!previewMime(name)) throw new Error('athena-library: unsupported preview')
+    const extension = extname(name).slice(1).toLowerCase()
+    const limit = /^(xlsx?|csv|tsv)$/u.test(extension) ? 16 : 50
+    if (version.bytes > limit * 1024 * 1024) throw new Error('athena-library: preview too large')
+    return {
+      extension, bytes: version.bytes, version: version.sha256,
+      read: async (signal: AbortSignal, maxBytes: number) => {
+        if (version.bytes > maxBytes) throw new Error('athena-library: preview exceeds admission')
+        const bytes = await this.verifiedBytes(version, signal)
+        return { bytes: new Uint8Array(bytes), version: version.sha256 }
+      },
     }
   }
 
@@ -1078,7 +1106,9 @@ export class LibraryStore {
     const bytes = new Uint8Array(readFileSync(this.blobPath(version.storage_locator)))
     if (sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    if (text.includes('\0') || !text.includes(selected)) throw new Error('athena-library: excerpt does not belong to the selected file version')
+    // readText presents Windows line endings as LF. Accept that same representation only.
+    const present = text.includes(selected) || (selected.includes('\n') && text.replace(/\r\n/g, '\n').includes(selected))
+    if (text.includes('\0') || !present) throw new Error('athena-library: excerpt does not belong to the selected file version')
   }
 
   private linkById(linkId: string): AthenaResourceLinkValue {
@@ -1124,8 +1154,11 @@ function fileMime(name: string, bytes: Uint8Array): string {
   const mime = MIME_BY_EXTENSION[extension]
   if (mime === undefined) return 'application/octet-stream'
   if (isTextMime(mime)) return textMime(name, bytes)
-  if (isDocumentMime(mime, name)) return mime
-  return 'application/octet-stream'
+  return mime
+}
+function previewMime(name: string): string | undefined {
+  return /\.(pdf|docx?|pptx?|xlsx?|csv|tsv|png|jpe?g|gif|webp|bmp|ico|svg)$/iu.test(name)
+    ? MIME_BY_EXTENSION[extname(name).toLowerCase()] : undefined
 }
 function isDocumentMime(mime: string, name: string): boolean {
   return mime === 'application/pdf' || mime.startsWith('application/vnd.openxmlformats-officedocument.')

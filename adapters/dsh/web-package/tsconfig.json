@@ -40,6 +40,9 @@
     },
     {
       "path": "../../packages/client/ui-settings-models"
+    },
+    {
+      "path": "../../packages/client/ui-sidebar-documentpreview/tsconfig.client.json"
     }
   ]
 }

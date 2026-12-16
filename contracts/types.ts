@@ -105,9 +105,24 @@ export interface AthenaGoalValue {
   readonly achievedNote?: string
   readonly progress: {
     readonly linkedTaskCount: number
+    readonly pendingCount?: number
     readonly countsByStatus: Partial<Record<AthenaTaskStatus, number>>
     readonly summary: string
   }
+}
+
+/** Service recommendation, scoped to the current personal workspace. */
+export interface AthenaGoalDecision {
+  readonly kind: 'create' | 'link' | 'reuse' | 'supplement' | 'choose'
+  readonly reason: 'noMatch' | 'sameOutcome' | 'sameScope' | 'extraScope' | 'ambiguous' | 'checkScope'
+  readonly token: string
+  readonly candidates: readonly {
+    readonly taskId: string
+    readonly title: string
+    readonly objective: string
+    readonly status: AthenaTaskStatus
+    readonly updatedAt: string
+  }[]
 }
 
 /** User-visible proposal created by the goal suggestion tool. */
@@ -120,6 +135,8 @@ export interface AthenaGoalSuggestionValue {
   readonly title: string
   readonly objective: string
   readonly rationale?: string
+  readonly disposition?: 'created' | 'linked' | 'supplemented'
+  readonly decision?: AthenaGoalDecision
   /** `stale` is projected when goalRevision no longer matches the goal. */
   readonly status: 'proposed' | 'stale' | 'accepted'
   readonly source: 'model'
@@ -175,7 +192,24 @@ export interface AthenaGoalSuggestWorkValue { readonly generationId: string; rea
 export interface AthenaGoalSuggestionsRequest { readonly goalId: string }
 /** Persisted suggestions and their generation batches. */
 /** Business analysis persisted in the goal planning document. */
-export interface AthenaGoalAnalysisInput { readonly summary: string; readonly gaps: string; readonly changes: string }
+export type AthenaGoalAnalysisView =
+  | { readonly kind: 'checklist'; readonly items: readonly { readonly label: string; readonly state: 'met' | 'missing' | 'unknown' }[] }
+  | { readonly kind: 'stages'; readonly stages: readonly string[]; readonly current: string }
+  | { readonly kind: 'comparison'; readonly columns: readonly string[]; readonly rows: readonly { readonly name: string; readonly cells: readonly string[] }[] }
+  | { readonly kind: 'trend'; readonly metric: string; readonly unit: string; readonly points: readonly { readonly date: string; readonly value: number }[] }
+
+export interface AthenaGoalConcern {
+  readonly title: string
+  readonly detail: string
+  readonly state: 'risk' | 'dependency' | 'overdue'
+}
+export interface AthenaGoalAnalysisInput {
+  readonly summary: string
+  readonly gaps: string
+  readonly changes: string
+  readonly view?: AthenaGoalAnalysisView
+  readonly concerns?: readonly AthenaGoalConcern[]
+}
 export interface AthenaGoalAnalysis extends AthenaGoalAnalysisInput {
   readonly generationId: string
   readonly analyzedAt: string
@@ -188,8 +222,12 @@ export interface AthenaGoalSetMaterialsRequest {
   readonly files: readonly { readonly fileId: string; readonly versionId: string }[]
 }
 
+export type AthenaGoalAction = 'attention' | 'review' | 'start' | 'progress' | 'empty' | 'achieved'
+
 /** Goal facts independent of the active pane and the currently loaded work page. */
 export interface AthenaGoalOverview {
+  readonly action?: AthenaGoalAction
+  readonly blockedTasks?: readonly AthenaTaskSummary[]
   readonly nextTask?: AthenaTaskSummary
   readonly acceptedFiles: readonly AthenaArtifactValue[]
   readonly selection: string
@@ -207,13 +245,15 @@ export interface AthenaGoalAcceptResult {
   readonly goal: AthenaGoalValue
   readonly suggestion: AthenaGoalSuggestionValue
   readonly task: AthenaTaskDetail
-  readonly disposition: 'created' | 'linked'
+  readonly disposition: 'created' | 'linked' | 'supplemented'
 }
 /** Accept a suggestion, optionally linking an existing same-session task. */
 export interface AthenaGoalAcceptSuggestionRequest {
   readonly suggestionId: string
   readonly expectedRevision: number
   readonly linkTaskId?: string
+  readonly forceCreate?: boolean
+  readonly decisionToken?: string
 }
 
 
@@ -458,7 +498,7 @@ export interface AthenaLibraryVersionValue {
 export interface AthenaLibraryFileValue {
   readonly fileId: string
   readonly name: string
-  readonly kind: 'text' | 'office' | 'unsupported'
+  readonly kind: 'text' | 'office' | 'image' | 'unsupported'
   readonly supported?: boolean
   readonly sourceKind: 'imported' | 'external'
   readonly currentVersionId: string
@@ -672,6 +712,13 @@ export interface AthenaLibraryDocumentReadValue {
   readonly blocks: readonly AthenaDocumentBlockValue[]
   readonly nextCursor?: string
   readonly error?: { readonly code: string; readonly message: string }
+}
+/** Native multipart body, never persisted in chat state. */
+export interface AthenaLibraryPreviewValue {
+  readonly fileId: string
+  readonly versionId: string
+  readonly data: Uint8Array
+  readonly missingFonts: readonly string[]
 }
 export interface AthenaLibraryVersionBytesReadRequest {
   readonly fileId: string

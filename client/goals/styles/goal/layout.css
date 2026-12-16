@@ -1,0 +1,87 @@
+.page.page {
+  --gap: clamp(20px, 2.25cqi, 44px);
+  --line: var(--athena-chat-line);
+  --soft: var(--athena-chat-hover);
+  --ink: var(--athena-text-secondary);
+  --accent: var(--athena-marker);
+  display: grid;
+  grid-template-columns: clamp(232px, 19cqi, 325px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--gap);
+  padding: 18px var(--gap) 0 16px;
+  overflow: hidden;
+}
+.page :where(h1,h2,h3,h4,strong) { font-weight: 550; }
+.page h3 { font-size: 17px; line-height: 1.45; }
+.page h3 small { font-weight: 400; margin-inline-start: 6px; }
+.page :where(button,select) { overflow-wrap: anywhere; }
+.page small { color: var(--ink); font-size: 13px; }
+.row,.header > div { display:flex; align-items:center; gap: 10px; flex-wrap: wrap; }
+.row { justify-content:space-between; }
+.index {
+  min-height: 0;
+  border-inline-end: 1px solid var(--line);
+  padding: 2px clamp(12px, 1.4cqi, 28px) 18px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.index h1 { font-size: 22px; margin: 0; letter-spacing: -.025em; }
+.index > :first-child { padding-inline-start: 6px; }
+.index > label { flex: none; background: var(--soft); border-color: transparent; border-radius: 12px; }
+.groups,.body { overflow: auto; overscroll-behavior: contain; min-width: 0; scrollbar-width: thin; }
+.groups summary { font-size: 13px; color: var(--ink); cursor: pointer; padding: 6px 10px; }
+.groups details + details { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.item { display: grid; gap: 8px; margin: 5px 0; text-align: start; width: 100%; border-radius: 15px; background: none; padding: 14px 15px; }
+.item strong { font-size: 15px; font-weight: 500; line-height: 1.55; }
+.item[aria-current=true] { background: var(--athena-choice); color: var(--athena-choice-ink); }
+.item[aria-current=true] small { color: var(--accent); }
+.body { padding: 0 5px 36px 0; }
+.workspace { display: grid; grid-template-columns: minmax(0,1fr) clamp(258px,24cqi,435px); gap: 24px var(--gap); }
+.header { grid-column: 1 / -1; display: grid; gap: 6px; }
+.header h2 { font-size: clamp(21px,1.8cqi,30px); letter-spacing: -.02em; max-width: 100%; min-width: 0; flex: 0 1 auto; }
+.header > div:first-child { flex-wrap: nowrap; gap: 15px; }
+.header > div:first-child button { margin-inline-start: auto; flex:none; }
+.status { color: var(--athena-choice-ink); background:var(--athena-choice); font-size:13px; padding:3px 11px; border-radius:20px; flex:none; }
+.status[data-status=achieved] {
+  color:color-mix(in srgb,#188462 70%,var(--athena-text));
+  background:color-mix(in srgb,#239b78 12%,transparent);
+}
+.subtitle { color: var(--ink); max-width: calc(100% - 130px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main,.rail { min-width: 0; }
+.rail { border-inline-start: 1px solid var(--line); padding-inline-start: var(--gap); }
+.header h2,.item strong,.hero h3,.hero p,.entry strong,.entry small,.concern strong,.concern small,.summary,.brief p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@container (max-width: 1150px) {
+  .page.page { grid-template-columns: 214px minmax(0,1fr); padding-inline: 14px; --gap: 18px; }
+  .index h1 { font-size:19px; }
+  .index > div:first-child button { padding-inline:9px; }
+  .workspace { grid-template-columns: minmax(0,1fr) 238px; }
+}
+.switcher { display:none; }
+@container (max-width: 990px) {
+  .page.page { display: flex; flex-direction: column; padding: 8px 18px 0; gap:16px; }
+  .body { flex: 1; min-height:0; padding-inline-end: 0; }
+  .index { flex:none; border:0; gap:10px; padding:0; max-height:55%; }
+  .index > div:first-child { padding:0; gap:6px; }
+  .index > label { min-height:32px; }
+  .switcher { display:inline-flex; align-items:center; gap:6px; margin-inline-end:auto; }
+  .index[data-expanded=false] > :not(:first-child) { display:none; }
+  .item { padding:8px 12px; gap:4px; }
+  .item strong { font-size:14px; }
+}
+@container (max-width: 720px) {
+  .workspace { display:flex; flex-direction:column; gap: 0; }
+  .main,.rail { display: contents; }
+  .header { margin-bottom: 16px; }
+  .header > div:first-child { flex-wrap: wrap; gap:8px; }
+  .attention { order:1; }
+  .analysis { order:2; }
+  .suggestions { order:3; }
+  .related { order:4; }
+  .page.page {padding-inline:12px;}
+}

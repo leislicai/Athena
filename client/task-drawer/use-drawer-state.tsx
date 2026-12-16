@@ -17,23 +17,20 @@ export function useDrawerState({ library, state, onReadPlan, t }: Inputs) {
   const [inspected, setInspected] = useState<PlanValue | null>(null)
   const [changeOpen, setChangeOpen] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [ending, setEnding] = useState(false)
   const [requirement, setRequirement] = useState('')
   const [currentPlan, setCurrentPlan] = useState<PlanValue | null>(null)
   const [wide, setWide] = useState(false)
   const closeButton = useRef<HTMLButtonElement>(null)
-  const processGroup = useRef<HTMLDetailsElement>(null)
   const sizeLabel = t(wide ? 'work.drawer.narrow' : 'work.drawer.widen')
   useEffect(() => {
     setNote('')
     setRequirement('')
     setChangeOpen(null)
-    setEnding(false)
     setInspected(null)
   }, [state.drawerTaskId])
   return {
-    closeButton, ending, setEnding, setNote, setChangeOpen, libraryState, setCurrentPlan, readPlanRef,
-    detail, processGroup, changeOpen, note, requirement, setRequirement, currentPlan, setEditing,
+    closeButton, setNote, setChangeOpen, libraryState, setCurrentPlan, readPlanRef,
+    detail, changeOpen, note, requirement, setRequirement, currentPlan, setEditing,
     setInspected, inspected, executionInputs, wide, sizeLabel, setWide, editing
   }
 }

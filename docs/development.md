@@ -42,6 +42,35 @@ DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
 
 在单独的 Athena 检出中试验升级，保留可工作的旧版本。逐项审阅补丁冲突、Cordis 服务生命周期、会话事件、模型接口与桌面集成。同步更新来源记录、补丁及兼容清单。先运行 `python3 scripts/verify-athena-host.py`，再执行完整构建与两组回归。仅修改哈希不能证明新版本可用。
 
+## 长期目标页的分层与验收
+
+- `service/goal/action.ts` 定义处理优先级。`service/goal/workspace.ts` 使用主聊与个人旁聊的全部关联工作决定主卡，同一优先级按更新时间和工作 ID 排序。列表分页不影响主卡。已关联工作都结束时，提示用户核对达成条件，目标状态仍由用户确认。
+- `contracts/types.ts` 定义 `AthenaGoalOverview` 和 `AthenaGoalAnalysisView`。目标分析保留 `summary`、`gaps`、`changes`，可附一份结构化视图和待关注事项。`service/goal/analysis.ts` 在写入和读取时校验，可选视图不合法时回退到文字。历史文档无需迁移。
+- `adapters/dsh/host/goal/evidence.ts` 适配工具参数。扩展视图时同步更新契约、服务校验、适配器以及 `client/goals/analysis.tsx` 的渲染分支。客户端只渲染约定的字段，不执行模型生成的标记或脚本。
+- 页面按所在窗格宽度布局。宽度不超过 990 像素时使用目标切换器，不超过 720 像素时把待关注事项放到当前行动下方。查看工作在目标页打开详情，明确选择到对话开始后再切换。
+- 回归入口为 `tests/service/goal-analysis.spec.ts`、`tests/service/goal-workspace.spec.ts`、`tests/service/goal-planning.spec.ts` 和 `tests/client/goal-page.spec.tsx`。手动验收应覆盖普通与并排视图、深浅色、旧版纯文字分析、建议采纳和确认目标达成。
+
+### 采纳工作建议
+
+- `service/goal/matching.ts` 在当前个人空间内核对主聊和旁聊工作。已结束、已确认或属于其他目标的工作不参与匹配。尚未关联的工作仅在本地比对，模型只会看到本目标关联工作的标识和内容。
+- `matchTaskId` 与 `matchKind` 是可选提示。服务校验归属和状态，采纳时在同一事务内复核 `decisionToken`。同一请求重试返回原结果。候选发生变化时重新读取建议，存在歧义时需要用户指定。手动关联不会追加要求。
+- 新工作等待用户开始。补充要求只适用于待开始、暂停、阻塞或中断的工作，复杂建议不能通过补充简单工作跳过计划。采纳不会发送消息、执行或批准计划。
+- 回归覆盖 `tests/service/goal-matching.spec.ts` 中的旧库升级、重启、重复操作和权限边界，以及 `tests/client/goal-page.spec.tsx` 中的调整、撤销和候选确认。
+
+## 文件阅读与引用
+
+- 聊天、资料库和工作详情共用 `client/conversation/resource-reader.tsx`。Markdown 默认用平台提供的 `MarkdownText` 只读渲染，禁用原始 HTML。切换源码和下载沿用同一文件版本。
+- `client/conversation/markdown-quote.ts` 将选区还原为原文片段。无法核对时提示从源码引用。`service/library/store.ts` 在发送前按归档版本再次校验，并兼容阅读时已统一的 Windows 换行。回归用例见 `tests/client/secondary-pages.spec.tsx` 和 `tests/service/library-runtime.spec.ts`。
+- 图片、PDF、Word、PowerPoint 和表格由 `libraryPreviewRead` 按文件和版本读取。`adapters/dsh/client/document-view.tsx` 复用上游 PDF、表格和缩放组件，`adapters/dsh/web-package/tsdown.config.ts` 一并加载上游 Worker、字体和许可证。保持 DSH 通用右侧栏关闭。升级时检查这两个入口及 `imports.json`，用实际样稿确认懒加载分包能打开。
+- Word 和 PowerPoint 复用 `officeToPdf` 在主机本地转换，下载始终返回原件。Excel、CSV、TSV 限制为 16 MiB，其他版式预览为 50 MiB。DOCX、PPTX、XLSX 和 PDF 保留提取文本供引用，CSV、TSV 使用原文。只有版式预览的格式不假定具备文字识别能力。
+- 预览与生成分别验收。桌面主机通过 `desktop-office` 挂载创作工具及依赖，标准 Web 配置不默认挂载。检查 `assistantOptionsGet` 中可调用的 Office 工具，并用同一套运行时生成和回读样稿。预览成功不能作为聊天生成的验收依据。
+
+## 桌面启动与调试
+
+Athena 在创建工作区和重新激活窗口时共用同一条规则。即使旧启动器传入 `DSH_DESKTOP_OPEN_DEVTOOLS=1`，也只允许手动打开开发者工具。非 Athena 产品保留 DSH 的开发版默认行为。规则与回归用例随 `adapters/dsh/host.patch` 和 `compatibility.json` 交付。
+
+更新已有开发机时，先保存宿主本地改动。若 `python3 scripts/athena.py check` 报宿主漂移，按上文在独立目录从固定版本重新装配并构建，避免直接覆盖旧宿主。验收时用隔离数据冷启动，隐藏后再激活，检查没有独立调试窗口，再从菜单手动打开和关闭开发者工具。
+
 ## 数据目录
 
 Web 示例通过 `scripts/init-web-profile.py` 在 runtime/dev/dsh-home/profiles/athena 创建 Cordis 配置和本地包链接，工作目录为 runtime/dev/workspace。启动前将 DSH_HOME 设为 runtime/dev/dsh-home。已有 macOS 开发启动器可以沿用原有独立数据目录。启动不同实例时避免共用同一个运行库。专用演示数据、历史迁移脚本和本地安装包不随仓库发布。分享日志前清除访问链接、模型凭据及个人内容。

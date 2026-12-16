@@ -1,6 +1,6 @@
 import {
   IconChecklistOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular,
-  IconCloseOutlineRegular, Tooltip
+  Tooltip
 } from '@athena/platform/client-ui-primitives'
 import { PlanEditor } from '../conversation/plan-editor.tsx'
 import { statusLabelKey } from '../state/work-status.ts'
@@ -9,7 +9,10 @@ import { type TaskDrawerProps } from './drawer-types.tsx'
 import { useDrawerState } from './use-drawer-state.tsx'
 import { useDrawerInputs } from './use-drawer-inputs.tsx'
 import { useDrawerArtifacts } from './use-drawer-artifacts.tsx'
-import { renderArtifactSection } from './artifact-section.tsx'
+import { TaskMenu } from './task-menu.tsx'
+import { DetailHeader } from '../theme/detail-header.tsx'
+import pane from '../theme/detail.module.css'
+import { ArtifactSection, ReviewActions } from './artifact-section.tsx'
 import { renderTaskActions } from './task-actions.tsx'
 import { renderPlanSection } from './plan-section.tsx'
 import { renderMaterialsSection } from './materials-section.tsx'
@@ -23,44 +26,42 @@ export function TaskDrawer({
   onSetAssistantSelection, onLoadExecutionAssistant, onRetryAssistantSelection, modal, onClose, onApprove, onRevise, onReadPlan,
   onConfirmResult, onCancel, onPause, onResume, onAddRequirement, onLocate, onStartDraft, onReloadContext, onSetMemorySelection,
   onSelectContextSnapshot, onOpenTask,
-  onStartNewWorkFromArtifact,
   continueArtifact,
 }: TaskDrawerProps) {
   const {
-    closeButton, ending, setEnding, setNote, setChangeOpen, libraryState, setCurrentPlan, readPlanRef,
-    detail, processGroup, changeOpen, note, requirement, setRequirement, currentPlan, setEditing,
+    closeButton, setNote, setChangeOpen, libraryState, setCurrentPlan, readPlanRef,
+    detail, changeOpen, note, requirement, setRequirement, currentPlan, setEditing,
     setInspected, inspected, executionInputs, wide, sizeLabel, setWide, editing
   } = useDrawerState({ library, state, onReadPlan, t })
   const {
     setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
     setPickerSelection
   } = useDrawerInputs({
-    closeButton, ending, setEnding, onClose, state, library, continueArtifact, setNote, setChangeOpen,
+    closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
     work, onReloadContext, libraryState, setCurrentPlan, readPlanRef
   })
-  const { latest, outputs, renderFile, missing, previous, process } = useDrawerArtifacts({ detail, state, t, library, work, processGroup, onStartNewWorkFromArtifact, onOpenTask })
+  const { latest, outputs, renderFile, missing, previous, other, process } = useDrawerArtifacts({ detail, state, t, library })
   const taskId = state.drawerTaskId
   if (taskId === null) return null
+  const status = detail && t(statusLabelKey(detail.status))
+  const showNext = detail && detail.nextText && detail.nextText !== status && detail.nextText !== detail.title &&
+    !(detail.status === 'awaiting_confirm' && outputs.length > 0)
 
   return (
     <>
       {modal && <button type="button" aria-hidden="true" tabIndex={-1} className={css.scrim} onClick={onClose} />}
-      <aside className={css.drawer} data-work-details={wide ? 'wide' : 'normal'}
+      <aside className={`${pane.pane} ${css.drawer}`} data-status={detail?.status} data-work-details={wide ? 'wide' : 'normal'}
         role={modal ? 'dialog' : 'complementary'} aria-modal={modal || undefined} aria-label={t('work.drawer.title')}>
-        <header className={css.head}>
-          <IconChecklistOutlineRegular size={19} />
-          <span>{t('work.drawer.title')}</span>
+        <DetailHeader title={t('work.drawer.title')} icon={<IconChecklistOutlineRegular size={19} />}
+          closeLabel={t('work.drawer.close')} closeRef={closeButton} onClose={onClose}>
           {!modal && <Tooltip portal side="bottom" label={sizeLabel}>
-            <button type="button" className={css.icon} aria-label={sizeLabel} onClick={() => setWide(value => !value)}>
+            <button type="button" className={pane.icon} aria-label={sizeLabel} onClick={() => setWide(value => !value)}>
               {wide ? <IconChevronRightOutlineRegular size={17} /> : <IconChevronLeftOutlineRegular size={17} />}
             </button>
           </Tooltip>}
-          <Tooltip portal side="bottom" label={t('work.drawer.close')}>
-            <button ref={closeButton} type="button" className={css.icon} onClick={onClose} aria-label={t('work.drawer.close')}>
-              <IconCloseOutlineRegular size={16} />
-            </button>
-          </Tooltip>
-        </header>
+          {detail && detail.taskId === taskId && detail.status !== 'confirmed' && detail.status !== 'cancelled' &&
+            <TaskMenu key={taskId} t={t} taskId={taskId} title={detail.title} busy={state.busy} onCancel={onCancel} />}
+        </DetailHeader>
 
         {detail === null ? (
           state.busy ? <div role="status" className={css.loading} aria-label={t('work.drawer.loading')} />
@@ -70,23 +71,26 @@ export function TaskDrawer({
               </button>
             </div>
         ) : (
-          <div className={css.body}>
+          <div className={pane.scroll} key={detail.taskId}>
             <div className={css.overview}>
               <h2>{detail.title}</h2>
               <div className={css.status}>
-                <span className={css.badge} data-status={detail.status}>{t(statusLabelKey(detail.status))}</span>
-                {detail.nextText && <span>{detail.nextText}</span>}
+                <span className={css.badge}>{status}</span>
+                <span>{t(detail.complexity === 'complex' ? 'goal.complex' : 'goal.simple')}</span>
+                <time dateTime={detail.updatedAt}>{new Date(detail.updatedAt).toLocaleDateString()}</time>
               </div>
+              {showNext && <p className={css.next}>{detail.nextText}</p>}
             </div>
             {state.error === 'action' || libraryState.error === 'action' ? <p role="alert" className={css.error}>{t('work.error.action')}</p> : null}
 
             {/* Awaiting start: prompt to begin */}
             {detail.status === 'awaiting_start' ? (
               <section className={css.section}>
-                <p className={css.muted}>{t('goal.acceptNoStart')}</p>
+                <h3>{t('work.drawer.next')}</h3>
+                <p className={css.text}>{t(detail.complexity === 'complex' ? 'goal.startComplexHint' : 'goal.startSimpleHint')}</p>
                 <button
                   type="button"
-                  className={css.primary}
+                  className={pane.primary}
                   disabled={state.busy}
                   onClick={() => onStartDraft(detail.taskId, `${detail.objective}\n\n${t(detail.complexity === 'complex' ? 'goal.startComplexHint' : 'goal.startSimpleHint')}`)}
                 >
@@ -95,13 +99,15 @@ export function TaskDrawer({
               </section>
             ) : null}
 
-            {renderArtifactSection({
-              latest, outputs, t, onLocate, renderFile, missing, state, work, detail, changeOpen, note, setNote,
-              setChangeOpen, onConfirmResult
-            })}
+            <ArtifactSection {...{latest, outputs, t, onLocate, renderFile, missing, state, work, detail}} />
             {state.error === 'review' ? <p role="alert" className={css.error}>{t('work.reviewFailure')}
               <button type="button" className={css.link} onClick={() => { void work.refresh() }}>{t('action.retry')}</button>
             </p> : null}
+            {renderPlanSection({
+              detail, t, currentPlan, state, setEditing, onApprove, onReadPlan, setInspected,
+              onLocate, inspected, executionAssistants
+            })}
+
             {previous.length === 0 ? null : <details className={css.detailGroup}>
               <summary>{t('work.priorOutputs')} · {previous.length}</summary>
               {previous.slice().reverse().map(row => <div className={css.detailContent} key={row.executionId}>
@@ -110,6 +116,10 @@ export function TaskDrawer({
                 {state.artifacts.filter(file => file.kind === 'deliverable' && file.executionId === row.executionId).map(renderFile)}
                 <button type="button" className={css.link} onClick={() => onLocate(row.messageSeq)}>{t('work.drawer.locate')}</button>
               </div>)}
+            </details>}
+            {other.length > 0 && <details className={css.detailGroup}>
+              <summary>{t('work.otherFiles')} · {other.length}</summary>
+              <div className={css.detailContent}>{other.map(renderFile)}</div>
             </details>}
             {process.length === 0 ? null : <details className={css.detailGroup}>
               <summary>{t('work.artifacts.process')} · {process.length}</summary>
@@ -168,11 +178,6 @@ export function TaskDrawer({
               </section>
             ) : null}
 
-            {renderPlanSection({
-              detail, processGroup, t, currentPlan, state, setEditing, onApprove, onReadPlan, setInspected,
-              onLocate, inspected, executionAssistants
-            })}
-
             {renderMaterialsSection({
               t, executionInputs, state, library, assistants, assistantSelection, executionAssistants, detail,
               assistantProfiles, assistantBusy, assistantError, onSetAssistantSelection,
@@ -190,26 +195,11 @@ export function TaskDrawer({
                   onClick={() => { void work.workspaceAction(detail.taskId, 'open') }}>{t('work.workspace.open')}</button>
               </div>
             </details>}
-
-            {detail.status !== 'cancelled' && <footer className={css.footer}>
-              {ending ? (
-                <>
-                  <span className={css.muted}>{t('work.drawer.endConfirm')}</span>
-                  <button type="button" className={css.secondary} onClick={() => setEnding(false)}>
-                    {t('work.drawer.endCancel')}
-                  </button>
-                  <button type="button" className={css.danger} disabled={state.busy} onClick={() => onCancel(detail.taskId)}>
-                    {t('work.drawer.end')}
-                  </button>
-                </>
-              ) : (
-                <button type="button" className={css.linkDanger} onClick={() => setEnding(true)}>
-                  {t('work.drawer.end')}
-                </button>
-              )}
-            </footer>}
           </div>
         )}
+        {detail && <ReviewActions {...{
+          latest, t, state, detail, missing, changeOpen, note, setNote, setChangeOpen, onConfirmResult
+        }} />}
       </aside>
 
       {editing === null ? null : (

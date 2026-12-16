@@ -218,7 +218,7 @@ export function AthenaRoot({
       </main>
       {renderWorkspaceOverlays({
         mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
-        startNewWorkFromArtifact, artifactContinuation, modalDetails, closeDetails, locateMessage,
+        artifactContinuation, modalDetails, closeDetails, locateMessage,
         startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
         readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView
       })}
