@@ -38,3 +38,26 @@ coverage/
 /scripts/重放Athena四角色演示.command
 /scripts/incubation/
 /scripts/清理旧数据并启动Athena.command
+
+# Product requirements and UI mockups belong in the FDE workspace outside Git.
+PRD*.md
+prd-*.md
+*.fig
+*.sketch
+*.xd
+*交互设计稿*.html
+*交互原型*.html
+*视觉设计稿*.pdf
+/01_产品文档/
+/02_设计稿/
+/docs/design/**/*.html
+/docs/design/**/*.htm
+/docs/design/**/*.pdf
+/docs/design/**/*.png
+/docs/prd/
+/docs/prototypes/
+/docs/plans/athena-*-redesign.md
+/docs/specs/*-athena-daily-work-concepts.md
+/docs/specs/*-athena-settings-crud-layout-design.md
+/docs/specs/*-athena-skills-tools-design.md
+/docs/specs/*-athena-model-connections-design.md
