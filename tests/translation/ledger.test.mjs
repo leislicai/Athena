@@ -33,6 +33,25 @@ test('E04: queued stop remains after reopen, does not repeat on replay',async t=
   db.close()
 })
 
+test('only the latest admitted request binds restrictions, including without chat excerpts',async t=>{
+  const {store,l}=await setup(t)
+  store.lab.set('native',true)
+  const chat=(id,text)=>({...source(id,text),task:null})
+  l.admit(chat('a','只读，禁止发送'))
+  l.admit(chat('b','β'))
+  l.admit(chat('c','γ'))
+  l.receive(chat('d','δ'))
+  for(const id of ['a','b','d','unknown']) {
+    store.attachTask('s','t',id)
+    assert.equal(store.intent('s','t'),undefined)
+    assert.equal(l.basis('s','t'),'')
+  }
+  store.attachTask('s','t','c')
+  assert.deepEqual(store.currentInstructions('s','t').map(item=>item.key).sort(),['noCode','noSend'])
+  store.attachTask('s','other','c')
+  assert.equal(store.intent('s','other'),undefined)
+})
+
 test('version of required review cannot be forgotten or approved without evidence',async t=>{
   const {store}=await setup(t)
   store.requireCheck('exec','basis')

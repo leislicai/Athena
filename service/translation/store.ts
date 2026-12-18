@@ -43,14 +43,11 @@ export class TranslationStore {
     return check.ok === true && (!required || required.basis===check.basis) && check.basis === currentBasis()
   }
 
-  /** Transfer only the frame admitted for the actual user turn that created this task. */
+  /** Carry restrictions only when the initiating chat was bound to this task. */
   attachTask(session: string, task: string, request: string): void {
-    this.ledger.bind(session,task,request)
-    const row = this.db.prepare('SELECT request_id,frame FROM athena_intent_revisions WHERE session_id=? AND task_id=? ORDER BY revision DESC LIMIT 1')
-      .get(session, '') as { request_id: string; frame: string } | undefined
-    if (!row || this.intent(session,task)) return
-    if(row.request_id!==request && !this.ledger.state(session,task).turns?.some(t=>t.request===request)) return
-    const frame = JSON.parse(row.frame) as IntentFrame
+    if (!this.ledger.bind(session,task,request) || this.intent(session,task)) return
+    const frame=this.intent(session,null)
+    if (!frame) return
     this.rememberIntent(session, task, request, { ...frame, revision: 1 })
   }
 
@@ -79,9 +76,6 @@ export class TranslationStore {
     if (state.goals.length>1 || !frame?.active.goal) {
       for (const goal of state.goals) if (!entries.some(row=>row.key==='goal' && row.quote===goal.outcome))
         entries.push({key:'goal',quote:goal.outcome,requestId:goal.source})
-    }
-    for (const turn of state.turns ?? []) if(!entries.some(r=>r.quote===turn.text)) {
-      entries.push({key:'condition',quote:turn.question ? turn.question+' '+turn.text : turn.text,requestId:turn.request})
     }
     for (const item of state.pauses) entries.push({key:'condition',quote:(item.subject || '修改')+'已暂停',requestId:item.source})
     for (const item of state.rules) if (!entries.some(row=>row.quote===item.quote))

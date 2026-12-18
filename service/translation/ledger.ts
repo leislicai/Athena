@@ -53,16 +53,19 @@ export class WorkLedger {
     this.db.prepare('INSERT INTO tr_revision VALUES (?,0,?,?)').run(id,'legacy',JSON.stringify(state))
     return {id,head:0,owner,task:task??''}
   }
-  bind(session: string, task: string, request: string) {
+  bind(session: string, task: string, request: string): boolean {
     const w=this.find(session,null)
-    if (!w || this.find(session,task)) return
-    const row=this.db.prepare("SELECT 1 FROM tr_input WHERE work=? AND source=? AND request=? AND origin='chat' AND status IN ('applied','unchanged','needs_resolution') AND revision=?").get(w.id,session,request,w.head)
-    if (!row) return
-    this.db.prepare("UPDATE tr_work SET task=? WHERE id=? AND task=''").run(task,w.id)
+    if (!w || this.find(session,task)) return false
+    // Ordinary messages may share a revision. Only the latest admitted chat can start this work.
+    const row=this.db.prepare(`SELECT request,revision FROM tr_input WHERE work=? AND source=? AND origin='chat'
+      AND status IN ('applied','unchanged','needs_resolution') ORDER BY seq DESC LIMIT 1`).get(w.id,session)
+    if (row?.request!==request || row.revision!==w.head) return false
+    if (!this.db.prepare("UPDATE tr_work SET task=? WHERE id=? AND task='' AND head=?").run(task,w.id,w.head).changes) return false
     // Chat messages already queued for the same provisional work keep their original view and protection.
     this.db.prepare(`UPDATE turn_bindings SET task_id=? WHERE session_id=? AND task_id IS NULL AND user_seq IS NULL
       AND request_id IN (SELECT request FROM tr_input WHERE work=? AND source=? AND origin='chat' AND status='queued')`)
       .run(task, session, w.id, session)
+    return true
   }
 
   ticket(input: WorkInput) {
