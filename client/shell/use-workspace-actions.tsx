@@ -22,13 +22,13 @@ export function useWorkspaceActions({
     if (state.sending) return
     chooseTopic(id)
     setSideBySide(false)
-    if (narrow) setOverview(false)
+    setOverview(false)
     setView('conversation')
     setFocusTick(tick => tick + 1)
     panel.setMode('workspace')
     work.closeDrawer()
     void work.clearDiscussion()
-  }, [panel, work, chooseTopic, state.sending, narrow])
+  }, [panel, work, chooseTopic, state.sending])
   const startNewWork = useCallback(() => visitTopic('side:' + crypto.randomUUID()), [visitTopic])
   useEffect(() => {
     const listen = (event: KeyboardEvent) => {

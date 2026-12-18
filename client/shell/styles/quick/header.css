@@ -87,11 +87,14 @@
   padding: 15px 18px 9px;
 }
 
+.listHeading,
 .detailHeading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
 }
+
+.detailHeading { align-items: flex-start; }
 
 .pageHead h1 {
   min-width: 0;
@@ -113,11 +116,9 @@
 }
 
 .count {
-  box-sizing: border-box;
   min-width: 20px;
-  padding: 0 6px;
-  line-height: 20px;
-  border-radius: var(--athena-radius-pill);
+  padding: 2px 6px;
+  border-radius: var(--athena-radius-sm);
   background: var(--athena-chat-hover);
   color: var(--athena-text-secondary);
   font-size: 12px;

@@ -125,7 +125,6 @@ export interface LibraryState {
   readonly listView: 'all' | 'recent'
   readonly query: string
   readonly selectedFile: AthenaLibraryFileValue | null
-  readonly readerOrigin?: 'workspace' | 'quick'
   readonly versions: readonly AthenaLibraryVersionValue[]
   readonly versionsByFileId: Readonly<Record<string, readonly AthenaLibraryVersionValue[]>>
   readonly draftResources: readonly LibraryDraftResource[]

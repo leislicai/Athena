@@ -102,7 +102,7 @@ export function useWorkspacePanes({
     }}
     onRefresh={() => { void work.refresh() }}
     onOpenInWorkspace={expandTask}
-    onOpenFile={(fileId, versionId, extractionId) => { void library.openFile(fileId, versionId, extractionId, 'quick') }}
+    onOpenFile={(fileId, versionId, extractionId) => { void library.openFile(fileId, versionId, extractionId) }}
   /> : null
   const resize = (width: number) => setSplitWidth(Math.min(58, Math.max(34, Math.round(width))))
   return { chat, resize, quickPanel }

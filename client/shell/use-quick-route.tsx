@@ -9,6 +9,7 @@ type Inputs = Pick<QuickPanelProps, 'work' | 'state'>
 
 /** use quick route. */
 export function useQuickRoute({ work, state }: Inputs) {
+  const [filter, setFilter] = useState<'quick.all' | 'work.today.pending' | 'quick.outputsFilter'>('quick.all')
   const [route, setRoute] = useState<Route>({ kind: 'list' })
   const [newRequests, setNewRequests] = useState<readonly string[]>([])
   const [newSubmitting, setNewSubmitting] = useState(false)
@@ -66,8 +67,8 @@ export function useQuickRoute({ work, state }: Inputs) {
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,
-    setSupplementing, editing, setEditing, rows, supplementing, requestIds, bindings,
-    visibleReplies, plan, planError, setRetry, loadError, closed, above, selected,
+    setSupplementing, editing, setEditing, filter, rows, supplementing, requestIds, bindings,
+    visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
     enterError
   }
 }

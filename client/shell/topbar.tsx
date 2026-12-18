@@ -62,13 +62,13 @@ export function Topbar({ indicators, t, title, backLabel, onBack, models, onMode
           </details>)}
         <StatusChip tone={indicator.tone} title={models.currentReason === undefined ? t('settings.models') : t(`connections.${models.currentReason}`)}
           onClick={onModelSettings}>{t(indicator.key)}</StatusChip>
-        {onSplit ? <button type="button" aria-pressed={split} className={css.quickOpen} onClick={onSplit}
+        {onSplit ? <button type="button" aria-pressed={split} className={css.quickOpen} {...signals} onClick={onSplit}
           aria-label={t(split ? 'topics.unsplit' : 'topics.split')} title={t(split ? 'topics.unsplit' : 'topics.split')}>
           <IconCompareSplitOutlineRegular size={16} /><span>{t(split ? 'topics.unsplit' : 'topics.split')}</span>
         </button> : null}
-        <button type="button" className={css.quickOpen} {...signals} onClick={onQuick} aria-expanded={overview} aria-controls="athena-quick" aria-label={t('quick.open')} title={t('quick.open')}>
+        <button type="button" className={css.quickOpen} onClick={onQuick} aria-expanded={overview} aria-controls="athena-quick" aria-label={t('quick.open')} title={t('quick.open')}>
           <svg width="16" height="16" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
-            <rect x="2" y="3" width="16" height="14" rx="3"/><path d="M12 3v14" />
+            <rect x="2" y="3" width="16" height="14" rx="3"/><rect x="9" y="9" width="7" height="6" rx="1.5" fill="currentColor" stroke="none"/>
           </svg><span>{t('quick.open')}</span>
         </button>
       </div>

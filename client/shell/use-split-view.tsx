@@ -6,13 +6,13 @@ import type { useWorkspaceActions } from './use-workspace-actions.tsx'
 import type { useLibraryNavigation } from './use-library-navigation.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'work' | 'goals' | 'library' | 'memory'>
-  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'workState' | 'view' | 'topic' | 'topicWorkId' | 'approvalState' | 'sideBySide' | 'other' | 'sideTitles' | 'narrow' | 'setOverview' | 'setSideBySide' | 'chooseTopic' | 'attach' | 'readingAlongside' | 'assistantState'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'workState' | 'view' | 'topic' | 'topicWorkId' | 'approvalState' | 'sideBySide' | 'other' | 'sideTitles' | 'setOverview' | 'setSideBySide' | 'chooseTopic' | 'attach' | 'readingAlongside' | 'assistantState'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'continueArtifactWork'>
   & Pick<ReturnType<typeof useLibraryNavigation>, 'startNewWorkFromArtifact'>
 
 /** use split view. */
 export function useSplitView({
-  workState, view, topic, topicWorkId, approvalState, sideBySide, other, t, sideTitles, narrow, setOverview,
+  workState, view, topic, topicWorkId, approvalState, sideBySide, other, t, sideTitles, setOverview,
   setSideBySide, chooseTopic, attach, readingAlongside, work, goals, library, memory,
   assistantState, startNewWorkFromArtifact, continueArtifactWork
 }: Inputs) {
@@ -39,7 +39,7 @@ export function useSplitView({
   const choices = [{ id: null, title: t('topics.main') }, ...sideTitles.filter(chat => !chat.archived || chat.id === rightId)]
     .filter(item => !parallel || item.id !== leftId)
   const toggleSplit = () => {
-    if (narrow) setOverview(false)
+    setOverview(false)
     if (!split && parallel) {
       const target = other.id !== undefined && other.id !== leftId ? other.id : choices[0]?.id
       other.choose(target === undefined ? 'side:' + crypto.randomUUID() : target)

@@ -89,8 +89,6 @@ export function Sidebar({
   const [editing, setEditing] = useState<SidebarProps['topics'][number]>()
   const [folded, setFolded] = useState(false)
   const [showWork, setShowWork] = useState(false)
-  const [pinnedOpen, setPinnedOpen] = useState(true)
-  const [recentOpen, setRecentOpen] = useState(true)
   const search = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
   const needle = query.trim().toLocaleLowerCase()
@@ -164,13 +162,6 @@ export function Sidebar({
   const mac = /Mac|iPhone|iPad/u.test(navigator.platform)
   const searchKeys = mac ? ['⌘', 'K'] : ['Ctrl', '+', 'K']
   const newKeys = mac ? ['⇧', '⌘', 'O'] : ['Ctrl', '+', 'Shift', '+', 'O']
-  const chevron = <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
-  function workHeading(title: string, open: boolean, setOpen: (value: boolean) => void) {
-    return <h2><button type="button" className={css.fold} aria-expanded={open} onClick={() => setOpen(!open)}
-      aria-label={t(open ? 'settings.hidePane' : 'settings.showPane').replace('{pane}', title)}>
-      {title}{chevron}
-    </button></h2>
-  }
   function topicRow(topic: SidebarProps['topics'][number]) {
     return <div key={topic.id} className={css.chatRow}>
       <SidebarButton destination={!mobileOpen} label={topic.title} className={css.navItem}
@@ -256,15 +247,6 @@ export function Sidebar({
         <div className={css.searchLine}>
           <SidebarButton className={css.searchBox} label={t('topics.search')} keys={searchKeys}
             aria-haspopup="dialog" onClick={find}>{glass(17)}{t('topics.search')}</SidebarButton>
-          <SidebarButton label={t('settings.hidePane').replace('{pane}', t('chat.list'))} className={css.smallIcon}
-            onClick={() => {
-              toggleChats()
-              sidebar.current?.querySelector<HTMLButtonElement>('nav button')?.focus()
-            }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2.75" y="4" width="18.5" height="16" rx="3" /><path d="M9 4v16M16.5 9.5 14 12l2.5 2.5" />
-            </svg>
-          </SidebarButton>
           <SidebarButton label={t('work.sidebar.recent')} aria-expanded={showWork}
             className={css.smallIcon} onClick={() => setShowWork(value => !value)}>⋯</SidebarButton>
         </div>
@@ -276,7 +258,7 @@ export function Sidebar({
             <SidebarButton label={t('topics.recent')} className={css.fold} aria-expanded={!folded}
               data-selected={folded && selectedTopic !== null} onClick={() => setFolded(value => !value)}>
               {t('topics.recent')}
-              {chevron}
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
             </SidebarButton>
             <SidebarButton className={css.smallIcon} label={t('chat.new')} keys={newKeys} data-selected={!!newSide}
               onClick={() => launch(onNewWork)}><IconPlus size={14}/></SidebarButton>
@@ -286,7 +268,7 @@ export function Sidebar({
             <div className={css.recentHeading}>
               <SidebarButton label={t('topics.archived')} className={css.fold} aria-expanded={showArchived}
                 onClick={() => setShowArchived(value => !value)}>{t('topics.archived')}
-                {chevron}
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
               </SidebarButton>
             </div>
             {showArchived && topics.filter(item => item.archived).map(topicRow)}
@@ -295,22 +277,22 @@ export function Sidebar({
           {showWork && <div className={css.workMenu}>
             {pinned.length > 0 && <section className={css.recentSection}>
               <div className={css.recentHeading}>
-                {workHeading(t('work.sidebar.pinned'), pinnedOpen, setPinnedOpen)}
+                <h2>{t('work.sidebar.pinned')}</h2>
                 <SidebarButton label={t('work.list.viewAll') + ' · ' + t('work.sidebar.pinned')} onClick={() => launch(() => onWorkList('pinned'))}>
                   {t('work.list.viewAll')}
                 </SidebarButton>
               </div>
-              {pinnedOpen && workRows(pinned, true)}
+              {workRows(pinned, true)}
             </section>}
             <section className={css.recentSection}>
               <div className={css.recentHeading}>
-                {workHeading(t('work.sidebar.recent'), recentOpen, setRecentOpen)}
+                <h2>{t('work.sidebar.recent')}</h2>
                 <SidebarButton label={t('work.list.all')} onClick={() => launch(() => onWorkList('all'))}>
                   {t('work.list.all')}
                 </SidebarButton>
               </div>
-              {recentOpen && recentWithoutPinned.length === 0 && <p className={css.recentEmpty}>{t('work.sidebar.emptyRecent')}</p>}
-              {recentOpen && workRows(recentWithoutPinned, false)}
+              {recentWithoutPinned.length === 0 && <p className={css.recentEmpty}>{t('work.sidebar.emptyRecent')}</p>}
+              {workRows(recentWithoutPinned, false)}
             </section>
           </div>}
         </div>

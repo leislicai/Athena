@@ -1,4 +1,4 @@
-/** Activity shared by the workspace sidebar and the desktop shortcut. */
+/** Activity shared by the workspace flyout and the desktop shortcut. */
 import type { AthenaActivityItem, AthenaActivityListValue, AthenaTaskSummary } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import { QuickGroup } from './quick-groups.tsx'
@@ -24,11 +24,10 @@ export interface QuickActivity {
   readonly onAllWork: () => void
 }
 
-export function ChatActivity({ t, feed, outputs, latestResultRef }: {
+export function ChatActivity({ t, feed, outputs }: {
   t: (key: AthenaKey) => string
   feed: QuickActivity
   outputs: boolean
-  latestResultRef?: (node: HTMLElement | null) => void
 }) {
   const taskById = new Map(feed.tasks.map(item => [item.taskId, item]))
   const goals = new Map(feed.goals?.map(goal => [goal.goalId, goal.title]))
@@ -59,16 +58,15 @@ export function ChatActivity({ t, feed, outputs, latestResultRef }: {
     </p> : feed.loading ? <p className={css.secondary} role="status">{t(outputs ? 'quick.resultsLoading' : 'activity.loading')}</p> : null}
     {!days.size && !feed.error && !feed.loading && <p className={css.secondary}>{t(outputs ? 'quick.noOutputs' : 'activity.empty')}</p>}
     {Array.from(days, ([day, items]) => <QuickGroup key={day} name={(outputs ? 'outputs:' : 'activity:') + day}
-      title={day === 'earlier' ? t('quick.earlier') : dayLabel(day, t)}>
+      title={<h2 className={css.listHeading}>{day === 'earlier' ? t('quick.earlier') : dayLabel(day, t)}</h2>}>
       {items.map(row => {
-        const ref = outputs && row.seq === feed.items.at(-1)?.seq ? latestResultRef : undefined
         const task = row.taskId ? taskById.get(row.taskId) : undefined
         const goal = !row.taskId && row.goalId && row.type !== 'goal.deleted' ? goals.get(row.goalId) : undefined
         const title = task?.title ?? row.taskTitle ?? goal ?? t(activityTypeLabelKey(row.type))
         const summary = row.summary === title ? (outputs ? '' : t(activityTypeLabelKey(row.type))) : row.summary
         const complete = row.type === 'task.awaiting_confirm' || row.type === 'task.confirmed'
         if (outputs && row.files?.length && feed.onOpenFile) {
-          return <div ref={ref} key={row.seq} className={css.delivery}>
+          return <div key={row.seq} className={css.delivery}>
             {row.files.map(file => <button type="button" key={file.versionId} className={css.fileLink}
               onClick={() => feed.onOpenFile?.(file.fileId, file.versionId)}>
               <span aria-hidden="true">{file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1]?.toUpperCase() ?? 'FILE'}</span>
@@ -86,13 +84,13 @@ export function ChatActivity({ t, feed, outputs, latestResultRef }: {
           </div>
         }
         const Glyph = complete ? IconWorkList : goal ? IconGoals : IconToday
-        return <button ref={ref} type="button" key={row.seq} className={css.feedRow} onClick={() => {
+        return <button type="button" key={row.seq} className={css.feedRow} onClick={() => {
           if (row.taskId) feed.onOpenTask(row.taskId, row.executionId)
           else if (row.goalId && goal && feed.onOpenGoal) feed.onOpenGoal(row.goalId)
           else feed.onActivity()
         }}>
           <span className={css.workIcon}><Glyph size={18} /></span>
-          <span><strong title={title}>{title}</strong>{summary && <span title={summary}>{summary}</span>}
+          <span><strong>{title}</strong>{summary && <span>{summary}</span>}
             <time dateTime={row.at}>{day === 'earlier' ? dayLabel(dayKey(row.at), t) + ' ' : ''}{new Date(row.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
           </span>
           {outputs && <span className={css.reviewState} data-confirmed={row.type === 'task.confirmed'}>

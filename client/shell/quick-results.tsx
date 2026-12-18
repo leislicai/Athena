@@ -54,35 +54,20 @@ export function QuickResults({ t, feed, read }: {
     return () => { retired = true }
   }, [read, revision])
 
-  // An expanded results section may still be off screen or inside a collapsed day.
-  const [latestRow, setLatestRow] = useState<HTMLElement | null>(null)
   const latest = page.items.at(-1)?.seq
   const { onResultsSeen, unread } = feed
   useEffect(() => {
-    if (!latest || !latestRow?.isConnected || !onResultsSeen || !unread || page.loading || page.error) return
-    let visible = typeof IntersectionObserver === 'undefined'
-    let acknowledged = false
+    if (!latest || !onResultsSeen || !unread || page.loading || page.error) return
     const acknowledge = () => {
-      if (visible && !document.hidden && !acknowledged && latestRow.isConnected) {
-        acknowledged = true
-        void onResultsSeen(latest)
-      }
+      if (!document.hidden) void onResultsSeen(latest)
     }
-    const observer = visible ? undefined : new IntersectionObserver(entries => {
-      visible = !!entries.at(-1)?.isIntersecting
-      acknowledge()
-    })
-    observer?.observe(latestRow)
     acknowledge()
     document.addEventListener('visibilitychange', acknowledge)
-    return () => {
-      observer?.disconnect()
-      document.removeEventListener('visibilitychange', acknowledge)
-    }
-  }, [latest, latestRow, onResultsSeen, unread, page.loading, page.error])
+    return () => document.removeEventListener('visibilitychange', acknowledge)
+  }, [latest, onResultsSeen, unread, page.loading, page.error])
 
   return <>
-    <ChatActivity t={t} outputs latestResultRef={setLatestRow} feed={{ ...feed, items: page.items, loading: page.loading, error: page.error,
+    <ChatActivity t={t} outputs feed={{ ...feed, items: page.items, loading: page.loading, error: page.error,
       onRetry: () => load.current() }} />
     {page.cursor !== undefined && !page.error && !page.loading &&
       <button type="button" className={css.activityLink} onClick={() => load.current()}>{t('quick.olderResults')}</button>}
