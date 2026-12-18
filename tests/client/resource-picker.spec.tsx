@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { zh } from '../../client/locales.ts'
+import { pickerLabels } from '../../client/conversation/picker-files.ts'
 import { ResourcePicker } from '../../client/conversation/resource-picker.tsx'
 
 afterEach(cleanup)
@@ -25,7 +27,9 @@ it('lists local files before registration and includes the selected file version
     onConfirm={onConfirm} onLoadMore={noop} />)
 
   expect(view.queryByText('没有找到资料。')).toBeNull()
-  fireEvent.click(view.getByRole('checkbox', { name: source.name }))
+  const checkbox = view.getByRole('checkbox', { name: source.name })
+  fireEvent.click(checkbox)
+  expect(checkbox.closest('article')?.dataset.selected).toBe('true')
   expect(onRegisterSources).not.toHaveBeenCalled()
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '完成选择' })) })
   expect(onRegisterSources).toHaveBeenCalledExactlyOnceWith([source])
@@ -58,4 +62,49 @@ it('uses the current restored version, permits preview-only access, and cancels 
   fireEvent.click(view.getByText('取消'))
   expect(onClose).toHaveBeenCalledOnce()
   expect(onRegisterSources).not.toHaveBeenCalled()
+})
+
+it('keeps selection independent of version options and preserves an earlier draft version while browsing', async () => {
+  const noop = vi.fn()
+  const open = vi.fn()
+  const preview = vi.fn()
+  const confirm = vi.fn()
+  const toggle = vi.fn()
+  const change = vi.fn()
+  const saved = { fileId: 'a', fileName: 'a.md', versionId: 'a1', versionNumber: 1 }
+  const props = {
+    ...pickerLabels(key => zh[key], 'folders', ''), open: true, title: zh['library.toChat'],
+    scopes: [{ id: 'folders', label: zh['library.folders'] }], scope: 'folders',
+    roots: [{ rootId: 'r', name: 'Root', displayPath: '/test/root' }], selectedRootId: 'r',
+    relativePath: 'one/two/three/four', directories: [], sourceFiles: [], relations: [],
+    searchEnabled: true, hasMore: false, loading: false, query: '',
+    files: [
+      { fileId: 'a', fileName: 'a.md', displayPath: '/test/root/a.md', originPath: '/test/source/a.md',
+        currentVersionId: 'a2', versions: [{ versionId: 'a2', versionNumber: 2, readable: true }] },
+      { fileId: 'b', fileName: 'b.md', currentVersionId: 'b2', versions: [
+        { versionId: 'b1', versionNumber: 1, readable: true }, { versionId: 'b2', versionNumber: 2, readable: true },
+      ] },
+    ],
+    onScopeChange: noop, onRootChange: noop, onRelationChange: noop, onOpenDirectory: open,
+    onParentDirectory: noop, onQueryChange: noop, onToggle: toggle, onVersionChange: change,
+    onRequestVersions: noop, onPreview: preview, onClose: noop, onRegisterSources: noop, onConfirm: confirm, onLoadMore: noop,
+  } as const
+  const view = render(<ResourcePicker {...props} selection={[saved]} />)
+  expect(view.getAllByRole('article').map(row => row.dataset.selected)).toEqual(['true', 'false'])
+  expect(view.getByRole<HTMLSelectElement>('combobox', { name: /a\.md/ }).value).toBe('a1')
+  fireEvent.click(view.getByRole('button', { name: /预览.*a\.md/ }))
+  expect(preview).toHaveBeenCalledWith('a', 'a1', undefined)
+  fireEvent.change(view.getByRole('combobox', { name: /b\.md/ }), { target: { value: 'b1' } })
+  expect(change).toHaveBeenCalledWith('b', 'b1')
+  expect(toggle).not.toHaveBeenCalled()
+  expect(view.getByRole('dialog').textContent).not.toContain('/test/')
+  fireEvent.change(view.getByRole('combobox', { name: zh['library.location'] }), { target: { value: 'one/two' } })
+  expect(open).toHaveBeenCalledWith('one/two')
+  fireEvent.click(view.getByRole('button', { name: 'Root' }))
+  expect(open).toHaveBeenLastCalledWith('')
+  fireEvent.click(view.getByRole('button', { name: /移除.*a\.md/ }))
+  expect(toggle).toHaveBeenCalledWith('a', 'a1', false)
+  view.rerender(<ResourcePicker {...props} selection={[]} />)
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: props.confirmLabel })) })
+  expect(confirm).toHaveBeenCalledWith([])
 })

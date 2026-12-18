@@ -1,3 +1,4 @@
+import { pickerLabels } from './picker-files.ts'
 import { folderSourcesOf } from '../state/library.ts'
 import { ResourcePicker } from './resource-picker.tsx'
 import { type ConversationPageProps } from './page-types.tsx'
@@ -17,21 +18,8 @@ export function renderChatPicker({
   return (
     <ResourcePicker
       open={pickerOpen}
-      libraryLabel={t('library.title')}
       title={t('library.toChat')}
-      closeLabel={t('library.pickerClose')}
-      confirmLabel={t('library.pickerConfirm')}
-      searchLabel={t('library.pickerSearch')}
-      emptyLabel={t('library.pickerEmpty')}
-      previewOnlyLabel={t('library.previewOnly')}
-      saveNotice={t('library.attachHint')} sourceErrorLabel={t('library.pickerSourceError')}
-      versionLabel={t('library.version')}
-      locationLabel={t('library.location')}
-      originLabel={t('library.origin')}
-      previewLabel={t('library.pickerPreview')}
-      removeLabel={t('library.pickerRemove')}
-      selectedLabel={t('library.pickerSelected')}
-      loadMoreLabel={t('library.loadMore')}
+      {...pickerLabels(t, pickerScope, libraryState.query)}
       scopes={[
         { id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') },
         { id: 'recent', label: t('library.recent') },

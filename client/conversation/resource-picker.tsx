@@ -1,12 +1,14 @@
 /** Presentation for the unified library picker used by conversation. */
 
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import {
-  IconCloseOutlineRegular, IconDeliverDocRegular, IconFolderOpenOutlineRegular, IconSearchOutlineRegular,
-  useModalLayer,
+  FileTypeIcon, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
+  IconChevronRightOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconDeliverDocRegular,
+  IconFolderOpenOutlineRegular, IconGoalOutlineRegular, IconSearchOutlineRegular, useModalLayer,
 } from '@athena/platform/client-ui-primitives'
 import type { AthenaDocumentLocation } from '@athena/contracts'
 import type { LibraryDraftResource, LibraryFolderSource } from '../state/library.ts'
+import { formatSize } from '../library/records.tsx'
 import ui from '../theme/page.module.css'
 import css from './resource-picker.module.css'
 
@@ -15,6 +17,7 @@ export interface ResourcePickerFileView {
   readonly fileId: string
   readonly currentVersionId?: string
   readonly fileName: string
+  readonly lastUsedAt?: string
   readonly displayPath?: string
   readonly originPath?: string
   readonly versions: readonly ResourcePickerVersionView[]
@@ -25,6 +28,8 @@ export interface ResourcePickerVersionView {
   readonly versionId: string
   readonly versionNumber: number
   readonly readable: boolean
+  readonly bytes?: number
+  readonly updatedAt?: string
   readonly sourceExtractionId?: string
   readonly blockIds?: readonly string[]
   readonly excerpt?: string
@@ -76,6 +81,8 @@ export interface ResourcePickerProps {
   readonly confirmLabel: string
   readonly searchLabel: string
   readonly emptyLabel: string
+  readonly parentLabel?: string
+  readonly loadingLabel?: string
   readonly previewOnlyLabel?: string
   readonly saveNotice?: string
   readonly sourceErrorLabel: string
@@ -124,52 +131,123 @@ export function ResourcePicker({ open, ...props }: ResourcePickerProps) {
 
 const sourceKey = ({ rootId, relativePath }: LibraryFolderSource): string => JSON.stringify([rootId, relativePath])
 
-function OpenResourcePicker({
-  libraryLabel,
-  title,
-  closeLabel,
-  confirmLabel,
-  searchLabel,
-  emptyLabel,
-  previewOnlyLabel, saveNotice, sourceErrorLabel,
-  versionLabel,
-  locationLabel,
-  originLabel,
-  previewLabel,
-  removeLabel,
-  selectedLabel,
-  loadMoreLabel,
-  scopes,
-  scope,
-  roots,
-  selectedRootId,
-  relativePath,
-  directories,
-  sourceFiles,
-  relations,
-  selectedRelationId,
-  searchEnabled,
-  hasMore,
-  loading,
-  query,
-  files,
-  selection,
-  onScopeChange,
-  onRootChange,
-  onRelationChange,
-  onOpenDirectory,
-  onParentDirectory,
-  onQueryChange,
-  onToggle,
-  onVersionChange,
-  onRequestVersions,
-  onPreview,
-  onClose,
-  onRegisterSources,
-  onConfirm,
-  onLoadMore,
-}: Omit<ResourcePickerProps, 'open'>) {
+const scopeIcons = {
+  all: IconDeliverDocRegular, folders: IconFolderOpenOutlineRegular, recent: IconClockOutlineRegular,
+  work: IconChecklistOutlineRegular, goal: IconGoalOutlineRegular,
+}
+
+type Picker = Omit<ResourcePickerProps, 'open'>
+
+function FolderPath({ picker, busy }: { picker: Picker; busy: boolean }) {
+  const { roots, selectedRootId, relativePath, onRootChange, onOpenDirectory, onParentDirectory } = picker
+  const root = roots.find(item => item.rootId === selectedRootId) ?? roots[0]
+  if (!root) return null
+  const parts = relativePath.split('/').filter(Boolean)
+  const path = (index: number) => parts.slice(0, index + 1).join('/')
+  return (
+    <div className={css.path}>
+      {parts.length > 0 && <button type="button" className={css.back} disabled={busy}
+        aria-label={picker.parentLabel} title={picker.parentLabel} onClick={onParentDirectory}>
+        <IconChevronLeftOutlineRegular size={16} />
+      </button>}
+      {parts.length === 0
+        ? <strong title={root.displayPath}>{root.name}</strong>
+        : <button type="button" title={root.displayPath} disabled={busy} onClick={() => onOpenDirectory('')}>{root.name}</button>}
+      {roots.length > 1 && <label className={css.locationMenu}>
+        <IconChevronDownOutlineRegular size={14} />
+        <select aria-label={picker.libraryLabel} value={root.rootId} disabled={busy} onChange={event => onRootChange(event.target.value)}>
+          {roots.map(item => <option key={item.rootId} value={item.rootId}>{item.name} · {item.displayPath}</option>)}
+        </select>
+      </label>}
+      {parts.length > 2 && <>
+        <IconChevronRightOutlineRegular size={13} />
+        <label className={css.locationMenu}>…
+          <select aria-label={picker.locationLabel} value="" disabled={busy} onChange={event => onOpenDirectory(event.target.value)}>
+            <option value="" disabled>{picker.locationLabel}</option>
+            {parts.slice(0, -2).map((name, i) => <option key={i} value={path(i)}>{name}</option>)}
+          </select>
+        </label>
+      </>}
+      {parts.map((name, i) => i < parts.length - 2 ? null : (
+        <Fragment key={i}>
+          <IconChevronRightOutlineRegular size={13} />
+          {i === parts.length - 1
+            ? <strong title={relativePath}>{name}</strong>
+            : <button type="button" title={path(i)} disabled={busy} onClick={() => onOpenDirectory(path(i))}>{name}</button>}
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+const formatTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+})
+
+function fileSummary(file: ResourcePickerFileView, version: ResourcePickerVersionView | undefined, scope: ResourcePickerScope) {
+  const folder = scope !== 'folders' ? file.displayPath?.split(/[\\/]/).at(-2) : undefined
+  const timestamp = scope === 'recent' ? file.lastUsedAt ?? version?.updatedAt : version?.updatedAt
+  const date = timestamp ? Date.parse(timestamp) : NaN
+  const time = Number.isFinite(date) ? formatTime.format(date) : undefined
+  return [folder, version?.bytes === undefined ? undefined : formatSize(version.bytes), time].filter(Boolean).join(' · ')
+}
+
+function FileName({ name }: { name: string }) {
+  const dot = name.lastIndexOf('.')
+  return <strong>{dot > 0 && name.length - dot <= 10
+    ? <><span>{name.slice(0, dot)}</span>{name.slice(dot)}</> : name}</strong>
+}
+
+function FileRow({ file, picked, picker, busy }: {
+  file: ResourcePickerFileView; picked: ResourcePickerSelection | undefined; picker: Picker; busy: boolean
+}) {
+  const { fileId, fileName, displayPath, originPath, versions } = file
+  const versionId = picked?.versionId ?? file.currentVersionId ?? versions.at(-1)?.versionId
+  const version = versions.find(item => item.versionId === versionId)
+  // A saved selection can point to a historical version before its history has loaded.
+  const available = version?.readable ?? !!picked
+  const info = [fileName, displayPath && picker.locationLabel + ' · ' + displayPath,
+    originPath && originPath !== displayPath && picker.originLabel + ' · ' + originPath].filter(Boolean).join('\n')
+  const summary = available ? fileSummary(file, version, picker.scope) : picker.previewOnlyLabel
+  return (
+    <article className={css.fileRow} data-selected={!!picked}>
+      <label className={css.fileLabel} title={info}>
+        <input type="checkbox" aria-label={fileName} checked={!!picked} disabled={busy || (!available && !picked)}
+          onChange={event => { if (versionId) picker.onToggle(fileId, versionId, event.target.checked) }} />
+        <FileTypeIcon path={fileName} size={26} />
+        <span className={css.fileMeta}>
+          <FileName name={fileName} />
+          {summary && <small>{summary}</small>}
+        </span>
+      </label>
+      <label className={css.version}>
+        <select aria-label={fileName + ' · ' + picker.versionLabel} value={versionId ?? ''}
+          disabled={busy || !versions.length}
+          onFocus={() => picker.onRequestVersions(fileId)}
+          onChange={event => picker.onVersionChange(fileId, event.target.value)}>
+          {picked && !version && <option value={picked.versionId}>v{picked.versionNumber}</option>}
+          {versions.map(item => (
+            <option key={item.versionId} value={item.versionId} disabled={!item.readable}>v{item.versionNumber}</option>
+          ))}
+        </select>
+        <IconChevronDownOutlineRegular size={12} />
+      </label>
+      <button type="button" className={css.preview} disabled={busy || versionId === undefined}
+        aria-label={picker.previewLabel + ' · ' + fileName}
+        onClick={() => { if (versionId) picker.onPreview(fileId, versionId, version?.sourceExtractionId ?? picked?.sourceExtractionId) }}>
+        {picker.previewLabel}
+      </button>
+    </article>
+  )
+}
+
+function OpenResourcePicker(picker: Picker) {
+  const {
+    title, libraryLabel, closeLabel, confirmLabel, searchLabel, scopes, scope, searchEnabled, query, loading,
+    relativePath, directories, sourceFiles, relations, selectedRelationId, files, selection, onScopeChange, onClose,
+  } = picker
   const dialog = useRef<HTMLElement>(null)
+  const initialCount = useRef(selection.length)
   const [pickedSources, setPickedSources] = useState<readonly LibraryFolderSource[]>([])
   const [preparing, setPreparing] = useState(false)
   const [sourceError, setSourceError] = useState(false)
@@ -179,13 +257,13 @@ function OpenResourcePicker({
     setSourceError(false)
     setPreparing(true)
     try {
-      const prepared = pickedSources.length === 0 ? [] : await onRegisterSources(pickedSources)
+      const prepared = pickedSources.length === 0 ? [] : await picker.onRegisterSources(pickedSources)
       if (prepared === null) { setSourceError(true); return }
       const selected = new Map<string, ResourcePickerSelection>(prepared.map(({ ref, fileName, versionNumber }) => [ref.fileId,
         { fileId: ref.fileId, versionId: ref.versionId, fileName, versionNumber,
           ...(ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: ref.sourceExtractionId }) }]))
       for (const item of selection) selected.set(item.fileId, item)
-      await onConfirm([...selected.values()])
+      await picker.onConfirm([...selected.values()])
     } catch (_error: unknown) {
       setSourceError(true)
     } finally {
@@ -193,159 +271,115 @@ function OpenResourcePicker({
     }
   }
 
-  const selectedVersion = (fileId: string): string | undefined =>
-    selection.find(item => item.fileId === fileId)?.versionId
+  const chosen = new Map(selection.map(item => [item.fileId, item]))
+  const sources = new Set(pickedSources.map(sourceKey))
+  const removeSource = (key: string) => setPickedSources(previous => previous.filter(item => sourceKey(item) !== key))
+  const count = selection.length + pickedSources.length
+  const folder = scope === 'folders'
+  const related = scope === 'work' || scope === 'goal'
+  const relation = relations.find(item => item.id === selectedRelationId)
+  const scopeLabel = scopes.find(item => item.id === scope)?.label
+  const ScopeIcon = scopeIcons[scope]
+  const empty = !files.length && !(folder && (sourceFiles.length || directories.length))
+    && !(related && !selectedRelationId && relations.length)
 
   return (
-    <div className={ui.backdrop} role="presentation" onMouseDown={(event) => {
+    <div className={ui.backdrop} role="presentation" onMouseDown={event => {
       if (!preparing && event.target === event.currentTarget) onClose()
     }}>
-      <section ref={dialog} className={`${ui.dialog} ${css.dialog}`} role="dialog" aria-modal="true" aria-label={title}>
+      <section ref={dialog} className={ui.dialog + ' ' + css.dialog} role="dialog" aria-modal="true" aria-label={title}>
         <header className={css.header}>
-          <div><p className={css.eyebrow}>{libraryLabel}</p><h2>{title}</h2></div>
-          <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose} disabled={preparing}><IconCloseOutlineRegular size={18} /></button>
+          <h2>{title}</h2>
+          {searchEnabled && <label className={ui.search + ' ' + css.search}>
+            <IconSearchOutlineRegular size={16} />
+            <input data-modal-autofocus aria-label={searchLabel} type="search" value={query} disabled={preparing}
+              placeholder={searchLabel} onChange={event => picker.onQueryChange(event.target.value)} />
+          </label>}
+          <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose} disabled={preparing}>
+            <IconCloseOutlineRegular size={18} />
+          </button>
         </header>
-        <nav className={ui.tabs} aria-label={title}>
-          {scopes.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={scope === item.id ? 'page' : undefined}
-              disabled={preparing} onClick={() => onScopeChange(item.id)}
-            >{item.label}</button>
-          ))}
-        </nav>
-        {searchEnabled ? <label className={ui.search}>
-          <IconSearchOutlineRegular size={16} />
-          <input data-modal-autofocus aria-label={searchLabel} type="search" value={query} placeholder={searchLabel} onChange={event => onQueryChange(event.target.value)} />
-        </label> : null}
-        {scope === 'folders' ? (
-          <div className={css.locationBar}>
-            <select aria-label={title} value={selectedRootId ?? ''} onChange={event => onRootChange(event.target.value)}>
-              {roots.map(root => <option key={root.rootId} value={root.rootId}>{root.name} · {root.displayPath}</option>)}
-            </select>
-            {relativePath === '' ? null : <button type="button" onClick={onParentDirectory}>‹</button>}
-            <span>{relativePath || '/'}</span>
+        <div className={css.body}>
+          <nav className={css.sidebar} aria-label={libraryLabel}>
+            <small>{libraryLabel}</small>
+            {scopes.map(item => {
+              const Icon = scopeIcons[item.id]
+              return <button key={item.id} type="button" aria-current={scope === item.id ? 'page' : undefined}
+                disabled={preparing} onClick={() => onScopeChange(item.id)}>
+                <Icon size={17} />{item.label}
+              </button>
+            })}
+          </nav>
+          <div className={css.browser}>
+            {folder && <FolderPath picker={picker} busy={preparing} />}
+            {related && selectedRelationId && <div className={css.path}>
+              <button type="button" className={css.back} disabled={preparing} onClick={() => onScopeChange(scope)} aria-label={picker.parentLabel}>
+                <IconChevronLeftOutlineRegular size={16} />
+              </button>
+              <button type="button" disabled={preparing} onClick={() => onScopeChange(scope)}>{scopeLabel}</button>
+              <IconChevronRightOutlineRegular size={13} /><strong title={relation?.title}>{relation?.title}</strong>
+            </div>}
+            <div className={css.fileList} aria-busy={loading}
+              key={JSON.stringify([scope, picker.selectedRootId, relativePath, selectedRelationId, query])}>
+              {related && !selectedRelationId && relations.map(item => (
+                <button type="button" key={item.id} className={css.directory} disabled={preparing}
+                  onClick={() => picker.onRelationChange(item.id)}>
+                  <ScopeIcon size={19} /><strong title={item.title}>{item.title}</strong><IconChevronRightOutlineRegular size={15} />
+                </button>
+              ))}
+              {folder && directories.map(directory => (
+                <button key={directory.relativePath} type="button" className={css.directory} disabled={preparing}
+                  onClick={() => picker.onOpenDirectory(directory.relativePath)}>
+                  <FileTypeIcon kind="folder" size={26} /><strong title={directory.name}>{directory.name}</strong>
+                  <IconChevronRightOutlineRegular size={15} />
+                </button>
+              ))}
+              {folder && sourceFiles.map(file => {
+                const key = sourceKey(file)
+                return <article key={key} className={css.fileRow} data-selected={sources.has(key)}>
+                  <label className={css.fileLabel} title={file.relativePath}>
+                    <input type="checkbox" aria-label={file.name} checked={sources.has(key)} disabled={preparing}
+                      onChange={event => event.target.checked ? setPickedSources(previous => [...previous, file]) : removeSource(key)} />
+                    <FileTypeIcon path={file.name} size={26} />
+                    <span className={css.fileMeta}><FileName name={file.name} /></span>
+                  </label>
+                </article>
+              })}
+              {files.map(file => <FileRow key={file.fileId} file={file} picked={chosen.get(file.fileId)} picker={picker} busy={preparing} />)}
+              {!loading && empty && <div className={css.empty}>
+                {searchEnabled && query.trim() ? <IconSearchOutlineRegular size={30} /> : <ScopeIcon size={30} />}
+                <p>{picker.emptyLabel}</p>
+              </div>}
+              {picker.hasMore && <button type="button" className={ui.more} disabled={loading || preparing}
+                onClick={picker.onLoadMore}>{picker.loadMoreLabel}</button>}
+              {loading && <p className={ui.loading} role="status">{picker.loadingLabel ?? '…'}</p>}
+            </div>
           </div>
-        ) : null}
-        {scope === 'work' || scope === 'goal' ? (
-          <div className={css.relations}>
-            {relations.map(relation => (
-              <button key={relation.id} type="button" aria-current={relation.id === selectedRelationId ? 'page' : undefined}
-                className={css.relation}
-                onClick={() => onRelationChange(relation.id)}>{relation.title}</button>
-            ))}
-          </div>
-        ) : null}
-        <div className={css.fileList}>
-          {scope === 'folders' ? directories.map(directory => (
-            <button key={directory.relativePath} type="button" className={css.directory} onClick={() => onOpenDirectory(directory.relativePath)}>
-              <IconFolderOpenOutlineRegular size={18} /><strong>{directory.name}</strong>
-            </button>
-          )) : null}
-          {scope === 'folders' ? sourceFiles.map(file => {
-            const key = sourceKey(file)
-            return (
-              <article key={key} className={css.fileRow}>
-                <label className={css.fileLabel}>
-                  <input type="checkbox" checked={pickedSources.some(item => sourceKey(item) === key)} disabled={preparing}
-                    onChange={(event) => {
-                      const checked = event.target.checked
-                      setPickedSources(previous => checked ? [...previous, file] : previous.filter(item => sourceKey(item) !== key))
-                    }} />
-                  <IconDeliverDocRegular size={18} />
-                  <span className={css.fileMeta}><strong>{file.name}</strong></span>
-                </label>
-              </article>
-            )
-          }) : null}
-          {!loading && files.length === 0 && (scope !== 'folders' || (sourceFiles.length === 0 && directories.length === 0))
-            ? <p className={css.empty}>{emptyLabel}</p> : null}
-          {files.map((file) => {
-            const currentVersion = selectedVersion(file.fileId)
-            const checkedVersion = currentVersion ?? file.currentVersionId ?? file.versions.at(-1)?.versionId
-            const available = file.versions.find(version => version.versionId === checkedVersion)?.readable === true
-            const selected = currentVersion !== undefined
-            return (
-              <article key={file.fileId} className={css.fileRow}>
-                <label className={css.fileLabel}>
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    disabled={preparing || (!available && !selected)}
-                    onChange={(event) => {
-                      if (checkedVersion !== undefined) onToggle(file.fileId, checkedVersion, event.target.checked)
-                    }}
-                  />
-                  <IconDeliverDocRegular size={18} />
-                  <span className={css.fileMeta}>
-                    <strong>{file.fileName}</strong>
-                    {!available && <small>{previewOnlyLabel}</small>}
-                    {file.displayPath === undefined ? null : <small>{locationLabel}：{file.displayPath}</small>}
-                    {file.originPath === undefined || file.originPath === file.displayPath ? null : (
-                      <small>{originLabel}：{file.originPath}</small>
-                    )}
-                  </span>
-                </label>
-                <select
-                  aria-label={`${file.fileName} · ${versionLabel}`}
-                  value={checkedVersion ?? ''}
-                  disabled={preparing || file.versions.length === 0}
-                  onFocus={() => onRequestVersions(file.fileId)}
-                  onChange={event => onVersionChange(file.fileId, event.target.value)}
-                >
-                  {file.versions.map(version => (
-                    <option key={version.versionId} value={version.versionId} disabled={!version.readable}>
-                      {versionLabel} {version.versionNumber}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className={css.preview}
-                  disabled={checkedVersion === undefined}
-                  onClick={() => { if (checkedVersion !== undefined) onPreview(file.fileId, checkedVersion, file.versions.find(version => version.versionId === checkedVersion)?.sourceExtractionId) }}
-                >{previewLabel}</button>
-              </article>
-            )
-          })}
-          {hasMore ? <button type="button" className={ui.more} disabled={loading} onClick={onLoadMore}>{loadMoreLabel}</button> : null}
-          {loading ? <p className={css.empty}>…</p> : null}
         </div>
-        {selection.length + pickedSources.length === 0 ? null : (
-          <div className={css.selected} aria-label={title}>
-            {pickedSources.map((file) => (
-              <div key={sourceKey(file)} className={css.selectedCard}>
-                <span className={css.selectedMeta}><strong>{file.name}</strong></span>
-                <button type="button" disabled={preparing} aria-label={`${removeLabel}: ${file.name}`}
-                  onClick={() => setPickedSources(previous => previous.filter(item => sourceKey(item) !== sourceKey(file)))}><IconCloseOutlineRegular size={18} /></button>
+        {sourceError ? <small className={css.notice} role="alert">{picker.sourceErrorLabel}</small>
+          : pickedSources.length > 0 && picker.saveNotice && <small className={css.notice} role="status">{picker.saveNotice}</small>}
+        <footer className={css.footer}>
+          <span role="status">{count} {picker.selectedLabel}</span>
+          {count > 0 && <div className={css.selected}>
+            {pickedSources.map(file => (
+              <div className={css.chip} key={sourceKey(file)} title={file.relativePath}>
+                <span>{file.name}</span>
+                <button type="button" disabled={preparing} aria-label={picker.removeLabel + ': ' + file.name}
+                  onClick={() => removeSource(sourceKey(file))}><IconCloseOutlineRegular size={14} /></button>
               </div>
             ))}
-            {selection.map((item) => {
-              return (
-                <div key={`${item.fileId}:${item.versionId}`} className={css.selectedCard}>
-                  <span className={css.selectedMeta}>
-                    <strong>{item.fileName}</strong>
-                    <small>{versionLabel} {item.versionNumber}</small>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={preparing}
-                    aria-label={`${removeLabel}: ${item.fileName}`}
-                    onClick={() => onToggle(item.fileId, item.versionId, false)}
-                  ><IconCloseOutlineRegular size={18} /></button>
-                </div>
-              )
-            })}
-          </div>
-        )}
-        {pickedSources.length>0 && saveNotice && <small role="status">{saveNotice}</small>}
-        <footer className={css.footer}>
-          <span>{sourceError ? <span role="alert">{sourceErrorLabel}</span>
-            : selection.length + pickedSources.length > 0 ? `${selection.length + pickedSources.length} ${selectedLabel}` : ''}</span>
-          <div>
+            {selection.map(item => (
+              <div className={css.chip} key={item.fileId} title={item.fileName}>
+                <span>{item.fileName}</span><small>v{item.versionNumber}</small>
+                <button type="button" disabled={preparing} aria-label={picker.removeLabel + ': ' + item.fileName}
+                  onClick={() => picker.onToggle(item.fileId, item.versionId, false)}><IconCloseOutlineRegular size={14} /></button>
+              </div>
+            ))}
+          </div>}
+          <div className={css.actions}>
             <button type="button" className={ui.subtle} onClick={onClose} disabled={preparing}>{closeLabel}</button>
-            <button type="button" className={ui.primary} onClick={() => { void confirm() }} disabled={preparing}>{confirmLabel}{preparing ? '…' : ''}</button>
+            <button type="button" className={ui.primary} onClick={() => { void confirm() }}
+              disabled={preparing || (count === 0 && initialCount.current === 0)}>{confirmLabel}{preparing ? '…' : ''}</button>
           </div>
         </footer>
       </section>

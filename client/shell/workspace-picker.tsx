@@ -1,3 +1,4 @@
+import { pickerLabels } from '../conversation/picker-files.ts'
 import { ResourcePicker } from '../conversation/resource-picker.tsx'
 import { folderSourcesOf } from '../state/library.ts'
 import { type AthenaRootProps } from './root-types.tsx'
@@ -19,21 +20,8 @@ export function renderWorkspacePicker({
   return (
     <ResourcePicker
       open={quickPickerOpen}
-      libraryLabel={t('library.title')}
       title={t(pickerGoalId !== null ? 'library.toGoal' : quickPickerInputsTaskId === null ? 'library.toWork' : 'quick.supplement')}
-      closeLabel={t('library.pickerClose')}
-      confirmLabel={t('library.pickerConfirm')}
-      searchLabel={t('library.pickerSearch')}
-      emptyLabel={t('library.pickerEmpty')}
-      previewOnlyLabel={t('library.previewOnly')}
-      saveNotice={t('library.attachHint')} sourceErrorLabel={t('library.pickerSourceError')}
-      versionLabel={t('library.version')}
-      locationLabel={t('library.location')}
-      originLabel={t('library.origin')}
-      previewLabel={t('library.pickerPreview')}
-      removeLabel={t('library.pickerRemove')}
-      selectedLabel={t('library.pickerSelected')}
-      loadMoreLabel={t('library.loadMore')}
+      {...pickerLabels(t, quickPickerScope, libraryState.query)}
       scopes={[{ id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
       scope={quickPickerScope}
       roots={libraryState.roots.map(root => ({ rootId: root.rootId, name: root.displayName, displayPath: root.displayPath }))}
