@@ -50,7 +50,7 @@ it('upgrades old system heads while retaining an existing personal default and o
   db.prepare(`INSERT INTO assistant_defaults(category,assistant_id,version_id,revision,updated_at)
     VALUES('requirements-analysis','personal-requirements','personal-version',1,?)`).run(at)
   assistants.seedBuiltins()
-  expect(assistants.get('old-general').head.name).toBe('通用助手')
+  expect(assistants.get('old-general').head.name).toBe('Athena')
   expect(assistants.get('old-general').versions).toHaveLength(2)
   expect(assistants.version('old-version').name).toBe('旧通用助手')
   expect(assistants.defaults().find(item => item.category === 'general')?.versionId).toBe(assistants.get('old-general').head.versionId)

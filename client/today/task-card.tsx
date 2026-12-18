@@ -46,6 +46,7 @@ export function TaskCard({ t, links, task, onOpen, onSetPinned }: TaskCardProps)
         {presentation.summary && presentation.summary !== task.title && <p>{presentation.summary}</p>}
         <div className={css.meta}>
           <span>{status}</span>
+          {task.sourceDeleted && <span>{t('topics.sourceDeleted')}</span>}
           {goalTitle && goalId ? <button type="button" className={css.goal} title={goalTitle}
             aria-label={t('nav.goals') + ' · ' + goalTitle} onClick={event => links.open(goalId, event.currentTarget)}>
             <IconGoalOutlineRegular size={14} /><span>{goalTitle}</span>

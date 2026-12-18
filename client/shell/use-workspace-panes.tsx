@@ -93,8 +93,13 @@ export function useWorkspacePanes({
     onRevise={(plan, steps, summary) => work.revisePlan(plan, steps, summary)}
     onConfirmResult={(taskId, executionId, accepted, note) => { void work.confirmResult(taskId, executionId, accepted, note) }}
     onEnterWork={async taskId => {
-      shortcut.chat.useSession(sideIdFor(taskId)?.slice(5) ?? null)
-      return shortcut.chat.whenReady()
+      const latest = await work.readDetail(taskId)
+      if (!latest) return false
+      if (latest.status === 'cancelled' || latest.status === 'confirmed') return latest
+      shortcut.chat.useSession(latest.sourceDeleted ? latest.continuationSideId ?? null : sideIdFor(taskId)?.slice(5) ?? null)
+      if (await shortcut.chat.whenReady()) return true
+      const updated = await work.readDetail(taskId)
+      return updated?.sourceDeleted ? updated : false
     }}
     onNewWork={async () => {
       shortcut.chat.useSession(crypto.randomUUID())

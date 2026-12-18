@@ -1,3 +1,4 @@
+import { assistantName } from '../state/assistants/presentation.ts'
 import { statusLabelKey } from '../state/work-status.ts'
 import css from './drawer.module.css'
 import { STEP_KEYS, type TaskDrawerProps } from './drawer-types.tsx'
@@ -74,7 +75,7 @@ export function renderPlanSection({
                       }}>
                       {t('work.drawer.view')}
                     </button>
-                    {plan.sourceUserSeq === undefined ? null : (
+                    {detail.sourceDeleted || plan.sourceUserSeq === undefined ? null : (
                       <button type="button" className={css.link}
                         onClick={() => { if (plan.sourceUserSeq !== undefined) onLocate(plan.sourceUserSeq) }}>
                         {t('work.drawer.locate')}
@@ -103,13 +104,15 @@ export function renderPlanSection({
         {detail.executions.length} {t('work.details.processingRounds')}
       </span></summary>
       <div className={css.detailContent}>
-        <ol className={css.processingList}>{detail.executions.map((execution, index) => <li key={execution.executionId}>
-          <div><strong>{t('work.details.processingRound').replace('{n}', String(index + 1))}</strong>
-            <span>{t(statusLabelKey(execution.status))}</span></div>
-          <time>{new Date(execution.startedAt).toLocaleString()}</time>
-          {executionAssistants[execution.executionId]?.assistant === undefined ? null
-            : <p>{executionAssistants[execution.executionId]?.assistant?.name}</p>}
-        </li>)}</ol>
+        <ol className={css.processingList}>{detail.executions.map((execution, index) => {
+          const method = executionAssistants[execution.executionId]?.assistant
+          return <li key={execution.executionId}>
+            <div><strong>{t('work.details.processingRound').replace('{n}', String(index + 1))}</strong>
+              <span>{t(statusLabelKey(execution.status))}</span></div>
+            <time>{new Date(execution.startedAt).toLocaleString()}</time>
+            {method && <p>{assistantName(method, t)}</p>}
+          </li>
+        })}</ol>
       </div>
     </details>}
     </>

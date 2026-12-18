@@ -1,5 +1,6 @@
 /** Task context preview and immutable model context snapshots. */
 
+import { assistantName, isAthena } from '../state/assistants/presentation.ts'
 import { AssistantSetting } from './assistant-setting.tsx'
 import { useEffect } from 'react'
 import type {
@@ -254,8 +255,8 @@ function AdoptionDetails({
   const profile = adoption?.toolProfileKey === undefined ? undefined : profiles.find(item => item.key === adoption.toolProfileKey)
   const modelLabel = (label: string, reasoningLabel?: string): string => reasoningLabel === undefined ? label : `${label} · ${reasoningLabel}`
   return <div className={css.contextSnapshot}>
-    <strong>{assistant.name} · v{assistant.version}</strong>
-    {assistant.role === '' ? null : <p className={css.text}>{assistant.role}</p>}
+    <strong>{assistantName(assistant, t)} · v{assistant.version}</strong>
+    {isAthena(assistant) || assistant.role === '' ? null : <p className={css.text}>{assistant.role}</p>}
     {assistant.methodSteps.length === 0 ? null : <div><span className={css.muted}>{t('assistant.executionMethod')}</span><ol className={css.steps}>{assistant.methodSteps.map(step => <li key={step.stepId}><span>{step.title}</span></li>)}</ol></div>}
     {adoption?.configuredModel === undefined ? null : <p className={css.text}>{t('assistant.configuredModel')}: {modelLabel(adoption.configuredModel.label, adoption.configuredModel.reasoningLabel)}</p>}
     {adoption?.appliedModel === undefined ? null : <p className={css.text}>{t('assistant.appliedModel')}: {modelLabel(adoption.appliedModel.label, adoption.appliedModel.reasoningLabel)}</p>}

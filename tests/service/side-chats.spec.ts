@@ -111,7 +111,10 @@ it('removes only the side chat from discovery while preserving its independently
     expect(store.conversation('root').sideChats).toEqual([])
     expect(store.personalTasks('root')[0]?.task_id).toBe(task.task_id)
     expect(store.detail(task).results[0]?.report.summary).toBe('名单已完成')
-    expect(store.deliverySession(task)).toBe('root')
+    expect(() => store.deliverySession(task)).toThrow()
+    expect(store.task(task.task_id)?.status).toBe('cancelled')
+    expect(store.today().groups.needsYou).toEqual([])
+    expect(store.today().unreadResultSeq).toBe(0)
     expect(store.personalTasks('first')).toEqual([])
     expect(() => change('restore')).toThrow()
   } finally { db.close() }

@@ -6,7 +6,7 @@ import type {
   AthenaLibrarySendWithResourcesRequest, AthenaAssistantRequestSelectionSetRequest,
   AthenaAssistantRequestSelectionValue, AthenaAssistantRequestSelectionClearRequest,
   AthenaAssistantRequestSelectionClearValue, AthenaProjectRequestSelectionSetRequest,
-  AthenaSummaryReviewRequest, AthenaSummaryReviewValue, AthenaSideChatChange, AthenaProjectRequestSelectionValue
+  AthenaSummaryReviewRequest, AthenaSummaryReviewValue, AthenaSideChatChange, AthenaSideChatChangeValue, AthenaProjectRequestSelectionValue
 } from '@athena/contracts'
 import type { ModelSelectionProjection } from '@athena/platform/agent/types'
 import type {
@@ -17,7 +17,7 @@ import type {
 /** Generated Athena Remote face consumed here. */
 export interface AthenaConversationFace {
   summaryReview?(request: AthenaSummaryReviewRequest): Promise<RemoteResult<AthenaSummaryReviewValue>>
-  sideChatChange(request: AthenaSideChatChange): Promise<RemoteResult<{ changed: boolean }>>
+  sideChatChange(request: AthenaSideChatChange): Promise<RemoteResult<AthenaSideChatChangeValue>>
   conversationSearch(request: { query: string }, signal: AbortSignal): Promise<RemoteResult<string[]>>
   /** Read or create the single continuous session on the Host. */
   currentConversation(request: AthenaCurrentConversationRequest): Promise<RemoteResult<AthenaConversationValue>>

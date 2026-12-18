@@ -1,5 +1,6 @@
 /** Manage Host-backed assistant templates, immutable versions, and defaults. */
 
+import { isAthena } from '../state/assistants/presentation.ts'
 import { useEffect, useState } from 'react'
 import type { ModelCatalog, ModelSelection } from '@athena/platform/api-session-controller/types'
 import type {
@@ -84,7 +85,8 @@ function configFrom(version: AthenaAssistantVersion): AthenaAssistantConfig {
 /** Render the helper catalogue and one editable/read-only version. */
 export function HelpersPage({ t, store, state, models }: Props) {
   const [origin, setOrigin] = useState<'default' | 'personal'>('default')
-  const listedAssistants = state.assistants.filter(item => (item.origin ?? 'personal') === origin)
+  const everyday = state.assistants.find(isAthena)
+  const listedAssistants = state.assistants.filter(item => !isAthena(item) && (item.origin ?? 'personal') === origin)
   const [toolQuery, setToolQuery] = useState('')
   const [skillQuery, setSkillQuery] = useState('')
   const [toolPage, setToolPage] = useState(0)
@@ -300,6 +302,9 @@ export function HelpersPage({ t, store, state, models }: Props) {
                     })
                   }}>{t('assistant.clone')}</button>
                   {viewed === null ? null : <button type="button" className={ui.subtle} disabled={state.busy || versionIsDefault(viewed) || detail.assistant.state !== 'active'} onClick={() => setDefault(viewed)}>{versionIsDefault(viewed) ? t('assistant.default') : t('assistant.setDefault')}</button>}
+                  {viewed?.category === 'general' && versionIsDefault(viewed) && everyday?.state === 'active' &&
+                    <button type="button" className={ui.subtle} disabled={state.busy}
+                      onClick={() => { void store.setDefault('general', everyday.assistantId, everyday.headVersionId) }}>{t('assistant.restoreAthena')}</button>}
                 </div>
               ) : null}
               {!editingHead && !editingNew ? <p className={css.muted}>{t('assistant.historyReadOnly')}</p> : null}

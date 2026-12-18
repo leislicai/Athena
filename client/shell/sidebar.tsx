@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'reac
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import type { ConversationMessage } from '../state/shared-conversation.ts'
 import type { AthenaKey } from '../locales.ts'
-import type { AthenaSideChatChange, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
+import type { AthenaSideChatChange, AthenaSideChatChangeValue, AthenaSideDeleteImpact, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
 import { statusLabelKey } from '../state/work-status.ts'
 import { AppearanceToggle } from '../theme/toggle.tsx'
 import {
@@ -30,7 +30,7 @@ export interface SidebarProps {
   readonly view: RootView
   readonly onConversation: () => void
   readonly topics: ReadonlyArray<{ id: string; title: string; editTitle?: string; sessionId?: string; archived?: boolean }>
-  readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<void>
+  readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<AthenaSideChatChangeValue>
   readonly mainSessionId?: string | undefined
   readonly searchSessions: (query: string, signal: AbortSignal) => Promise<string[]>
   readonly messages: readonly ConversationMessage[]
@@ -313,44 +313,80 @@ function ChatActions({ topic, t, change, close }: {
   const [title, setTitle] = useState(originalTitle)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [impact, setImpact] = useState<AthenaSideDeleteImpact>()
+  const [error, setError] = useState<AthenaKey>()
+  const stopping = impact && (impact.processing || impact.active > 0 || impact.pending > 0 || impact.pauseSchedules > 0)
   useEffect(() => {
     const node = dialog.current!
     node.showModal()
     return () => node.close()
   }, [])
   const apply = async (action: AthenaSideChatChange['action']) => {
-    if (busy) return
+    if (busy || (action === 'delete' && !impact)) return
     setBusy(true)
-    setFailed(false)
+    setError(undefined)
+    if (action === 'previewDelete') setConfirm(true)
     try {
-      await change({ id: topic.id.slice(5), action, ...(action === 'rename' ? { title: title.trim() } : {}) })
-      close()
+      const result = await change({ id: topic.id.slice(5), action,
+        ...(action === 'rename' ? { title: title.trim() } : {}),
+        ...(action === 'delete' && impact ? { revision: impact.revision } : {}) })
+      if (result.changed) { close(); return }
+      setImpact(result.impact)
+      if (result.reason === 'changed') setError('topics.changed')
+      else if (result.reason === 'stop_failed') setError('topics.stopFailed')
+      else if (!result.impact) setError('topics.failed')
     } catch {
+      setImpact(undefined)
+      setError('topics.failed')
+    } finally {
       setBusy(false)
-      setFailed(true)
     }
   }
-  return <dialog ref={dialog} className={css.chatEditor} aria-label={t('topics.manage')}
+  return <dialog ref={dialog} className={css.chatEditor} data-review={confirm} aria-label={t(confirm ? 'topics.confirmDelete' : 'topics.manage')}
     onCancel={event => { event.preventDefault(); if (!busy) close() }}
     onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
     <form onSubmit={event => { event.preventDefault(); if (!confirm && title.trim()) void apply('rename') }}>
       <strong>{t(confirm ? 'topics.confirmDelete' : 'topics.manage')}</strong>
-      {confirm ? <><span>{topic.title}</span><p>{t('topics.keepWork')}</p></> : <>
+      {confirm ? <>
+        <span>{topic.title}</span>
+        {impact ? <>
+          <p>{t('topics.keepWork')}</p>
+          <DeletionSummary t={t} impact={impact} />
+          {stopping && !topic.archived && <p>{t('topics.archiveHint')}</p>}
+        </> : busy && <p role="status">{t('topics.preview')}</p>}
+      </> : <>
         <input value={title} maxLength={80} aria-label={t('topics.rename')} disabled={busy} onChange={event => setTitle(event.target.value)} />
         <div>
           <button type="button" disabled={busy} onClick={() => void apply(topic.archived ? 'restore' : 'archive')}>
             {t(topic.archived ? 'topics.restore' : 'topics.archive')}
           </button>
-          <button type="button" disabled={busy} data-danger onClick={() => { setConfirm(true); setFailed(false) }}>{t('topics.delete')}</button>
+          <button type="button" disabled={busy} data-danger onClick={() => void apply('previewDelete')}>{t('topics.delete')}</button>
         </div>
       </>}
-      {failed && <p role="alert">{t('topics.failed')}</p>}
+      {error && <p role="alert">{t(error)}</p>}
       <footer>
         <button type="button" disabled={busy} onClick={close}>{t('topics.cancel')}</button>
-        {confirm ? <button type="button" data-danger disabled={busy} onClick={() => void apply('delete')}>{t('topics.delete')}</button>
+        {confirm && stopping && !topic.archived && <button type="button" disabled={busy} onClick={() => void apply('archive')}>{t('topics.archive')}</button>}
+        {confirm ? impact ? <button type="button" data-danger disabled={busy} onClick={() => void apply('delete')}>
+          {t(busy ? 'topics.deleting' : stopping ? 'topics.stopDelete' : 'topics.delete')}
+        </button> : !busy && <button type="button" onClick={() => void apply('previewDelete')}>{t('action.retry')}</button>
           : <button type="submit" disabled={busy || !title.trim() || title.trim() === originalTitle}>{t('topics.rename')}</button>}
       </footer>
     </form>
   </dialog>
+}
+
+function DeletionSummary({ t, impact }: { t: SidebarProps['t']; impact: AthenaSideDeleteImpact }) {
+  const rows: [AthenaKey, number][] = [
+    ['topics.stopActive', impact.active], ['topics.withdrawPending', impact.pending],
+    ['topics.pauseSchedules', impact.pauseSchedules], ['topics.shared', impact.shared],
+    ['topics.keepSchedules', impact.keepSchedules], ['topics.files', impact.files], ['topics.reports', impact.reports]
+  ]
+  const items = rows.filter(([, n]) => n > 0)
+  const turn = impact.processing && !impact.active
+  if (!turn && !items.length) return null
+  return <ul>
+    {turn && <li>{t('topics.stopTurn')}</li>}
+    {items.map(([key, n]) => <li key={key}>{t(key).replace('{n}', String(n))}</li>)}
+  </ul>
 }

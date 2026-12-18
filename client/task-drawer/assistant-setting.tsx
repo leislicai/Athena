@@ -1,3 +1,4 @@
+import { assistantName, isAthena } from '../state/assistants/presentation.ts'
 import type { ContextPanelProps } from './context-panel.tsx'
 import css from './drawer.module.css'
 
@@ -9,7 +10,7 @@ export function AssistantSetting({t,assistants,assistantSelection:selection,busy
   const disabled=busy||assistantBusy||selection===null
   const label=selection===null?t('work.details.loading'):selection.assistantId===undefined?t('assistant.useDefault'):
     !selected||selected.state!=='active'?t('assistant.state.disabled'):
-    selected.name+(selected.headVersionId===selection.versionId?'':' · '+t('assistant.savedVersion'))
+    assistantName(selected,t)+(selected.headVersionId===selection.versionId?'':' · '+t('assistant.savedVersion'))
   return <details className={css.workAssistant} onKeyDown={event=>{
     if(event.key==='Escape'&&event.currentTarget.open){
       event.stopPropagation()
@@ -22,7 +23,7 @@ export function AssistantSetting({t,assistants,assistantSelection:selection,busy
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>
     </summary>
     <div role="group" aria-label={t('work.details.chooseAssistant')}>
-      {[null,...assistants.filter(item=>item.state==='active')].map(item=>{
+      {[null,...assistants.filter(item=>!isAthena(item)&&item.state==='active')].map(item=>{
         const active=item===null?selection?.assistantId===undefined:
           selection?.assistantId===item.assistantId && selection.versionId===item.headVersionId
         return <button key={item?.assistantId??'auto'} type="button" aria-pressed={active} disabled={disabled}

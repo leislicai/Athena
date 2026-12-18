@@ -34,7 +34,7 @@ export interface QuickPanelProps {
   readonly t: (key: AthenaKey) => string
   readonly state: ConversationState
   readonly conversation: Pick<SharedConversation, 'send' | 'stop' | 'setDraft' | 'open' | 'loadThrough'>
-  readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'>
+  readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'> & Partial<Pick<WorkState, 'recent'>>
   readonly pending: PendingApproval | undefined
   readonly assistants: readonly AthenaAssistantSummary[]
   readonly drafts: Readonly<Partial<Record<string, QuickWorkDraft>>>
@@ -49,7 +49,7 @@ export interface QuickPanelProps {
   readonly onConfirmResult: (taskId: string, executionId: string, accepted: boolean, note?: string) => void
   readonly onReadReceipt: (requestId: string) => Promise<AthenaContextRequestSnapshotValue | null>
   readonly onReadDetail: (taskId: string) => Promise<QuickWorkDetail | undefined>
-  readonly onEnterWork: (taskId: string) => Promise<boolean>
+  readonly onEnterWork: (taskId: string) => Promise<boolean | AthenaTaskSummary>
   readonly onNewRequest?: (topic: string, requestId: string) => void
   readonly onNewWork: () => Promise<boolean>
   readonly onRefresh: () => void

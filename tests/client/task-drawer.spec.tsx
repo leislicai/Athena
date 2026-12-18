@@ -178,6 +178,15 @@ it('requires a separate explicit cancellation and keeps review actions independe
   expect(props.onConfirmResult).not.toHaveBeenCalled()
 })
 
+it('shows archived work without a live review or a link into a deleted side chat', () => {
+  const props = fixture()
+  render(<TaskDrawer {...props} modal state={{ ...props.state, detail: { ...props.state.detail!, sourceDeleted: true, status: 'cancelled' } }} />)
+  expect(screen.getByRole('region', { name: t('work.archivedOutput') }).textContent).toContain('已整理')
+  expect(screen.getByText(t('topics.sourceDeleted'))).toBeTruthy()
+  expect(screen.queryByText(t('work.drawer.locate'))).toBeNull()
+  expect(screen.queryByText(t('work.result.confirm'))).toBeNull()
+})
+
 it.each(['confirmed', 'cancelled'] as const)('drops a stale cancellation prompt for %s work', async status => {
   const props = fixture()
   const view = render(<TaskDrawer {...props} modal />)

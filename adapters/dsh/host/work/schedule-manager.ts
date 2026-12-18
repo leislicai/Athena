@@ -34,7 +34,35 @@ export class ScheduleManager {
     private readonly library: LibraryStore, private readonly office: () => Promise<AthenaOfficeRuntimeValue>) { }
 
   valid(main: string, origin: string) {
-    return this.mainId() === main && this.store.mainFor(origin) === main && !this.store.isDeletedChat(origin)
+    return this.mainId() === main && this.store.mainFor(origin) === main && !this.store.chatUnavailable(origin)
+  }
+
+  /** Only schedules that read or deliver into the disappearing chat need to stop. */
+  async deletionImpact(main: string, session: string, exclusive: readonly string[]) {
+    const engine = this.ctx.get('schedule' as never, false) as Engine | undefined
+    const pause: { id: string; updatedAt?: string }[] = []
+    const detach: { id: string; plan: Plan; active: boolean }[] = []
+    for (const item of [...await engine?.catalog() ?? []].sort((a, b) => a.id.localeCompare(b.id))) {
+      const plan = this.plans.get(item.id)
+      const direct = item.target.sessionId === session
+      if (!direct && (plan?.main !== main || plan.origin !== session)) continue
+      if (direct || !plan || plan.scope === 'chat' || plan.destination === 'origin'
+        || (plan.scope === 'task' && exclusive.includes(plan.reference ?? ''))) {
+        if (item.status === 'active') pause.push({ id: item.id, ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}) })
+      } else if (item.status !== 'ended') detach.push({ id: item.id, plan, active: item.status === 'active' })
+    }
+    return {
+      pause, detach,
+      stop: async () => {
+        for (const item of pause) {
+          const result = await engine!.edit({ id: item.id, action: 'update', expectedUpdatedAt: item.updatedAt, patch: { active: false } })
+          if (!('status' in result) || result.status !== 'paused') throw new Error('无法暂停旁聊提醒')
+        }
+      },
+      commit: () => {
+        for (const item of detach) this.plans.save(item.id, { ...item.plan, origin: main })
+      }
+    }
   }
   private referenceName(p: Plan) {
     try { return this.plans.resolve(p).name ?? p.reference }
@@ -91,6 +119,10 @@ export class ScheduleManager {
       return { items: [view(current)], runs: runs.sort((a, b) => b.time.localeCompare(a.time)) }
     }
     if (current && r.updatedAt && r.updatedAt !== current.updatedAt) throw new Error('规则已变化，请刷新后再试')
+    if (current && (r.action === 'run' || r.action === 'resume')) {
+      const origin = this.plans.get(current.id)?.origin ?? current.target.sessionId
+      if (origin && this.store.chatUnavailable(origin)) throw new Error('来源旁聊已删除，请新建定时任务')
+    }
     const edit = { id: current?.id, expectedUpdatedAt: current?.updatedAt }
     if (current && r.action !== 'update' && r.action !== 'create') {
       const result = r.action === 'run' ? await scheduler.run({ id: current.id })

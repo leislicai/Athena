@@ -1,5 +1,6 @@
 /** Materials, preferences and continuation settings inside work details. */
 
+import { assistantName, isAthena } from '../state/assistants/presentation.ts'
 import { AssistantSetting } from './assistant-setting.tsx'
 import { useEffect } from 'react'
 import type { AthenaMemoryRow, AthenaExecutionAssistantGetValue } from '@athena/contracts'
@@ -53,7 +54,7 @@ export function WorkContextPanel({
     {loading && record === null ? <p className={css.muted}>{t('work.details.loading')}</p> : null}
 
     {currentAssistant?.assistant !== undefined ? <div className={css.assistantLine}>
-      <span>{t('work.details.handledBy')}</span><strong>{currentAssistant.assistant.name}</strong>
+      <span>{t('work.details.handledBy')}</span><strong>{assistantName(currentAssistant.assistant, t)}</strong>
     </div> : null}
 
     {memories.length > 0 ? <details className={css.inlineDisclosure}>
@@ -148,10 +149,10 @@ function WorkAssistantDetails({
   const profile = profiles.find(item => item.key === adoption?.toolProfileKey)
   const skills = adoption?.appliedSkills ?? []
   return <div className={css.recordAssistant}>
-    <strong>{assistant.name} · {t('library.version')} {assistant.version}</strong>
+    <strong>{assistantName(assistant, t)} · {t('library.version')} {assistant.version}</strong>
     <details className={css.inlineDisclosure}>
       <summary>{t('work.details.assistantSettings')}</summary>
-      {assistant.role === '' ? null : <p className={css.text}>{assistant.role}</p>}
+      {isAthena(assistant) || assistant.role === '' ? null : <p className={css.text}>{assistant.role}</p>}
       {model === undefined ? null : <p className={css.text}>{t('work.details.model')} {model.label}</p>}
       {adoption?.toolNames === undefined
         ? profile === undefined ? null : <p className={css.text}>{profile.name}</p>

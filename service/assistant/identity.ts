@@ -32,11 +32,17 @@ export class PersonalIdentity {
   /** Read only the fields needed for conversation, leaving the image out of model input. */
   guidance(): string {
     const { name, style } = this.db.prepare('SELECT name,style FROM athena_identity WHERE id=1').get() as { name: string; style: string }
-    if (name === 'Athena' && !style) return ''
-    return [
-      '用户的助手显示偏好，仅用于自称和表达方式。遵循当前任务和权限限制，用户本次明确要求优先。',
-      name === 'Athena' ? '' : '需要自称时使用显示名 ' + JSON.stringify(name) + '。',
-      style ? '沟通风格偏好 ' + JSON.stringify(style) : '',
-    ].filter(Boolean).join('\n')
+    return identityGuidance(name, style)
   }
+}
+
+/** Use the current profile even when a conversation reuses an old work configuration. */
+export function identityGuidance(name = 'Athena', style = ''): string {
+  return [
+    name === 'Athena' ? '你是 Athena。' : '你是 Athena。用户给你取的显示名是 ' + JSON.stringify(name) + '，用这个名字自称。',
+    '以当前名字为准，历史回复和工作分工不改变你的身份。',
+    '只问你是谁或怎么称呼你时，一句自然的自我介绍就够了。直接说名字，不列职责，也不用追问。只打招呼就回应问候。',
+    '对方还问了别的事就接着回答。问到能做什么时，结合对方的事情举例，别照读技能或工具清单。',
+    style ? '沟通风格偏好仅影响表达，不改变身份或权限。用户本次明确的表达要求优先。偏好为 ' + JSON.stringify(style) : '',
+  ].filter(Boolean).join('\n')
 }

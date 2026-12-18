@@ -8,6 +8,7 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  */
 
 import { TranslationStore } from '../translation/store.ts'
+import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '@athena/platform/session/types'
@@ -208,6 +209,7 @@ export class WorkStore {
   private readonly listeners = new Set<(event: AthenaWorkEventFrame) => void>()
   private transactionDepth = 0
   private readonly deferredEvents: AthenaWorkEventFrame[] = []
+  private readonly closing = new Map<string, ReadonlySet<string>>()
 
   /**
    * @param db - open database whose schema already exists.
@@ -628,6 +630,17 @@ export class WorkStore {
         .run(now(), row.task_id)
       this.append('execution.interrupted', { taskId: row.task_id, executionId: row.execution_id, payload: {} })
     }
+    // Previous releases kept pending work after its only chat was deleted.
+    // Reconcile only orphaned work, preserving anything taken up in another chat.
+    this.atomic(() => {
+      const stale = this.db.prepare(`SELECT task_id,session_id FROM tasks WHERE status NOT IN ('confirmed','cancelled')
+        AND session_id IN (SELECT session_id FROM athena_side_state WHERE state='deleted')`).all()
+      for (const row of stale) {
+        const id = String(row.task_id)
+        if (!survivingChat(this.db, id, String(row.session_id))) this.cancelTask(id, 'side_chat_deleted')
+      }
+      this.db.exec("DELETE FROM conversation_work_actions WHERE session_id IN (SELECT session_id FROM athena_side_state WHERE state='deleted')")
+    })
   }
 
   // --- reads ---------------------------------------------------------------
@@ -649,7 +662,7 @@ export class WorkStore {
 
   canDiscuss(sessionId: string, task: TaskRow): boolean {
     if (sessionId!==task.session_id && (this.translation.lab.pinned(sessionId) || this.translation.lab.pinned(task.session_id)))return false
-    return !this.isDeletedChat(sessionId) && this.mainFor(sessionId) === this.mainFor(task.session_id)
+    return !this.chatUnavailable(sessionId) && !this.taskClosing(task.task_id) && this.mainFor(sessionId) === this.mainFor(task.session_id)
   }
 
   tasks(sessionId?: string): TaskRow[] {
@@ -722,7 +735,9 @@ export class WorkStore {
   /** When no conversation explicitly requests a continuation, keep the prior execution destination. */
   deliverySession(task: TaskRow): string {
     const session = this.latestExecution(task.task_id)?.session_id ?? task.session_id
-    return this.isDeletedChat(session) ? this.mainFor(session) : session
+    const destination = this.isDeletedChat(session) ? survivingChat(this.db, task.task_id, session) : session
+    if (!destination || this.chatUnavailable(destination) || this.taskClosing(task.task_id)) throw new Error('athena-work: unavailable delivery chat')
+    return destination
   }
 
   runningForTask(taskId: string): ExecutionRow | undefined {
@@ -891,6 +906,7 @@ export class WorkStore {
     originUserSeq?: number | undefined
     awaitingStart?: boolean | undefined
   }): TaskRow {
+    if (this.chatUnavailable(input.sessionId)) throw new Error('athena: unavailable side chat')
     const taskId = randomUUID()
     const at = now()
     const status: AthenaTaskStatus = input.awaitingStart ? 'awaiting_start' : input.complex ? 'planning' : 'running'
@@ -905,6 +921,7 @@ export class WorkStore {
   updateTask(taskId: string, fields: Partial<Pick<TaskRow, 'title' | 'objective' | 'status' | 'plan_id' | 'plan_version' | 'goal_id'>>): void {
     const row = this.task(taskId)
     if (row === undefined) throw new Error(`athena-work: unknown task ${taskId}`)
+    if (row.status === 'cancelled' && fields.status && fields.status !== 'cancelled') throw new Error('athena-work: this task is closed')
     const next = { ...row, ...fields, updated_at: now() }
     const changed = (['title', 'objective', 'status', 'plan_id', 'plan_version', 'goal_id'] as const).some(key => next[key] !== row[key])
     this.db.prepare(`UPDATE tasks SET title = ?, objective = ?, status = ?, plan_id = ?, plan_version = ?, goal_id = ?, updated_at = ?
@@ -945,7 +962,7 @@ export class WorkStore {
     anchorTurnSeq?: number | undefined
   }): ExecutionRow {
     const task = this.task(input.taskId)
-    if (!task || !this.canDiscuss(input.sessionId, task)) throw new Error('athena: invalid execution destination')
+    if (!task || task.status === 'cancelled' || !this.canDiscuss(input.sessionId, task)) throw new Error('athena: invalid execution destination')
     if (this.runningForTask(input.taskId)) throw new Error('athena: work already running')
     const executionId = randomUUID()
     this.db.prepare(`INSERT INTO executions(execution_id, task_id, session_id, plan_id, plan_version, status, anchor_user_seq, anchor_turn_seq, started_at)
@@ -959,6 +976,7 @@ export class WorkStore {
   setExecution(executionId: string, fields: Partial<Pick<ExecutionRow, 'session_id' | 'status' | 'last_seq' | 'ended_at' | 'report_turn_seq' | 'report_json' | 'result_ref_json'>>): ExecutionRow {
     const row = this.execution(executionId)
     if (row === undefined) throw new Error(`athena-work: unknown execution ${executionId}`)
+    if (row.status === 'cancelled' && fields.status && fields.status !== 'cancelled') throw new Error('athena-work: execution was cancelled')
     if (fields.session_id && fields.session_id !== row.session_id) {
       const task = this.task(row.task_id)
       if (!task || !['paused', 'interrupted'].includes(row.status) || !this.canDiscuss(fields.session_id, task)) {
@@ -986,7 +1004,7 @@ export class WorkStore {
   ): PlanRow {
     const task = this.task(taskId)
     if (task === undefined) throw new Error(`athena-work: unknown task ${taskId}`)
-    if (sessionId && !this.canDiscuss(sessionId, task)) throw new Error('athena: invalid plan destination')
+    if (task.status === 'cancelled' || this.taskClosing(taskId) || (sessionId && !this.canDiscuss(sessionId, task))) throw new Error('athena: invalid plan destination')
     const existing = this.proposedPlan(taskId)
     if (existing !== undefined) throw new Error('athena-work: a proposed plan already waits for confirmation')
     const version = (this.plans(taskId)[0]?.version ?? 0) + 1
@@ -1017,11 +1035,12 @@ export class WorkStore {
     if (old === undefined) throw new Error('athena-work: unknown plan')
     if (old.version !== expectedVersion) throw new Error('athena-work: plan version conflict')
     if (old.status !== 'proposed') throw new Error('athena-work: only a proposed plan can be revised')
+    if (this.taskClosing(old.task_id)) throw new Error('athena: closing side chat')
     this.db.prepare("UPDATE plan_versions SET status = 'superseded' WHERE plan_id = ?").run(planId)
     const source = this.planSession(old.plan_id)
     const removed = source !== undefined && this.isDeletedChat(source)
     const next = this.createPlan(old.task_id, summary ?? old.summary, steps, removed ? undefined : old.source_user_seq ?? undefined,
-      projectScope ?? parse(old.project_scope_json ?? null), removed ? this.mainFor(source) : source)
+      projectScope ?? parse(old.project_scope_json ?? null), removed ? this.deliverySession(this.known(this.task(old.task_id), 'task')) : source)
     this.append('plan.revised', { taskId: old.task_id, planId: next.plan_id, payload: { version: next.version, from: old.version } })
     return next
   }
@@ -1031,6 +1050,7 @@ export class WorkStore {
     if (row === undefined) throw new Error('athena-work: unknown plan')
     if (row.version !== expectedVersion) throw new Error('athena-work: plan version conflict')
     if (row.status !== 'proposed') throw new Error('athena-work: plan is not awaiting confirmation')
+    if (this.taskClosing(row.task_id)) throw new Error('athena: closing side chat')
     this.db.prepare("UPDATE plan_versions SET status = 'approved', approved_at = ? WHERE plan_id = ?").run(now(), planId)
     this.updateTask(row.task_id, { status: 'running', plan_id: row.plan_id, plan_version: row.version })
     this.append('plan.approved', { taskId: row.task_id, planId, payload: { version: row.version } })
@@ -1134,6 +1154,7 @@ export class WorkStore {
   }
 
   private requirePendingResult(taskId: string, executionId: string): void {
+    if (this.taskClosing(taskId)) throw new Error('athena: closing side chat')
     const execution = this.execution(executionId)
     if (this.task(taskId)?.status !== 'awaiting_confirm' || execution?.task_id !== taskId || execution.status !== 'awaiting_confirm') {
       throw new Error('athena-work: result is no longer pending')
@@ -1145,7 +1166,8 @@ export class WorkStore {
     if (!taskId) return sessionId
     const task = this.task(taskId)
     if (!task || !this.canDiscuss(sessionId,task)) throw new Error('无法核对当前工作的要求。')
-    return this.isDeletedChat(task.session_id) ? sessionId : task.session_id
+    // An owner identifies the work's requirements, never a destination for a new message.
+    return this.isDeletedChat(task.session_id) ? this.translation.ledger.ownerOf(taskId) ?? task.session_id : task.session_id
   }
 
   /** Capture only delivery-relevant facts. Asking about progress must not invalidate a correct draft. */
@@ -1207,16 +1229,16 @@ export class WorkStore {
   }
 
   cancelTask(taskId: string, reason?: string): void {
-    this.atomic(() => {
-      if (!this.canCancelTask(taskId)) return
-      const latest = this.latestExecution(taskId)
-      if (latest !== undefined && !['confirmed', 'cancelled', 'changes_requested'].includes(latest.status)) {
-        this.setExecution(latest.execution_id, { status: 'cancelled', ended_at: now() })
-      }
-      this.updateTask(taskId, { status: 'cancelled' })
-      if (this.focusTaskId() === taskId) this.setFocus(null)
-      this.append('task.cancelled', { taskId, executionId: latest?.execution_id, payload: { reason: reason ?? '' } })
-    })
+    if (!this.inTransaction()) return this.atomic(() => this.cancelTask(taskId, reason))
+    if (!this.canCancelTask(taskId)) return
+    const latest = this.latestExecution(taskId)
+    if (latest !== undefined && !['confirmed', 'cancelled', 'changes_requested'].includes(latest.status)) {
+      this.setExecution(latest.execution_id, { status: 'cancelled', ended_at: now() })
+    }
+    this.db.prepare("UPDATE plan_versions SET status='superseded' WHERE task_id=? AND status='proposed'").run(taskId)
+    this.updateTask(taskId, { status: 'cancelled' })
+    if (this.focusTaskId() === taskId) this.setFocus(null)
+    this.append('task.cancelled', { taskId, executionId: latest?.execution_id, payload: { reason: reason ?? '' } })
   }
 
   // --- bindings ------------------------------------------------------------
@@ -1272,6 +1294,7 @@ export class WorkStore {
 
   /** Persist a work action before it can enter the Agent inbox. */
   saveConversationAction(sessionId: string, card: AthenaConversationWorkAction): void {
+    if (this.chatUnavailable(sessionId)) return
     this.atomic(() => {
       this.db.prepare(`INSERT INTO conversation_work_actions(action_id,session_id,source_request_id,task_id,status,card_json)
         VALUES (?,?,?,?,?,?) ON CONFLICT(action_id) DO UPDATE SET status=excluded.status,card_json=excluded.card_json`)
@@ -1314,8 +1337,15 @@ export class WorkStore {
     const resultCount = executions.filter(execution => execution.result_ref_json !== null).length
     const report = parse<AthenaWorkReport>(latest?.report_json ?? null)
     const group = this.group(row, report)
+    const sourceDeleted = this.isDeletedChat(row.session_id) || (latest && this.isDeletedChat(latest.session_id))
+    const survivor = sourceDeleted && group
+      ? latest && !this.isDeletedChat(latest.session_id) ? latest.session_id : survivingChat(this.db, row.task_id, '')
+      : undefined
+    const continuation = survivor && this.db.prepare('SELECT chat_id FROM athena_side_chats WHERE session_id=?').get(survivor)
     return {
       taskId: row.task_id,
+      ...(sourceDeleted ? { sourceDeleted: true } : {}),
+      ...(continuation ? { continuationSideId: String(continuation.chat_id) } : {}),
       pinned: row.pinned === 1,
       title: row.title,
       status: row.status,
@@ -1329,7 +1359,7 @@ export class WorkStore {
       nextText: this.nextText(row, steps, report, proposed),
       ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
         : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
-      ...(row.origin_user_seq === null ? {} : { originUserSeq: row.origin_user_seq }),
+      ...(sourceDeleted || row.origin_user_seq === null ? {} : { originUserSeq: row.origin_user_seq }),
       lastActivityAt: row.updated_at,
       updatedAt: row.updated_at,
       detailRevision: row.detail_revision,
@@ -1433,7 +1463,7 @@ export class WorkStore {
   detail(row: TaskRow): AthenaTaskDetail {
     const currentInstructions = this.translation.currentInstructions(row.session_id, row.task_id).map(({requestId, ...item}) => {
       const origin = this.binding(requestId)
-      return origin?.origin === 'human' && origin.session_id === row.session_id && (origin.task_id === row.task_id || origin.task_id === null) && origin.user_seq !== null
+      return !this.isDeletedChat(row.session_id) && origin?.origin === 'human' && origin.session_id === row.session_id && (origin.task_id === row.task_id || origin.task_id === null) && origin.user_seq !== null
         ? { ...item, userSeq: origin.user_seq } : item
     })
     const plans = this.plans(row.task_id)
@@ -1485,7 +1515,9 @@ export class WorkStore {
     }
     const unread = this.db.prepare(`SELECT seq FROM business_events event
       WHERE seq > (SELECT through_seq FROM athena_result_reads WHERE id=1)
-        AND ${visibleDelivery} ORDER BY seq DESC LIMIT 1`).get()
+        AND ${visibleDelivery}
+        AND NOT EXISTS (SELECT 1 FROM executions e JOIN athena_side_state s USING(session_id)
+          WHERE e.execution_id=event.execution_id AND s.state='deleted') ORDER BY seq DESC LIMIT 1`).get()
     return { groups, unreadResultSeq: Number(unread?.seq ?? 0) }
   }
 
@@ -1535,6 +1567,7 @@ export class WorkStore {
 
   /** Only public human input may name a thread. A blank composition stays out of recents. */
   nameSideChat(session: string, prompt: string): void {
+    if (this.chatUnavailable(session)) return
     const title = [...prompt.trim().replace(/\s+/gu, ' ')].slice(0, 32).join('')
     if (title !== '') this.db.prepare("UPDATE athena_side_chats SET title=CASE WHEN title='' THEN ? ELSE title END, updated_at=? WHERE session_id=?")
       .run(title, now(), session)
@@ -1549,11 +1582,33 @@ export class WorkStore {
     return this.db.prepare("SELECT 1 FROM athena_side_state WHERE session_id=? AND state='deleted'").get(sessionId) !== undefined
   }
 
+  chatUnavailable(session: string): boolean {
+    return this.closing.has(session) || this.isDeletedChat(session)
+  }
+
+  private taskClosing(taskId: string): boolean {
+    for (const ids of this.closing.values()) if (ids.has(taskId)) return true
+    return false
+  }
+
+  deletionScope(session: string) {
+    return sideDeletionScope(this.db, session)
+  }
+
+  /** Hold admission only while the host stops this session. No SQL lock spans an await. */
+  beginSideDeletion(session: string, exclusive: readonly string[]) {
+    if (this.chatUnavailable(session) || this.mainFor(session) === session) throw new Error('athena: unavailable side chat')
+    this.closing.set(session, new Set(exclusive))
+    return () => { this.closing.delete(session) }
+  }
+
   /** Retain the source relationship for work, without making removed transcripts searchable. */
-  changeSideChat(main: string, change: AthenaSideChatChange): void {
+  changeSideChat(main: string, change: AthenaSideChatChange, stopped?: { session: string; detachSchedules: () => void }): void {
     this.atomic(() => {
       const session = this.sideSession(main, change.id)
-      if (!session || this.isDeletedChat(session)) throw new Error('athena: unknown side chat')
+      if (!session || session === main || this.isDeletedChat(session)) throw new Error('athena: unknown side chat')
+      const closing = this.closing.get(session)
+      if (closing && stopped?.session !== session) throw new Error('athena: closing side chat')
       if (change.action === 'rename') {
         const title = change.title?.trim().replace(/\s+/gu, ' ')
         if (!title || title.length > 80) throw new Error('athena: invalid chat title')
@@ -1562,13 +1617,26 @@ export class WorkStore {
         this.db.prepare('DELETE FROM athena_side_state WHERE session_id=?').run(session)
       } else if (change.action === 'archive' || change.action === 'delete') {
         if (change.action === 'delete') {
-          if (this.runningExecution(session) || this.conversationActions(session, 'queued').length || this.conversationActions(session, 'running').length) {
-            throw new Error('athena: chat still has active work')
+          const scope = this.deletionScope(session)
+          if (scope.processing && !closing) throw new Error('athena: chat still has active work')
+          if (closing && scope.exclusive.some(id => !closing.has(id))) throw new Error('athena: deletion scope changed')
+          stopped?.detachSchedules()
+          for (const id of scope.exclusive) this.cancelTask(id, 'side_chat_deleted')
+          for (const id of scope.shared) {
+            const running = this.runningForTask(id)
+            if (running?.session_id === session) {
+              this.setExecution(running.execution_id, { status: 'interrupted', ended_at: now() })
+              this.updateTask(id, { status: 'interrupted' })
+              this.append('execution.interrupted', { taskId: id, executionId: running.execution_id, payload: {} })
+            } else this.bumpDetailRevision(id)
           }
+          this.db.prepare('DELETE FROM conversation_work_actions WHERE session_id=?').run(session)
+          this.db.prepare('DELETE FROM conversation_topics WHERE session_id=?').run(session)
           this.translation.lab.clear(session)
-          this.translation.ledger.removeSession(session)
+          this.translation.ledger.removeSession(session, scope.shared)
           this.db.prepare('DELETE FROM athena_summary_previews WHERE session_id=?').run(session)
-          this.db.prepare('DELETE FROM athena_intent_revisions WHERE session_id=?').run(session)
+          this.db.prepare('DELETE FROM athena_intent_revisions WHERE session_id=? AND task_id NOT IN (SELECT value FROM json_each(?))')
+            .run(session, JSON.stringify(scope.shared))
           this.db.prepare('DELETE FROM athena_report_state WHERE session_id=?').run(session)
           this.db.prepare('DELETE FROM athena_summary_receipts WHERE session_id=?').run(session)
           this.db.prepare("UPDATE athena_side_chats SET title='' WHERE session_id=?").run(session)
@@ -1602,6 +1670,7 @@ export class WorkStore {
   }
 
   conversation(sessionId: string): AthenaWorkConversationValue {
+    if (this.isDeletedChat(sessionId)) return { sessionId, sideChats: this.sideChats(sessionId), tasks: [], bindings: [], plans: [], results: [] }
     const bindings = this.sessionBindings(sessionId)
     const actions = this.conversationActions(sessionId)
     const involved = new Set([...this.discussionTasks(sessionId), ...bindings.map(b => b.task_id), ...actions.map(card => card.taskId)])
@@ -1776,7 +1845,7 @@ export class WorkStore {
         case 'task.awaiting_confirm': summary = '任务已完成，等待确认'; break
         case 'task.confirmed': summary = '已确认任务成果'; break
         case 'task.changes_requested': summary = '已提交成果修改要求'; break
-        case 'task.cancelled': summary = '已取消工作'; break
+        case 'task.cancelled': summary = payload.reason === 'side_chat_deleted' ? '旁聊已删除，工作已取消' : '已取消工作'; break
         case 'task.pinned': summary = '已置顶任务'; break
         case 'task.unpinned': summary = '已取消置顶'; break
         case 'execution.paused': summary = '已暂停任务'; break

@@ -31,6 +31,8 @@ describe('Athena app-api working directory at start', () => {
     contexts.push(ctx)
     const noop = (): (() => void) => () => undefined
     ctx.provide('typert' as never, {} as never)
+    ctx.provide('systemPrompt' as never, { section: noop, getSectionOrder: () => 0 } as never)
+    ctx.provide('userQuestions' as never, {} as never)
     ctx.provide('sessions' as never, { registerMessageProjection: noop } as never)
     ctx.provide('storageDomain' as never, {
       open: async () => ({
@@ -86,6 +88,32 @@ describe('Athena app-api working directory at start', () => {
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
     await rm(base, { recursive: true, force: true })
+  })
+
+  it('deletes a side chat through the host and lets an outdated quick panel refresh without reopening the transcript', async () => {
+    const api = await start({ workingDirectory: join(base, 'work') })
+    const main = await api.currentConversation({})
+    stat.mockResolvedValue({})
+    const id = 'f46ab2c1-90fd-433c-9737-ae5494f70419'
+    const side = await api.currentConversation({ sideChatId: id })
+    const db = await openWorkDatabase(join(base, 'dsh-home', 'storages', 'athena-work.sqlite'))
+    let taskId: string
+    try {
+      const store = new WorkStore(db)
+      store.nameSideChat(side.sessionId, '旁聊')
+      taskId = store.createTask({ title: '报告', objective: '完成草稿', sessionId: side.sessionId, complex: false }).task_id
+      const { execution_id } = store.startExecution({ taskId, sessionId: side.sessionId })
+      store.finalizeResult(execution_id, { messageSeq: 8, report: { status: 'done', summary: '待验收' } })
+    } finally { db.close() }
+    expect(api.workToday().groups.needsYou).toHaveLength(1)
+    const preview = await api.sideChatChange({ action: 'previewDelete', id })
+    expect(preview.impact).toMatchObject({ pending: 1, reports: 1 })
+    expect(await api.sideChatChange({ action: 'delete', id, revision: preview.impact!.revision })).toEqual({ changed: true })
+    expect(api.workToday()).toMatchObject({ groups: { needsYou: [], active: [] }, unreadResultSeq: 0 })
+    expect(await api.workConversationGet({ sessionId: side.sessionId })).toMatchObject({ tasks: [], results: [], bindings: [] })
+    expect(api.taskGet({ taskId })).toMatchObject({ sourceDeleted: true, status: 'cancelled', results: [{ report: { summary: '待验收' } }] })
+    await expect(api.currentConversation({ sideChatId: id })).rejects.toThrow()
+    expect(await api.currentConversation({})).toEqual(main)
   })
 
   it('rotates a rejected legacy seed only once, even with concurrent opens and a stale resume id', async () => {

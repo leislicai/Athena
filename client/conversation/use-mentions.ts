@@ -1,3 +1,4 @@
+import { isAthena } from '../state/assistants/presentation.ts'
 import { useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import type { ComposerProps } from './composer.tsx'
 
@@ -10,7 +11,7 @@ export function useMentions(input: RefObject<HTMLTextAreaElement | null>, props:
   const [mention, set] = useState<Mention | null>(null)
   const composing = useRef(false)
   const listId = useId()
-  const options = mention && !state.running ? assistants.filter(a => a.state === 'active' &&
+  const options = mention && !state.running ? assistants.filter(a => !isAthena(a) && a.state === 'active' &&
     (a.name + ' ' + t(`assistant.category.${a.category}`)).toLowerCase().includes(mention.query.toLowerCase())) : []
   const index = mention && mention.index < options.length ? mention.index : 0
   function track(el: HTMLTextAreaElement) {

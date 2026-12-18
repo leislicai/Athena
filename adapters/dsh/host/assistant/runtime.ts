@@ -18,9 +18,9 @@ import type { AthenaAssistantConfig, AthenaAssistantOptionsValue,
 import type { AthenaAssistantRequestBindingSnapshot } from '../../../../contracts/types.ts'
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import { isWorkSource } from '../work/message.ts'
-import { submitName } from '../../../../contracts/visibility.ts'
 import { isTemporaryContextEvent } from './message.ts'
 import { routeCategory } from '../../../../service/assistant/routing.ts'
+import { identityGuidance as defaultIdentityGuidance } from '../../../../service/assistant/identity.ts'
 import { BUILTIN_SKILLS } from '../../../../service/assistant/builtins.ts'
 import { CapabilityStore } from '../../../../service/assistant/capabilities.ts'
 import type { AthenaCapabilitiesValue, AthenaSkillDetail, AthenaSkillsValue, AthenaToolsValue } from '../../../../contracts/types.ts'
@@ -30,7 +30,7 @@ interface ToolProfile { readonly key: string; readonly name: string; readonly de
 const GENERAL_CAPABILITY_TOOLS = ['read', 'glob', 'grep', 'bash', 'write', 'edit', 'apply_patch', 'read_image',
   'load_workspace_dependencies', 'athena_schedule', 'athena_memory_suggest', 'athena_memory_remember_explicit'] as const
 const TOOL_PROFILES: readonly ToolProfile[] = [
-  { key: 'general', name: '通用工作', description: '管理任务、阅读资料并处理工作文件', capabilities: ['任务管理', '计划与进度', '资料读取', '办公文件处理', '个人记忆'], tools: [...GENERAL_CAPABILITY_TOOLS] },
+  { key: 'general', name: '日常工作', description: '管理任务、阅读资料并处理工作文件', capabilities: ['任务管理', '计划与进度', '资料读取', '办公文件处理', '个人记忆'], tools: [...GENERAL_CAPABILITY_TOOLS] },
   { key: 'requirements-analysis', name: '需求分析', description: '按需求分析流程阅读资料、形成阶段材料和成果', capabilities: ['任务管理', '计划与进度', '资料读取', '办公文件处理', '个人记忆', '阶段过程材料', '成果登记'], tools: [...GENERAL_CAPABILITY_TOOLS] },
 ]
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex')
@@ -41,7 +41,7 @@ export class AssistantRuntime {
     private readonly ctx: Context, private readonly assistants: AssistantStore, private readonly work: WorkStore,
     private readonly capabilities?: CapabilityStore,
     private readonly directoryRoot: () => string = () => ctx.workingDirectory.defaultDirectory,
-    private readonly identityGuidance: () => string = () => '',
+    private readonly identityGuidance: () => string = defaultIdentityGuidance,
   ) {}
 
   /** Read session-scoped skill options, tool profiles, and category defaults. */
@@ -86,8 +86,7 @@ export class AssistantRuntime {
   async toolsCatalog(sessionId?: SessionId): Promise<AthenaToolsValue> {
     const view = await this.directoryView(sessionId)
     try {
-      // The comparison's internal reply channel is not a configurable user tool.
-      const active = this.ctx.tools.definitions(view.scope).filter(tool => tool.name !== submitName).map(tool => ({
+      const active = this.ctx.tools.definitions(view.scope).map(tool => ({
         name: tool.name, description: tool.description,
         inputSchema: JSON.stringify(tool.parameters, null, 2), outputSchema: JSON.stringify(tool.output.schema, null, 2),
         enabled: this.isSystemTool(tool.name) || (this.capabilities?.enabled('tool', tool.name) ?? true),
@@ -345,15 +344,19 @@ function restoreModelSelection(selection: ResolvedAssistantBinding['modelSelecti
     ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(selection.reasoningEffort) }) }
 }
 
-function assistantContext(version: ReturnType<AssistantStore['version']>, binding: ResolvedAssistantBinding, requestId: string, toolNotes: readonly string[] = [], identity = '') {
+function assistantContext(version: ReturnType<AssistantStore['version']>, binding: ResolvedAssistantBinding, requestId: string, toolNotes: readonly string[], identity: string) {
   const config = version
   const skillHashes = binding.skills.map(({ name, contentSha256 }) => ({ name, contentSha256 }))
+  // Old pins retain their skills and permissions, never the retired default persona.
+  const everyday = version.createdBy === 'builtin' && version.category === 'general'
   const sections = [
-    `助手：${config.name}（v${String(version.version)}）`,
-    config.description,
-    config.role,
-    config.instructions,
     identity,
+    ...(everyday ? [] : [
+      '以下是本轮工作方法，仅用于处理任务，不改变你的名字或对话身份。',
+      config.description === config.instructions ? '' : config.description,
+      config.role === config.name ? '' : config.role,
+    ]),
+    config.instructions,
     ...(config.inputRequirements.length === 0 ? [] : [`输入要求：${config.inputRequirements.join('；')}`]),
     ...(config.deliverableRequirements.length === 0 ? [] : [`成果要求：${config.deliverableRequirements.join('；')}`]),
     '根据任务与技能说明选择合适的可用工具，自行决定调用顺序。技能说明用于指导工作方法，工具使用遵循本次可用工具清单。',

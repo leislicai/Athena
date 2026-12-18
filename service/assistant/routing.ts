@@ -1,7 +1,7 @@
 import type { AthenaAssistantCategory } from '../../contracts/types.ts'
 
 // Only explicit task signals in the current human prompt. Ambiguous, negative or
-// unrelated requests stay with the general assistant. No documents or history.
+// unrelated requests stay with Athena. No documents or history.
 const intents: readonly [AthenaAssistantCategory, RegExp][] = [
   ['customer-visit', /(?:整理|总结|生成|写|梳理|汇总|提炼|复盘).{0,20}(?:拜访|走访|访谈|客户交流)|(?:拜访|走访|访谈)(?:纪要|记录|总结)|(?:visit|interview) (?:notes|summary)/iu],
   ['requirements-analysis', /(?:拆解|提炼|分析|梳理|整理|归纳|汇总|写).{0,16}需求|需求(?:分析|文档|清单|规格说明)|\b(?:prd|requirements analysis)\b/iu],

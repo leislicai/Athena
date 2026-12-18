@@ -22,7 +22,9 @@ export function useQuickActions({
     setEnterError(false)
     setEntering(next.taskId)
     try {
-      if (await onEnterWork(next.taskId)) setRoute({ kind: 'chat', task: next })
+      const entered = await onEnterWork(next.taskId)
+      if (typeof entered === 'object') showDetail(entered)
+      else if (entered) setRoute({ kind: 'chat', task: next })
       else setEnterError(true)
     } catch {
       setEnterError(true)

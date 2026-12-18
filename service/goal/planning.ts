@@ -62,7 +62,7 @@ export class GoalPlanning {
       '以下是本轮选定的业务材料与工作结果，结合目标分析它们的含义。',
       ...documents, '关联工作与处理结果', ...outcomes,
       previous === undefined ? '本轮为首次目标分析。' : `上轮分析\n${JSON.stringify(previous)}`,
-      '可选助手与职责', ...BUILTIN_ASSISTANTS.map(assistant => `${assistant.name}：${assistant.description}`),
+      '日常工作由 Athena 直接处理。可选的专业助手与职责', ...BUILTIN_ASSISTANTS.filter(assistant => assistant.category !== 'general').map(assistant => `${assistant.name}：${assistant.description}`),
       '可参考的专业方法', ...BUILTIN_SKILLS.map(skill => `${skill.name}\n${skill.content}`),
     ].join('\n\n') }
   }

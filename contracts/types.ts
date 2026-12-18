@@ -453,6 +453,10 @@ export interface AthenaExecutionValue {
 /** Task row for lists and the focus snapshot. */
 export interface AthenaTaskSummary {
   readonly taskId: string
+  /** Historical source is gone. Never resolve its message numbers in another chat. */
+  readonly sourceDeleted?: boolean
+  /** A surviving side chat that has independently taken on this work. */
+  readonly continuationSideId?: string
   readonly pinned: boolean
   readonly title: string
   readonly status: AthenaTaskStatus
@@ -1083,11 +1087,30 @@ export interface AthenaConversationWorkAction {
   readonly outcomes?: readonly { readonly fileId: string; readonly versionId: string; readonly name: string }[]
 }
 
-/** Index of all task/plan/result cards of the continuous conversation. */
+/** Counts are computed by the host, and bound to the exact scope reviewed by the user. */
+export interface AthenaSideDeleteImpact {
+  readonly revision: string
+  readonly active: number
+  readonly pending: number
+  readonly shared: number
+  readonly files: number
+  readonly reports: number
+  readonly processing: boolean
+  readonly pauseSchedules: number
+  readonly keepSchedules: number
+}
+
+export interface AthenaSideChatChangeValue {
+  readonly changed: boolean
+  readonly impact?: AthenaSideDeleteImpact
+  readonly reason?: 'changed' | 'busy' | 'stop_failed'
+}
+
 export type AthenaSideChatChange = {
   readonly id: string
-  readonly action: 'rename' | 'archive' | 'restore' | 'delete'
+  readonly action: 'rename' | 'archive' | 'restore' | 'previewDelete' | 'delete'
   readonly title?: string
+  readonly revision?: string
 }
 
 export interface AthenaSideChat {

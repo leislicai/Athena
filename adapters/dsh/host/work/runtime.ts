@@ -166,6 +166,7 @@ export class WorkRuntime {
   }
 
   guardIntent(sessionId: string, name: string, args: unknown): string | undefined {
+    if (this.store.chatUnavailable(sessionId)) return '该旁聊正在关闭，无法继续执行。'
     if(name!=='ask_user_question' && this.store.translation.lab.pinned(sessionId))
       return '对照旁聊只使用本对话及随消息选择的资料，不能调用其他工具。'
     if (this.isGoalTurn(sessionId) || this.isScheduledTurn(sessionId)) return
@@ -328,7 +329,7 @@ export class WorkRuntime {
   }
 
   private recover(agent: Agent): void {
-    if (agent.session.header.origin === 'subagent') return
+    if (agent.session.header.origin === 'subagent' || this.store.chatUnavailable(agent.session.id)) return
     this.store.recoverFinalizedReportArtifactLinks(agent.session.id)
     // Replay only authenticated messages without a committed input result. No tool is invoked.
     for (const event of agent.session.snapshotEvents()) {
@@ -350,6 +351,7 @@ export class WorkRuntime {
   }
 
   private track(sessionId: string, event: { type: string; seq: number; data?: unknown }): void {
+    if (this.store.isDeletedChat(sessionId)) return
     if (event.type === 'turn/end') {
       const reason = (event.data as { reason?: { kind?: string } } | undefined)?.reason
       this.translations.finish(sessionId, reason?.kind === 'completed')
@@ -498,7 +500,9 @@ export class WorkRuntime {
     },
     next: () => Promise<PreStepDecision>,
   ): Promise<PreStepDecision> {
+    if (this.store.chatUnavailable(payload.agent.session.id)) return { kind: 'reject' }
     const decision = await next()
+    if (this.store.chatUnavailable(payload.agent.session.id)) return { kind: 'reject' }
     if (decision.kind === 'reject' || payload.signal.aborted) return decision
     if (payload.agent.session.header.origin === 'subagent') return decision
     const sessionId = payload.agent.session.id

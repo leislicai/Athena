@@ -24,13 +24,13 @@ export function renderQuickFooter({
       <button type="button" className={css.secondaryButton} onClick={feed.onAllWork}>{t('quick.allWork')}</button>
     </footer> : route.kind === 'detail' ? <footer className={css.detailFoot}>
       <button type="button" className={css.secondaryButton} disabled={entering !== null} onClick={() => onOpenInWorkspace(route.task.taskId, false)}>{t('quick.expand')}</button>
-      {task !== undefined && (nextAction(task) === 'materials' || nextAction(task) === 'resume') ?
+      {!closed && task !== undefined && (nextAction(task) === 'materials' || nextAction(task) === 'resume') ?
         <button type="button" className={css.primary} disabled={work.busy || supplementing} onClick={() => primaryAction(task)}>{t(primaryLabel(task))}</button> : null}
-      {task?.group === 'needs_materials' ? <button type="button" className={css.secondaryButton} disabled={work.busy || supplementing}
+      {!closed && task?.group === 'needs_materials' ? <button type="button" className={css.secondaryButton} disabled={work.busy || supplementing}
         onClick={() => onResume(task.taskId)}>{t('work.action.resume')}</button> : null}
-      <button type="button" className={css.primary} disabled={closed || entering !== null || state.sending || supplementing} onClick={() => { void enterWork(route.task) }}>
+      {!closed && <button type="button" className={css.primary} disabled={entering !== null || state.sending || supplementing} onClick={() => { void enterWork(route.task) }}>
         {t(entering !== null ? 'quick.entering' : 'quick.enter')}<Icon name="next" />
-      </button>
+      </button>}
     </footer> : isConversation && !closed && draftId !== undefined ? <div className={css.composerArea}>
       {above ? <button type="button" className={css.secondaryButton} onClick={() => {
         stickToLatest.current = true

@@ -126,13 +126,20 @@ export function AthenaRoot({
             const id = 'side:' + change.id
             const removed = change.action === 'archive' || change.action === 'delete'
             if (removed && ((topic === id && state.sending) || (other.id === id && other.state.sending))) throw new Error('chat busy')
-            await conversation.changeSideChat(change)
+            const result = await conversation.changeSideChat(change)
+            if (!result.changed) return result
             if (removed) {
               if (topic === id) visitTopic(null)
               if (other.id === id) { setSideBySide(false); other.choose(null) }
-              if (change.action === 'delete') { drafts.delete(id); positions.delete(id); other.positions.delete(id) }
+              if (change.action === 'delete') {
+                drafts.delete(id)
+                positions.delete(id)
+                other.positions.delete(id)
+                if (shortcut.chat.getSnapshot().sideChatId === change.id) shortcut.chat.useSession(null)
+              }
             }
             await work.refresh()
+            return result
           }}
           messages={projected.messages}
           searchSessions={conversation.searchSessions}

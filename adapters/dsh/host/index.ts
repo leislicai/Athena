@@ -41,6 +41,7 @@ import { openWorkDatabase } from '../../../service/work/schema.ts'
 import { artifactValue, WorkStore } from '../../../service/work/store.ts'
 import { SchedulePlans } from '../../../service/work/schedule-plans.ts'
 import { ScheduleManager } from './work/schedule-manager.ts'
+import { deleteSideChat } from './work/side-chat.ts'
 import { installScheduleDelivery } from './work/schedule-delivery.ts'
 import { ScheduleNotices } from '../../../service/work/schedule-notices.ts'
 import { summaryReview } from './translation/preview-api.ts'
@@ -94,7 +95,7 @@ import type {
   AthenaTaskSelectRequest,
   AthenaWorkActionResult,
   AthenaWorkConversationRequest,
-  AthenaSideChatChange, AthenaSummaryReviewRequest, AthenaSummaryReviewValue,
+  AthenaSideChatChange, AthenaSideChatChangeValue, AthenaSummaryReviewRequest, AthenaSummaryReviewValue,
   AthenaWorkConversationValue,
   AthenaWorkEventsRequest,
   AthenaWorkFocusValue,
@@ -1102,7 +1103,7 @@ export class AthenaAppApi extends TypertRemoteService {
   ): Promise<SessionPromptValue> {
     signal.throwIfAborted()
     if (!request.text.trim()) throw new Error('athena-library: resource sends require user text')
-    if (this.work().isDeletedChat(request.sessionId)) throw new Error('athena: deleted side chat')
+    if (this.work().chatUnavailable(request.sessionId)) throw new Error('athena: deleted side chat')
     const discussion = request.discussionTaskId
     if (discussion !== null && discussion !== undefined && !this.work().canDiscuss(request.sessionId, this.taskOrThrow(discussion))) {
       throw new Error('athena-work: discussion belongs to a different conversation')
@@ -1379,13 +1380,18 @@ export class AthenaAppApi extends TypertRemoteService {
 
   /** Update one side chat under the current desktop identity. The main chat has no side key. */
   @Remote('sideChatChange')
-  async sideChatChange(request: AthenaSideChatChange): Promise<{ changed: boolean }> {
+  async sideChatChange(request: AthenaSideChatChange): Promise<AthenaSideChatChangeValue> {
     const main = await this.conversationSession()
     const session = this.work().sideSession(main, request.id)
     if (!session) throw new Error('athena: unknown side chat')
-    if (request.action === 'delete') {
-      const activity = await this.ctx.waterfall('workspace/session-activity', { sessionId: brandString<SessionId>(session) }, () => Promise.resolve([]))
-      if (activity.length > 0) return { changed: false }
+    if (request.action === 'delete' || request.action === 'previewDelete') {
+      const sessionId = brandString<SessionId>(session)
+      return deleteSideChat(this.work(), main, request, {
+        currentMain: () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId,
+        activity: () => this.ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([])),
+        stop: async () => { await this.ctx.parallel('workspace/session-stop', { sessionId }) },
+        schedules: this.scheduleManager
+      })
     }
     this.work().changeSideChat(main, request)
     return { changed: true }
@@ -1457,7 +1463,10 @@ export class AthenaAppApi extends TypertRemoteService {
   @Remote('workConversationGet')
   async workConversationGet(request: AthenaWorkConversationRequest): Promise<AthenaWorkConversationValue> {
     const sessionId = request.sessionId ?? await this.conversationSession()
-    if (this.work().isDeletedChat(sessionId)) throw new Error('athena: deleted side chat')
+    // A panel may still be subscribed while its side chat disappears. Never return its old bindings.
+    if (this.work().isDeletedChat(sessionId) && this.work().mainFor(sessionId) !== this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId) {
+      throw new Error('athena: unknown side chat')
+    }
     return this.work().conversation(sessionId)
   }
 
@@ -1901,7 +1910,7 @@ export class AthenaAppApi extends TypertRemoteService {
       const main = await this.resolveConversation({})
       const existing = this.work().sideSession(main, id)
       if (existing !== undefined) {
-        if (this.work().isDeletedChat(existing)) throw new Error('athena: deleted side chat')
+        if (this.work().chatUnavailable(existing)) throw new Error('athena: deleted side chat')
         const session = brandString<SessionId>(existing)
         if (!await this.isStoredSession(session)) throw new Error('athena: missing side chat session')
         return session

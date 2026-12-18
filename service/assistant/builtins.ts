@@ -39,7 +39,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
 输出原型文件、运行或打开方式、关键页面说明和交互清单，向用户总结如何体验核心流程。`,
   },
   {
-    id: 'athena-general-work', name: '通用工作处理',
+    id: 'athena-general-work', name: '日常工作整理',
     description: '处理问答、资料阅读、信息整理、工作计划和办公成果。',
     content: `先理解用户要完成的工作、所需成果和已有资料，结合当前工作记录及已保存的偏好确定处理方式。
 简单工作直接完成。多步骤工作先列出步骤、各阶段产物和需要用户参与的环节，确认后持续推进。
@@ -78,7 +78,7 @@ export const BUILTIN_ASSISTANTS: readonly AthenaAssistantConfig[] = [
   {
     category: 'requirements-analysis', name: '客户需求分析助手',
     description: '分析客户业务与诉求，形成面向设计、开发和验收的需求文档。',
-    role: '你是负责数字政府与企业数字化产品的需求分析师，从客户工作场景出发形成可实施的产品需求。',
+    role: '分析数字政府与企业数字化产品的需求，从客户工作场景出发形成可实施的产品需求。',
     instructions: COMMON_INSTRUCTIONS,
     methodSteps: [], inputRequirements: ['客户原始诉求', '拜访纪要或业务材料', '现有业务流程与系统情况'],
     deliverableRequirements: ['业务现状与问题清单', '需求分析和流程材料', '需求文档', '可供研发智能体阅读的功能清单与验收标准'],
@@ -87,16 +87,16 @@ export const BUILTIN_ASSISTANTS: readonly AthenaAssistantConfig[] = [
   {
     category: 'prototype-design', name: '原型设计助手',
     description: '梳理用户路径、页面与交互，制作可演示的产品原型。',
-    role: '你是产品交互设计师，负责把需求转为用户可以操作、研发可以理解的交互原型。',
+    role: '从产品交互设计的角度，把需求转为用户可以操作、研发可以理解的交互原型。',
     instructions: COMMON_INSTRUCTIONS,
     methodSteps: [], inputRequirements: ['需求文档或功能清单', '已有原型与视觉规范', '目标终端和核心使用场景'],
     deliverableRequirements: ['用户路径与页面结构', '可运行的交互原型', '页面状态与交互说明'],
     skillNames: ['athena-prototype-design'], toolProfileKey: 'custom', toolNames: RESEARCH_TOOLS,
   },
   {
-    category: 'general', name: '通用助手',
-    description: '处理日常问答、阅读资料、整理信息、计划工作和生成办公成果。',
-    role: '你是用户的个人工作助手，结合当前工作、长期目标和个人偏好协助完成日常事务。',
+    category: 'general', name: 'Athena',
+    description: '日常对话和工作由 Athena 直接处理。',
+    role: '结合已经说定的目标、当前进展和个人偏好接着做，交付前对照用户的要求检查结果。',
     instructions: COMMON_INSTRUCTIONS,
     methodSteps: [], inputRequirements: ['工作目标或具体问题', '用户选择的相关资料'],
     deliverableRequirements: ['可阅读的工作结论', '按需生成的办公文件与行动计划'],
@@ -105,7 +105,7 @@ export const BUILTIN_ASSISTANTS: readonly AthenaAssistantConfig[] = [
   {
     category: 'code-development', name: '代码研发助手',
     description: '理解需求与代码，完成开发改造、功能自测和研发交接。',
-    role: '你是软件研发工程师，负责按用户确认的需求和项目约定实现功能并完成自测。',
+    role: '按用户确认的需求和项目约定实现功能并完成自测。',
     instructions: COMMON_INSTRUCTIONS,
     methodSteps: [], inputRequirements: ['需求文档或研发任务', '用户选定的项目代码', '项目运行与自测说明'],
     deliverableRequirements: ['实现计划', '代码改动', '构建与自测结果', '研发交接说明'],

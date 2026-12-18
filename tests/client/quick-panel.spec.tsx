@@ -344,3 +344,29 @@ it('acknowledges only loaded results and opens their pinned file separately from
   fireEvent.click(view.getByText(/工作详情/))
   expect(feed.onOpenTask).toHaveBeenCalledWith('report', 'delivery')
 })
+
+it('retires a deleted side chat from pending and keeps an already open result read-only', async () => {
+  const { props, onReadDetail } = fixture()
+  const task = { ...running, status: 'awaiting_confirm' as const, group: 'needs_you' as const }
+  const result = await onReadDetail()
+  const closed = { ...result.task, status: 'cancelled' as const, detailRevision: 3, sourceDeleted: true }
+  let removed = false
+  const read: QuickPanelProps['onReadDetail'] = async () => ({ ...result, task: removed ? closed : { ...result.task, ...task } })
+  const work = { ...props.work, index: null, today: { needsYou: [task], active: [], needsResume: [], needsMaterials: [] } }
+  const view = render(<QuickPanel {...props} work={work} onReadDetail={read} />)
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
+  fireEvent.click(view.getByRole('button', { name: /查看并确认：试点汇报/ }))
+  expect(await view.findByText('确认成果')).toBeTruthy()
+  removed = true
+  view.rerender(<QuickPanel {...props} work={{ ...work, today: { ...work.today, needsYou: [] } }} onReadDetail={read} />)
+  expect(await view.findByText(zh['topics.workClosed'])).toBeTruthy()
+  expect(await view.findByText('试点汇报初稿已完成')).toBeTruthy()
+  expect(view.queryByText('确认成果')).toBeNull()
+  expect(view.queryByText('进入工作')).toBeNull()
+  expect(view.queryByRole('alert')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '返回工作列表' }))
+  expect(view.getByText(zh['quick.noPending'])).toBeTruthy()
+  expect(view.queryByText('试点汇报')).toBeNull()
+  expect(props.onEnterWork).not.toHaveBeenCalled()
+  expect(props.onConfirmResult).not.toHaveBeenCalled()
+})

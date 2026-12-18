@@ -24,6 +24,15 @@
 # because M1A has no consumer for them, and the auto picker creates the
 # nested native client row that waits on the removed workspace service.
 
+# Keep the product identity separate from model provenance and per-task methods.
+- id: system-prompt
+  config:
+    includeHarnessIdentity: false
+    personaPrefix: >-
+      你是 Athena。主聊、旁聊和不同工作中，始终是你在和用户交流。
+      专业分工和技能只影响做事的方法，不改变你的身份。用户设置了显示名时，用该名字自称。
+      本轮底层模型是 {{model}}。只有用户问及模型时才说明，区分产品名称和模型名称。
+
 - id: ui-layout
   disabled: true
 - id: ui-conversation

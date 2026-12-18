@@ -124,8 +124,11 @@ export function useWorkspaceNavigation({
   const sides = workState.sideChats ?? []
   const sideIdFor = useCallback((taskId: string): string | null => {
     const side = sides.find(chat => chat.tasks.some(task => task.taskId === taskId))
-    return side === undefined ? null : 'side:' + side.id
-  }, [sides])
+    if (side) return 'side:' + side.id
+    const today = work.getSnapshot().today
+    const retained = today && Object.values(today).flat().find(task => task.taskId === taskId)?.continuationSideId
+    return retained ? 'side:' + retained : null
+  }, [sides, work])
   const sideTitles = sides.map(chat => ({ id: 'side:' + chat.id, sessionId: chat.sessionId, editTitle:chat.title, title: chat.labGroup ? '[' + (chat.labLegacy?'v1 · ':'') + labModeName(t,chat.labGroup) + ' · ' + chat.labInput + '] ' + chat.title : chat.title, archived: !!chat.archived }))
   const activeTitle = [...sideTitles, ...titles].find(row => row.id === topic)?.title
   const topicWorkId = topic?.startsWith('side:') ? workState.index?.tasks.find(task =>

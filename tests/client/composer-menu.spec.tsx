@@ -6,8 +6,8 @@ import { Composer, type ComposerProps } from '../../client/conversation/composer
 import { zh } from '../../client/locales.ts'
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
-const general={assistantId:'gen',name:'通用助手',category:'general',state:'active',headVersionId:'g2',headVersion:2,createdAt:'',updatedAt:''} as const
-const all=[general,{...general,assistantId:'design',headVersionId:'d1',name:'设计师',category:'prototype-design'},
+const general={assistantId:'gen',origin:'default',name:'通用助手',category:'general',state:'active',headVersionId:'g2',headVersion:2,createdAt:'',updatedAt:''} as const
+const all=[general,{...general,assistantId:'mine',origin:'personal',name:'我的日常整理'},{...general,assistantId:'design',headVersionId:'d1',name:'设计师',category:'prototype-design'},
   {...general,name:'隐藏',assistantId:'disabled',state:'disabled'}] as const
 function setup() {
   const send=vi.fn(async()=>true)
@@ -63,6 +63,8 @@ it('does not capture email or IME Enter, handles arrows and sends only the clean
   expect(screen.queryByRole('listbox')).toBeNull()
   fireEvent.change(input,{target:{value:'做个页面 @'}})
   expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(screen.queryByText('通用助手')).toBeNull()
+  expect(screen.getByText('我的日常整理')).toBeTruthy()
   fireEvent.keyDown(input,{key:'Enter',keyCode:229})
   expect(screen.getByRole('listbox')).toBeTruthy()
   fireEvent.keyDown(input,{key:'ArrowDown'})
@@ -129,6 +131,9 @@ it('presents only active assistants in work details, including a reversible auto
     onSetAssistantSelection={choose}/>)
   fireEvent.click(screen.getByText('选择助手'))
   expect(screen.queryByText('隐藏')).toBeNull()
+  expect(screen.queryByText('通用助手')).toBeNull()
+  expect(screen.getByText('Athena')).toBeTruthy()
+  expect(screen.queryByRole('button',{name:/^Athena/})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'由 Athena 安排'}))
   expect(choose).toHaveBeenCalledWith(null)
   fireEvent.click(screen.getByText('选择助手'))

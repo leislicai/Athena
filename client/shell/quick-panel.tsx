@@ -27,7 +27,7 @@ export function QuickPanel({
   onReadDetail, onEnterWork, onNewWork, onNewRequest, onRefresh, onOpenInWorkspace, onOpenFile
 }: QuickPanelProps) {
   const {
-    taskId, setLoadError, setDetail, detailRevision, retry, route, task, currentDetail, setPlanError,
+    taskId, setLoadError, setDetail, detailRevision, leftOpenList, retry, route, task, currentDetail, setPlanError,
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,
@@ -36,7 +36,7 @@ export function QuickPanel({
     enterError
   } = useQuickRoute({ work, state })
   const { rememberListPosition, showDetail, tail, pendingPlanVersion } = useQuickDetail({
-    taskId, setLoadError, onReadDetail, setDetail, detailRevision, work, retry, route, task,
+    taskId, setLoadError, onReadDetail, setDetail, detailRevision, leftOpenList, work, retry, route, task,
     currentDetail, setPlanError, onReadPlan, setPlan, earliestSeq, state, conversation, isNew,
     newTaskId, newSubmitting, setRoute, scroll, listPosition, isConversation, stickToLatest, setAbove,
     heading, workingHere, messages, pending, setEnterError
@@ -112,7 +112,7 @@ export function QuickPanel({
         setAbove, scroll, busyElsewhere, isNew, conversation, selected, sendNewWork, taskId, workingHere,
         newSubmitting, draft, onDraftChange, newRequests, assistants, onAddResources, ...library ? { library } : {}
       })}
-      {editing === null ? null : <PlanEditor key={editing.planId} t={t} plan={editing} busy={work.busy} onCancel={() => setEditing(null)}
+      {editing === null || closed ? null : <PlanEditor key={editing.planId} t={t} plan={editing} busy={work.busy} onCancel={() => setEditing(null)}
         onSubmit={(steps, summary) => { void onRevise(editing, steps, summary).then(() => setEditing(null)) }} />}
     </section></QuickGroups>
   )

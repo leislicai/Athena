@@ -4,15 +4,21 @@ import { type QuickPanelProps } from './quick-panel-types.tsx'
 import type { useQuickRoute } from './use-quick-route.tsx'
 
 type Inputs = Pick<QuickPanelProps, 'onReadDetail' | 'work' | 'onReadPlan' | 'state' | 'conversation' | 'pending'>
-  & Pick<ReturnType<typeof useQuickRoute>, 'taskId' | 'setLoadError' | 'setDetail' | 'detailRevision' | 'retry' | 'route' | 'task' | 'currentDetail' | 'setPlanError' | 'setPlan' | 'earliestSeq' | 'isNew' | 'newTaskId' | 'newSubmitting' | 'setRoute' | 'scroll' | 'listPosition' | 'isConversation' | 'stickToLatest' | 'setAbove' | 'heading' | 'workingHere' | 'messages' | 'setEnterError'>
+  & Pick<ReturnType<typeof useQuickRoute>, 'taskId' | 'setLoadError' | 'setDetail' | 'detailRevision' | 'leftOpenList' | 'retry' | 'route' | 'task' | 'currentDetail' | 'setPlanError' | 'setPlan' | 'earliestSeq' | 'isNew' | 'newTaskId' | 'newSubmitting' | 'setRoute' | 'scroll' | 'listPosition' | 'isConversation' | 'stickToLatest' | 'setAbove' | 'heading' | 'workingHere' | 'messages' | 'setEnterError'>
 
 /** use quick detail. */
 export function useQuickDetail({
-  taskId, setLoadError, onReadDetail, setDetail, detailRevision, work, retry, route, task,
+  taskId, setLoadError, onReadDetail, setDetail, detailRevision, leftOpenList, work, retry, route, task,
   currentDetail, setPlanError, onReadPlan, setPlan, earliestSeq, state, conversation, isNew,
   newTaskId, newSubmitting, setRoute, scroll, listPosition, isConversation, stickToLatest, setAbove,
   heading, workingHere, messages, pending, setEnterError
 }: Inputs) {
+  useEffect(() => {
+    if (route.kind === 'chat' && task?.sourceDeleted && task.status === 'cancelled') {
+      setRoute({ kind: 'detail', task })
+    }
+  }, [route.kind, task, setRoute])
+
   useEffect(() => {
     if (taskId === undefined) return
     let current = true
@@ -23,9 +29,9 @@ export function useQuickDetail({
       setLoadError(value === undefined)
     }, () => { if (current) setLoadError(true) })
     return () => { current = false }
-  }, [taskId, detailRevision, work.artifactRevision, retry, onReadDetail])
+  }, [taskId, detailRevision, leftOpenList, work.artifactRevision, retry, onReadDetail])
 
-  const pendingPlanVersion = route.kind === 'detail' && task?.status === 'plan_pending'
+  const pendingPlanVersion = !leftOpenList && route.kind === 'detail' && task?.status === 'plan_pending'
     ? task.pendingPlanVersion ?? currentDetail?.task.plan?.version : undefined
 
   useEffect(() => {

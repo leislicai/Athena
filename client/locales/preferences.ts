@@ -20,7 +20,7 @@ export const zh = {
   'prefs.noRoot':'暂时无法读取工作目录。','prefs.loadingRoot':'正在读取工作目录…',
   'prefs.addMemory':'添加记忆','prefs.memoryPrompt':'例如，汇报时先给结论，再列出依据。',
   'prefs.sources':'工具连接',
-  'prefs.assistantHint':'日常工作由 Athena 安排。输入 @ 可为本次请求指定助手。',
+  'prefs.assistantHint':'日常工作由 Athena 直接处理。输入 @ 可为本次请求指定助手。',
   'prefs.toolsHint':'查看工具用途和可用状态。具体助手能调用哪些工具，在助手设置中选择。',
   'prefs.skillsHint':'技能定义做事的方法，可以让多个助手共享。复制内置技能后即可自行修改。',
 }
@@ -46,7 +46,7 @@ export const en:Record<keyof typeof zh,string> = {
   'prefs.noRoot':'Working directory unavailable.','prefs.loadingRoot':'Loading working directory…',
   'prefs.addMemory':'Add memory','prefs.memoryPrompt':'For example, start reports with the conclusion.',
   'prefs.sources':'Tool connections',
-  'prefs.assistantHint':'Athena selects an assistant automatically. Type @ to choose one for this request.',
+  'prefs.assistantHint':'Athena handles everyday work directly. Type @ to choose one for this request.',
   'prefs.toolsHint':'Review tools and availability. Assign tools in assistant settings.',
   'prefs.skillsHint':'Share methods across assistants. Copy a built-in skill to customize it.',
 }

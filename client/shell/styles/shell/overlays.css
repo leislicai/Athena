@@ -107,6 +107,10 @@
   color: var(--athena-text); background: var(--athena-panel); border: 1px solid var(--athena-border);
   box-shadow: var(--athena-shadow-dialog); border-radius: var(--athena-radius-xl);
 }
+.chatEditor[data-review=true] { width: min(424px, 92vw); }
+.chatEditor ul { margin: 0; padding: 12px 14px 12px 32px; border-radius: 12px; background: var(--athena-chat-hover); line-height: 1.65; }
+.chatEditor li + li { margin-top: 4px; }
+.chatEditor[data-review=true] button[data-danger] { color: white; background: var(--athena-danger, #c24e43); }
 .chatEditor::backdrop { background: var(--athena-scrim); }
 .chatEditor form { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: 20px; font-size: 14px; overflow-wrap: anywhere; }
 .chatEditor strong { font-size: 16px; }

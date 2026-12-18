@@ -6,7 +6,7 @@ The main pointer stays stable when opening a side chat. The Host resolves a side
 
 A personal side chat can send a summary to its own main conversation through `athena_send_to_main`. The Host checks the current human prompt, side membership, request identity and active turn at publication. Quoted, negative and deferred requests do not authorize delivery. A text-only request excludes files even if a call supplies version IDs. Eligible attachments come from recent deliverables and work discussed here. The Host waits for the main agent to become idle and flushes the DSH inbox insertion before acknowledging. One source request identifies one delivery. The insertion remains searchable. If shutdown clears pending context, the next human turn recovers unadmitted deliveries in order.
 
-Schema 26 adds side chat lifecycle state and plan destinations. The sideChatChange endpoint accepts a side key and resolves the root on the Host. Archive is reversible. Delete removes discovery and transcript lookup in Athena and keeps independently recorded work, versions and the underlying DSH event log. Before deleting, finish active work and pause reminders. Active DSH sessions and schedules block removal.
+Schema 26 adds side chat lifecycle state and plan destinations. The sideChatChange endpoint accepts a side key and resolves the root on the Host. Archive is reversible and keeps work running. Delete requires the revision returned by previewDelete. It stops the session and pauses dependent schedules before closing chat-only work in one database transaction. Independently continued work, retained files, review decisions and the underlying DSH event log survive. A failed stop keeps the chat available for retry.
 
 Chat previews and document readers reuse extracted blocks for the requested file and version. A profile without a Desktop Office runtime can read these cached blocks. Extracting an uncached document still requires that runtime.
 
@@ -142,14 +142,14 @@ Assistant summaries expose their origin from the identity and head version autho
 
 Schema 22 adds `athena_personal_tools`. `personalToolSave` and `personalToolRemove` manage the personal display name and usage notes of a registered operation. The operation identity, schemas, availability and executor are shared. Assistant options show the personal name and notes. Request context includes personal usage notes for selected operations.
 
-### Five default assistants
+### Athena and four specialist templates
 
-Athena provides Customer Visit Records, Customer Requirements Analysis, Prototype Design, General Work and Code Development defaults. Each has a role, input and deliverable requirements, one instruction-only skill and an explicit atomic tool selection. The five bundled skills register through the existing skill registry and can be copied into personal skills.
+Athena handles everyday work directly. The `general` entry is an internal default for version and permission compatibility. Settings, mentions and work selection offer four built-in specialists for customer visits, requirements analysis, prototype design and code development. Each has a role, input and deliverable requirements, one instruction-only skill and an explicit atomic tool selection. The five bundled skills register through the existing skill registry and can be copied into personal skills.
 
-Initialization adds missing defaults to existing data sets and appends a builtin version when a system template changes. Category defaults advance only when they still point to the previous system head. Personal assistants and explicitly selected personal defaults retain their identities and versions. Assistant list summaries include origin so defaults appear in the Default directory.
+Initialization adds missing defaults to existing data sets and appends a builtin version when a system template changes. Category defaults advance only when they still point to the previous system head. Personal assistants and explicitly selected personal defaults retain their identities and versions. The client uses origin and category to distinguish the internal default from personal configurations.
 
 Assistant directory options, create and version-save requests accept an optional session. Without one, capability validation uses the configured default preset and model catalog. Settings reads and writes use a preset lease and do not require an execution Agent.
 
 ### Assistant instruction context
 
-Request setup loads the adopted assistant version’s description, role, instructions, input requirements, deliverable requirements and selected instruction-only skills into model context. Atomic tools follow the admitted tool list. The previous work-method conversion UI is removed, and legacy method-step fields no longer enter request context.
+The Athena profile supplies the product identity. Request setup applies the current display name and style across work methods. The built-in everyday method omits the catalog description and role, including for existing pins. Specialist and personal descriptions and roles guide the work. The adopted version supplies instructions, input and deliverable requirements and selected skills. Atomic tools follow the admitted tool list. The previous work-method conversion UI is removed, and legacy method-step fields no longer enter request context.

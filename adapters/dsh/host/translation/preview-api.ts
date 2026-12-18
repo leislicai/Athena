@@ -6,7 +6,7 @@ export async function summaryReview(host: SummaryHost, request: AthenaSummaryRev
   const { store, currentMain } = host
   const main = currentMain()
   const side = main && store.sideSession(main, request.sideChatId)
-  if (!side || !main || side !== request.sessionId || side === main || store.isDeletedChat(side)) return {}
+  if (!side || !main || side !== request.sessionId || side === main || store.chatUnavailable(side)) return {}
   const book = store.translation.reviews
   let row = book.current(side)
   if (!row || row.destinationId !== main) return {}
@@ -22,7 +22,7 @@ export async function summaryReview(host: SummaryHost, request: AthenaSummaryRev
         () => currentMain() === main && store.sideSession(main, request.sideChatId) === side)
     } else throw new Error('当前不能执行该操作。')
   }
-  if (store.isDeletedChat(side) || main !== currentMain()) return {}
+  if (store.chatUnavailable(side) || main !== currentMain()) return {}
   const files = row.status === 'draft' ? [...previewFiles(store, row).values()].map(file => ({
     id: file.version_id, name: file.name, version: file.version_number,
   })) : []

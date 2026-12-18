@@ -34,15 +34,19 @@ export function useQuickRoute({ work, state }: Inputs) {
   const taskFromRoute = 'task' in route ? route.task : undefined
   const taskId = taskFromRoute?.taskId
   const matching = taskId !== undefined && detail?.task.taskId === taskId ? detail : undefined
-  const task = [rows?.pending.find(row => row.taskId === taskId), rows?.active.find(row => row.taskId === taskId), work.index?.tasks.find(row => row.taskId === taskId), matching?.task, taskFromRoute]
+  const open = rows?.pending.find(row => row.taskId === taskId) ?? rows?.active.find(row => row.taskId === taskId)
+  const task = [open, work.recent?.find(row => row.taskId === taskId), work.index?.tasks.find(row => row.taskId === taskId), matching?.task, taskFromRoute]
     .filter((row): row is AthenaTaskSummary => row !== undefined)
     .sort((a, b) => b.detailRevision - a.detailRevision)[0]
-  const currentDetail = matching?.task.detailRevision === task?.detailRevision ? matching : undefined
   const detailRevision = task?.detailRevision
-  const closed = task?.status === 'confirmed' || task?.status === 'cancelled'
+  // A cancelled task disappears from today's list and may never have been in the current chat index.
+  const leftOpenList = Boolean(taskFromRoute?.group && rows && !open && !work.todayError)
+  const closed = leftOpenList || task?.status === 'confirmed' || task?.status === 'cancelled'
+  const currentDetail = matching?.task.detailRevision === task?.detailRevision &&
+    (!leftOpenList || task?.status === 'confirmed' || task?.status === 'cancelled') ? matching : undefined
   const selected = work.index?.sessionId === state.sessionId
   const indexedBindings = work.index?.bindings.filter(binding => binding.taskId === taskId) ?? NO_BINDINGS
-  const bindings = indexedBindings.length > 0 || taskId === undefined ? indexedBindings
+  const bindings = indexedBindings.length > 0 || taskId === undefined || task?.sourceDeleted ? indexedBindings
     : currentDetail?.task.bindings.map(binding => ({ ...binding, taskId })) ?? NO_BINDINGS
   const newBindings = isNew ? newRequests.map(requestId => ({ requestId, taskId: NEW_DRAFT, origin: 'human' as const })) : NO_BINDINGS
   const relatedMessages = isConversation ? quickWorkMessages(state.messages, isNew ? newBindings : bindings, task?.originUserSeq, work.index?.results) : []
@@ -63,7 +67,7 @@ export function useQuickRoute({ work, state }: Inputs) {
     return seq === undefined ? earliest : Math.min(earliest ?? seq, seq)
   }, task?.originUserSeq)
   return {
-    taskId, setLoadError, setDetail, detailRevision, retry, route, task, currentDetail, setPlanError,
+    taskId, setLoadError, setDetail, detailRevision, leftOpenList, retry, route, task, currentDetail, setPlanError,
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,

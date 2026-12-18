@@ -6,7 +6,7 @@ import type { SessionBinding, SessionEventLikeEntry, SessionReference } from '@a
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 import type {
   AthenaConversationValue, AthenaCurrentConversationRequest, AthenaResourceRef, AthenaSideChatChange,
-  AthenaSummaryReviewRequest, AthenaSummaryReviewValue
+  AthenaSummaryReviewRequest, AthenaSummaryReviewValue, AthenaSideChatChangeValue
 } from '@athena/contracts'
 import type { ModelSelection, SessionSelectModelRequest, SessionOpenWorkspacePathRequest } from '@athena/platform/api-session-controller/types'
 import { type SharedConversationServices, type ConversationState, type ConversationStore } from './conversation/contracts.ts'
@@ -328,10 +328,10 @@ export class SharedConversation implements ConversationStore {
     return result.value
   }
 
-  async changeSideChat(request: AthenaSideChatChange): Promise<void> {
+  async changeSideChat(request: AthenaSideChatChange): Promise<AthenaSideChatChangeValue> {
     const result = await this.services.athena.sideChatChange(request)
     if (!result.ok) throw new Error(result.error.code)
-    if (!result.value.changed) throw new Error('athena: chat still active')
+    return result.value
   }
 
   /** Use the host's authorized search. Only IDs are needed for matching registered chats. */

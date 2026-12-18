@@ -1,6 +1,7 @@
 /** Composer: send a prompt and cancel the running turn. */
 
 import { QuestionPanel, usePendingQuestion } from './question-panel.tsx'
+import { assistantName } from '../state/assistants/presentation.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AthenaKey } from '../locales.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
@@ -171,14 +172,14 @@ function MessageComposer(props: ComposerProps) {
         <div className={css.resourceDrafts}>
           {!assistantChoice && fixed.assistantId && <div className={css.assistantTag}>
             <ComposerIcon name="star"/>
-            <span>{workAssistant?.name ?? t('assistant.state.disabled')}</span>
+            <span>{workAssistant ? assistantName(workAssistant, t) : t('assistant.state.disabled')}</span>
             <small>{t('composer.forWork')}</small>
             <button type="button" disabled={state.sending} aria-label={t('composer.resetWork')} title={t('composer.resetWork')}
               onClick={fixed.reset}><ComposerIcon name="close"/></button>
           </div>}
           {assistantChoice && <div className={css.assistantTag}>
             <ComposerIcon name="star" />
-            <span>{selectedAssistant?.name ?? t('composer.missingAssistant')}</span>
+            <span>{selectedAssistant ? assistantName(selectedAssistant, t) : t('composer.missingAssistant')}</span>
             {selectedAssistant && <small>{t('composer.once')}</small>}
             <button type="button" aria-label={t('composer.removeAssistant')} disabled={state.sending}
               onClick={()=>{onAssistantChoice(null); input.current?.focus()}}><ComposerIcon name="close"/></button>

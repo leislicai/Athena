@@ -75,6 +75,7 @@ export function TaskDrawer({
           <div className={pane.scroll} key={detail.taskId}>
             <div className={css.overview}>
               <h2>{detail.title}</h2>
+              {detail.sourceDeleted && <p className={css.muted}>{t('topics.sourceDeleted')}</p>}
               <div className={css.status}>
                 <span className={css.badge}>{status}</span>
                 <span>{t(detail.complexity === 'complex' ? 'goal.complex' : 'goal.simple')}</span>
@@ -116,7 +117,7 @@ export function TaskDrawer({
                 <strong>{t(row.accepted ? 'work.fileAccepted' : 'work.result.changesRequested')}</strong>
                 <p className={css.text}>{row.report.summary}</p>
                 {state.artifacts.filter(file => file.kind === 'deliverable' && file.executionId === row.executionId).map(renderFile)}
-                <button type="button" className={css.link} onClick={() => onLocate(row.messageSeq)}>{t('work.drawer.locate')}</button>
+                {!detail.sourceDeleted && <button type="button" className={css.link} onClick={() => onLocate(row.messageSeq)}>{t('work.drawer.locate')}</button>}
               </div>)}
             </details>}
             {other.length > 0 && <details className={css.detailGroup}>

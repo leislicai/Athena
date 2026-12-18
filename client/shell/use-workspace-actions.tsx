@@ -67,7 +67,7 @@ export function useWorkspaceActions({
     panel.setMode('workspace')
     setOverview(false)
     setSideBySide(false)
-    chooseTopic(sideIdFor(taskId))
+    if (select) chooseTopic(sideIdFor(taskId))
     setArtifactContinuation(null)
     setView('conversation')
     void work.openTask(taskId, select)
@@ -90,7 +90,7 @@ export function useWorkspaceActions({
     // Browsing work leaves the selected chat alone until an explicit jump to its source.
     const taskId = work.getSnapshot().drawerTaskId
     if (taskId) {
-      if (conversation.getSnapshot().sending) return
+      if (work.getSnapshot().detail?.sourceDeleted || conversation.getSnapshot().sending) return
       chooseTopic(sideIdFor(taskId))
     }
     if (narrow || taskId) closeDetails()

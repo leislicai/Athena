@@ -197,7 +197,7 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
       if (!agent || !binding || !activeHuman(agent,binding)) throw new Error('未发送。需要用户在当前旁聊发起请求。')
       const side = agent.session.id
       const main = store.mainFor(side)
-      const valid = () => main !== side && main === currentMain() && store.mainFor(side) === main && !store.isDeletedChat(side)
+      const valid = () => main !== side && main === currentMain() && store.mainFor(side) === main && !store.chatUnavailable(side)
       if (!valid()) throw new Error('未发送。仅可从个人旁聊汇总到所属主聊。')
       if (previewOnly || !authorized(agent,binding,store)) {
         if (store.translation.ledger.blocked(side,store.instructionSession(side,binding.task_id),binding.task_id,'send'))
@@ -321,14 +321,14 @@ export async function postPreview(host: SummaryHost, side: string, stamp: Stamp,
   const { ctx, runtime, store, currentMain } = host
   const book = store.translation.reviews
   const main = currentMain()
-  if (!main || main === side || main !== store.mainFor(side) || store.isDeletedChat(side)) throw new Error('会话不可用。')
+  if (!main || main === side || main !== store.mainFor(side) || store.chatUnavailable(side)) throw new Error('会话不可用。')
   const target = await runtime.resolveAgent(main)
   return atRest(target, signal, async () => {
     signal.throwIfAborted()
     const old = book.current(side)
     if (!old || old.id !== stamp.id || old.revision !== stamp.revision || old.token !== stamp.token
       || main !== currentMain() || main !== store.mainFor(side) || old.destinationId !== main
-      || target.session.id !== main || target.session.header.origin === 'subagent' || store.isDeletedChat(side)) {
+      || target.session.id !== main || target.session.header.origin === 'subagent' || store.chatUnavailable(side)) {
       throw new Error('会话或草稿已变化。')
     }
     if (old.status === 'delivered' || old.status === 'cancelled') return old
@@ -363,7 +363,7 @@ export async function postPreview(host: SummaryHost, side: string, stamp: Stamp,
       const started=store.atomic(()=>{
         const owner=store.instructionSession(side,binding.task_id)
         const fresh=book.current(side)
-        const valid=!signal.aborted && currentMain()===main && store.mainFor(side)===main && !store.isDeletedChat(side)
+        const valid=!signal.aborted && currentMain()===main && store.mainFor(side)===main && !store.chatUnavailable(side)
           && fresh?.status==='pending' && fresh.token===stamp.token && fresh.revision===stamp.revision && !fresh.stopRequested
           && fresh.expires>Date.now() && !store.translation.intent(owner,binding.task_id)?.active.noSend
           && !store.translation.ledger.blocked(side,owner,binding.task_id,'send')

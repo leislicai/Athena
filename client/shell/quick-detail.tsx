@@ -20,8 +20,9 @@ export function renderQuickDetail({
   return (
     <>
       <section className={css.nextCard}>
-        <h3>{t('work.drawer.next')}</h3><p>{task.nextText}</p>
-        {nextStep === undefined ? null : <p className={css.secondary}>{nextStep.title}</p>}
+        {task.sourceDeleted && task.status === 'cancelled' ? <p role="status">{t('topics.workClosed')}</p>
+          : <><h3>{t('work.drawer.next')}</h3><p>{task.nextText}</p></>}
+        {task.status === 'cancelled' || nextStep === undefined ? null : <p className={css.secondary}>{nextStep.title}</p>}
       </section>
       {pendingPlanVersion !== undefined ? plan?.taskId === task.taskId && plan.version === pendingPlanVersion
         ? <div className={css.quickReview}><PlanCard t={t} plan={plan} busy={work.busy} onApprove={onApprove} onRevise={setEditing} /></div>

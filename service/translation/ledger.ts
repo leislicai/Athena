@@ -175,8 +175,14 @@ export class WorkLedger {
     this.save(w,state,'result/'+JSON.stringify([action,basis,version]))
     return true
   }
-  removeSession(session:string) {
-    this.db.prepare('DELETE FROM tr_work WHERE owner=?').run(session)
+  ownerOf(task: string): string | undefined {
+    return this.db.prepare("SELECT owner FROM tr_work WHERE task=? AND task<>''").get(task)?.owner as string | undefined
+  }
+  removeSession(session: string, retained: readonly string[] = []) {
+    // Preserve requirements (especially pauses) for work that continues elsewhere.
+    this.db.prepare('DELETE FROM tr_work WHERE owner=? AND task NOT IN (SELECT value FROM json_each(?))')
+      .run(session, JSON.stringify(retained))
     this.db.prepare('DELETE FROM tr_input WHERE source=?').run(session)
   }
 }
+

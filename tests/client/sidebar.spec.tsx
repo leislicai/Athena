@@ -130,7 +130,10 @@ it('opens the chat shelf over a constrained conversation and consumes Escape bef
 })
 
 it('keeps archived side chats accessible and asks before removing a conversation', async () => {
-  const change = vi.fn(async () => {})
+  const change = vi.fn<NonNullable<SidebarProps['onChangeTopic']>>(async request =>
+    request.action === 'previewDelete' ? { changed: false, impact: { active: 0, pending: 0, files: 0,
+      reports: 0, processing: false, shared: 0, keepSchedules: 0, pauseSchedules: 0, revision: 'current' } }
+      : { changed: true })
   const prototype = HTMLDialogElement.prototype
   const saved = Object.getOwnPropertyDescriptors(prototype)
   prototype.showModal = function () { this.open = true }
@@ -142,10 +145,10 @@ it('keeps archived side chats accessible and asks before removing a conversation
     click(zh['topics.archived'])
     const manage = zh['topics.manage'] + ' · ' + title
     click(manage)
-    click(zh['topics.delete'])
+    await act(async () => { click(zh['topics.delete']) })
     expect(screen.getByText(zh['topics.keepWork'])).toBeTruthy()
     click(zh['topics.cancel'])
-    expect(change).not.toHaveBeenCalled()
+    expect(change).toHaveBeenCalledExactlyOnceWith({ id: 'known', action: 'previewDelete' })
     click(manage)
     await act(async () => { click(zh['topics.restore']) })
     expect(change).toHaveBeenCalledWith({ id: 'known', action: 'restore' })
@@ -154,9 +157,9 @@ it('keeps archived side chats accessible and asks before removing a conversation
     await act(async () => { click(zh['topics.rename']) })
     expect(change).toHaveBeenCalledWith({ id: 'known', action: 'rename', title: '新主题' })
     click(manage)
-    click(zh['topics.delete'])
     await act(async () => { click(zh['topics.delete']) })
-    expect(change).toHaveBeenLastCalledWith({ id: 'known', action: 'delete' })
+    await act(async () => { click(zh['topics.delete']) })
+    expect(change).toHaveBeenLastCalledWith({ id: 'known', action: 'delete', revision: 'current' })
   } finally {
     for (const name of ['showModal', 'close'] as const) {
       if (saved[name]) Object.defineProperty(prototype, name, saved[name])
@@ -180,4 +183,41 @@ it('has a single work destination that opens today while the recent menu deep-li
   fireEvent.click(screen.getByRole('button', { name: zh['work.sidebar.recent'] }))
   fireEvent.click(screen.getByRole('button', { name: zh['work.list.all'] }))
   expect(onWorkList).toHaveBeenLastCalledWith('all')
+})
+
+it('reviews the live impact and requires a fresh decision after a concurrent change', async () => {
+  const impact = { revision: 'initial', active: 1, pending: 2, files: 3, reports: 1, processing: true, shared: 1,
+    pauseSchedules: 1, keepSchedules: 2 }
+  const change = vi.fn<NonNullable<SidebarProps['onChangeTopic']>>(async request => {
+    if (request.action === 'previewDelete') return { changed: false, impact }
+    if (request.revision === 'initial') return { changed: false, reason: 'changed', impact: { ...impact, revision: 'next', pending: 3 } }
+    return { changed: true }
+  })
+  const proto = HTMLDialogElement.prototype
+  const saved = Object.getOwnPropertyDescriptors(proto)
+  proto.showModal = function () { this.open = true }
+  proto.close = function () { this.open = false }
+  try {
+    render(sidebar({ onChangeTopic: change }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    await click(zh['topics.manage'] + ' · ' + title)
+    await click(zh['topics.delete'])
+    expect(screen.getByText('将停止 1 项工作')).toBeTruthy()
+    expect(screen.getByText('将取消 2 项待处理事项')).toBeTruthy()
+    expect(screen.getByText('资料库将保留 3 份成果文件及历史版本')).toBeTruthy()
+    expect(screen.getByText('2 项独立定时任务会继续运行')).toBeTruthy()
+    expect(screen.getByRole('button', { name: zh['topics.archive'] })).toBeTruthy()
+    await click(zh['topics.stopDelete'])
+    expect(screen.getByRole('alert').textContent).toBe(zh['topics.changed'])
+    expect(screen.getByText('将取消 3 项待处理事项')).toBeTruthy()
+    expect(change).toHaveBeenCalledTimes(2)
+    await click(zh['topics.stopDelete'])
+    expect(change).toHaveBeenLastCalledWith({ id: 'known', action: 'delete', revision: 'next' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally {
+    for (const key of ['showModal', 'close'] as const) {
+      if (saved[key]) Object.defineProperty(proto, key, saved[key])
+      else Reflect.deleteProperty(proto, key)
+    }
+  }
 })

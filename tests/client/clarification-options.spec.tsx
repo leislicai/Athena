@@ -11,7 +11,9 @@ import { ClarificationOptions } from '../../client/conversation/clarification-op
 
 afterEach(cleanup)
 const options = ['只讲进度', '申请扩大试点', '争取预算', '先给一版']
-it.each(['先给一版', '申请扩大试点'])('lets the user edit %s in the actual composer and only submit once', async choice => {
+const slides = ['给客户介绍产品', '向领导汇报', '给新人培训', '先给一版']
+it.each(['先给一版', '申请扩大试点', '给客户介绍产品'])('lets the user edit %s in the actual composer and only submit once', async choice => {
+  const presentation = choice === '给客户介绍产品'
   const send = vi.fn(async (_text: string) => true)
   function Pane() {
     const [draft, setDraft] = useState('')
@@ -20,7 +22,8 @@ it.each(['先给一版', '申请扩大试点'])('lets the user edit %s in the ac
       phase: 'subscribed', sessionId: 's', activity: null, running: false, sending: false,
       error: null, draft, streaming: [], modelSelection: null, modelError: false,
       messages: [
-        { id: '1', role: 'assistant', text: '这次汇报希望达成什么？', settled: true, clarificationOptions: options },
+        { id: '1', role: 'assistant', text: presentation ? '这份 PPT 主要给谁看？' : '这次汇报希望达成什么？',
+          settled: true, clarificationOptions: presentation ? slides : options },
         ...(answered ? [{ id: '2', role: 'user' as const, text: '已回答' }] : []),
       ],
     }

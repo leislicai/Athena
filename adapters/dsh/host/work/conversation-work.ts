@@ -192,7 +192,7 @@ export class ConversationWork {
 
   private wake(agent: Agent): void {
     const sessionId = agent.session.id
-    if (this.disposed || agent.session.header.origin === 'subagent' || this.draining.has(sessionId)
+    if (this.disposed || this.store.chatUnavailable(sessionId) || agent.session.header.origin === 'subagent' || this.draining.has(sessionId)
       || this.store.conversationActions(sessionId, 'queued').length === 0) return
     this.draining.add(sessionId)
     void this.drain(agent).catch(error => console.warn('[athena] work queue:', error))
@@ -203,7 +203,7 @@ export class ConversationWork {
     const sessionId = agent.session.id
     while (!this.disposed) {
       await agent.whenIdle()
-      if (this.disposed || this.store.runningExecution(sessionId) !== undefined) return
+      if (this.disposed || this.store.chatUnavailable(sessionId) || this.store.runningExecution(sessionId) !== undefined) return
       const card = this.store.conversationActions(sessionId, 'queued')[0]
       if (card === undefined) return
       const task = this.store.task(card.taskId)

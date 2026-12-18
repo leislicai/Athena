@@ -204,17 +204,41 @@ it('filters a large provider by model name and ID without changing the actual de
   models.store.dispose()
 })
 
+it('restores Athena from a personal everyday default without offering a second built-in identity', async () => {
+  const store = new AssistantStore({} as never)
+  const assistant = { assistantId: 'mine', origin: 'personal', name: '我的复盘', category: 'general',
+    state: 'active', headVersionId: 'v1', headVersion: 1, createdAt: '', updatedAt: '' } as const
+  const head = { ...assistant, versionId: 'v1', version: 1, createdBy: 'user' as const, toolProfileVersion: 'v1', skillSnapshots: [],
+    description: '整理复盘', role: assistant.name, instructions: '检查待办', methodSteps: [], inputRequirements: [],
+    deliverableRequirements: [], toolProfileKey: 'custom', toolNames: [], skillNames: [] }
+  const daily = { ...assistant, origin: 'default' as const, name: '通用助手', assistantId: 'base', headVersionId: 'base-v2' }
+  const options = { defaults: [{ category: assistant.category, assistantId: 'mine', versionId: 'v1', defaultRevision: 2 }],
+    toolProfiles: [], tools: [], skills: [] }
+  const state = { ...store.getSnapshot(), options, assistants: [daily, assistant], detail: { assistant, head, versions: [head] } }
+  vi.spyOn(store, 'loadDetail').mockResolvedValue(undefined)
+  const setDefault = vi.spyOn(store, 'setDefault').mockResolvedValue(true)
+  render(<HelpersPage t={t} store={store} state={state} models={null} />)
+  expect(screen.queryByText('通用助手')).toBeNull()
+  click(t('prefs.mine'))
+  click(t('catalog.versions'))
+  click(t('assistant.restoreAthena'))
+  expect(setDefault).toHaveBeenCalledWith('general', 'base', 'base-v2')
+  store.dispose()
+})
+
 it('shows a read-only built-in overview and makes editing available on the personal copy', async () => {
   const store = new AssistantStore({} as never)
   const time = '2026-12-17T04:30:00Z'
-  const assistant = { assistantId: 'template', origin: 'default' as const, name: '表格助手', category: 'general' as const,
+  const assistant = { assistantId: 'template', origin: 'default' as const, name: '表格助手', category: 'requirements-analysis' as const,
     state: 'active' as const, headVersionId: 'v1', headVersion: 1, createdAt: time, updatedAt: time }
   const head = { ...assistant, versionId: 'v1', version: 1, createdBy: 'builtin' as const, toolProfileVersion: 'v1', skillSnapshots: [],
     description: '核对表格', role: '核对报表的分析师', instructions: '先检查公式', methodSteps: [], inputRequirements: ['原始表格'],
     deliverableRequirements: ['校验说明'], toolProfileKey: 'custom', toolNames: ['read'], skillNames: ['office-xlsx'] }
   const detail = { assistant, head, versions: [head] }
   const options = { defaults: [], toolProfiles: [], tools: [tool], skills: [{ ...skill, modelInvocable: true }] }
-  const state = { ...store.getSnapshot(), options, assistants: [assistant], detail }
+  const state = { ...store.getSnapshot(), options, assistants: [
+    { ...assistant, category: 'general' as const, assistantId: 'base', name: 'Athena' }, assistant,
+  ], detail }
   const copy = { assistant: { ...assistant, origin: 'personal' as const, assistantId: 'personal' },
     head: { ...head, assistantId: 'personal', name: '表格助手副本' }, versions: [] }
   vi.spyOn(store, 'loadDetail').mockResolvedValue(undefined)
@@ -225,6 +249,7 @@ it('shows a read-only built-in overview and makes editing available on the perso
   vi.spyOn(store, 'getSnapshot').mockReturnValue(state)
   const view = render(<HelpersPage t={t} store={store} state={state} models={null} />)
   expect(await screen.findByText('校验说明')).toBeTruthy()
+  expect(screen.queryByText('Athena')).toBeNull()
   expect(screen.getByText('Excel 表格处理')).toBeTruthy()
   expect(screen.queryByRole('textbox')).toBeNull()
   expect(screen.queryByRole('checkbox')).toBeNull()

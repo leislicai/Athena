@@ -14,11 +14,12 @@ type Inputs = Result & Pick<TaskDrawerProps, 'onLocate' | 'work'>
 
 export function ArtifactSection({ latest, outputs, t, onLocate, renderFile, missing, state, work, detail }: Inputs) {
   if (!latest && !outputs.length && detail.status !== 'awaiting_confirm') return null
-  const heading = t(detail.status === 'cancelled' && latest?.accepted !== true ? 'work.cancelledOutput' : 'work.currentOutput')
+  const unreviewed = detail.status === 'cancelled' && latest?.accepted !== true
+  const heading = t(unreviewed ? detail.sourceDeleted ? 'work.archivedOutput' : 'work.cancelledOutput' : 'work.currentOutput')
   return <section className={css.output} aria-label={heading}>
     <div className={css.sectionTitle}>
       <h3><IconDeliverDocRegular size={18} />{heading}</h3>
-      {latest && <button type="button" className={css.link} onClick={() => onLocate(latest.messageSeq)}>{t('work.drawer.locate')}</button>}
+      {latest && !detail.sourceDeleted && <button type="button" className={css.link} onClick={() => onLocate(latest.messageSeq)}>{t('work.drawer.locate')}</button>}
     </div>
     {outputs.map(renderFile)}
     {missing && !state.artifactsLoading && <p role="alert" className={css.error}>{t('work.missing')}
