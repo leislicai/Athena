@@ -6,15 +6,20 @@ const modes = ['guide','continuity','parse','audit'] as const
 const required = [...modes,'compare'] as const
 const switches = [...required,'personalize'] as const
 type Flag = typeof switches[number]
-export type LabConfig = Record<typeof required[number],boolean> & {personalize?:boolean;style?:QuestionStyle;count?:number;isolation?:2}
+export type LabConfig = Record<typeof required[number],boolean> & {personalize?:boolean;delivery?:true;style?:QuestionStyle;count?:number;isolation?:2}
 // Normal chat never borrows the last comparison's permissions, model calls or preference.
 const daily:Readonly<Record<Flag,boolean>>=Object.freeze({
   guide:true, continuity:true, parse:false, audit:false, compare:false, personalize:false,
 })
 // Input hashes from the old pre-execution decision flow are not comparable to loop decisions.
 const comparisonVersion='agent-loop-v3'
-const patterns = { A:'0000', B:'1000', C:'1100', D:'1110', E:'1101' } as const
+const patterns = { A:'0000', B:'1000', C:'1100', D:'1110', E:'1101', F:'1100' } as const
+// F adds a terminal text submission to C. It cannot be combined with a reader or an independent review.
+export function isDeliveryGroup(settings?: LabConfig) {
+  return !!(settings?.compare && settings.delivery && settings.guide && settings.continuity && !settings.parse && !settings.audit)
+}
 export function groupOf(settings:LabConfig) {
+  if (isDeliveryGroup(settings)) return 'F'
   const bits=modes.map(k=>Number(settings[k])).join('')
   return Object.entries(patterns).find(([,v])=>v===bits)?.[0] ?? bits
 }
@@ -52,7 +57,8 @@ export class TranslationLab {
       const row=rows.find(r=>r.capability_id===key)
       if(row)config[key]=row.enabled===1
     }
-    return config
+    return rows.some(row=>row.capability_id==='delivery' && row.enabled===1)
+      ? {...config,delivery:true} : config
   }
 
   /** The caller wraps a preset change in a single database transaction. */
@@ -62,8 +68,12 @@ export class TranslationLab {
     if(Object.hasOwn(patterns,key) && enabled) {
       const bits=patterns[key as keyof typeof patterns]
       modes.forEach((mode,i)=>put.run(mode,Number(bits[i])))
+      put.run('delivery',Number(key==='F'))
       put.run('compare',1)
-    } else if(switches.some(k=>k===key)) put.run(key,Number(enabled))
+    } else if(switches.some(k=>k===key)) {
+      put.run(key,Number(enabled))
+      if(modes.some(mode=>mode===key))this.db.prepare("DELETE FROM athena_capability_state WHERE kind='lab-v3' AND capability_id='delivery'").run()
+    }
     else throw new Error('无效的实验室设置。')
     return this.read()
   }
