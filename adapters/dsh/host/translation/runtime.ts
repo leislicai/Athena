@@ -8,7 +8,8 @@ import { recognizeSummary } from '../../../../service/translation/intent.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage, type AthenaWorkSource } from '../work/message.ts'
-import { analyze, normalizeQuestion } from './interpret.ts'
+import { analyze } from './interpret.ts'
+import { singleChoice, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
@@ -21,24 +22,7 @@ type Turn = {
   request:string; config:LabConfig; text:string; basis:Prepared; llm:LlmRuntime; route:Readonly<ModelSelection>
   material:string; review:boolean; stale?:boolean; checked?:boolean
   last?:{text:string;seq:number}
-  waiting?:{callId:string;question:string;id:string;labels:Set<string>;answered?:true;multiple:boolean}
-}
-
-function oneChoice(value:unknown){
-  if (typeof value==='string') {
-    try { value=JSON.parse(value) } catch { return }
-  }
-  const list=(value as {questions?:unknown[]}|null)?.questions
-  if(!Array.isArray(list) || list.length!==1)return
-  const q=list[0] as Record<string,unknown> | undefined
-  if(!q || typeof q.id!=='string' || !q.id.trim() || typeof q.question!=='string' || !q.question.trim() ||
-    q.multi_select===true || !Array.isArray(q.options) || q.options.length<2 || q.options.length>4)return
-  const labels=new Set<string>()
-  for (const choice of q.options) {
-    if(typeof choice?.label!=='string' || !choice.label.trim() || labels.has(choice.label.trim()))return
-    labels.add(choice.label.trim())
-  }
-  return {question:q.question,id:q.id,labels}
+  waiting?:{callId:string; choice:SingleChoice|undefined; multiple:boolean; resolved:boolean}
 }
 
 export class TranslationRuntime {
@@ -52,7 +36,7 @@ export class TranslationRuntime {
 
   stage(session:string,request?:string) {
     const active=this.active.get(session)
-    if(active?.waiting?.answered)delete active.waiting
+    if(active?.waiting?.resolved)delete active.waiting
     if (request) this.prompts.set(session,request)
     else if(!this.active.has(session)) this.prompts.delete(session)
   }
@@ -170,9 +154,13 @@ export class TranslationRuntime {
       !!v && typeof v==='object' && 'type' in v && v.type==='tool-call')
     const ask=calls.find(c=>c.name==='ask_user_question')
     if(ask){
-      const q=oneChoice(ask.arguments)
-      turn.waiting={callId:ask.id,question:q?.question??'',id:q?.id??'',labels:q?.labels??new Set(),
-        multiple:calls.some(other=>other!==ask && other.name===ask.name)}
+      const choice=singleChoice(ask.arguments)
+      turn.waiting={
+        callId:ask.id, choice,
+        multiple:calls.some(other=>other!==ask && other.name===ask.name),
+        // A repeated question is rejected by guard, but still fences sibling writes until the next step.
+        resolved:!!choice && turn.resolved.has(questionKey(choice.question)),
+      }
     }
     if(!calls.length){
       const text=content.flatMap(v=>v && typeof v==='object' && 'type' in v && v.type==='text' && 'text' in v && typeof v.text==='string'?[v.text]:[]).join('\n')
@@ -185,28 +173,21 @@ export class TranslationRuntime {
     const session=binding.session_id
     const turn=this.active.get(session)
     const wait=turn?.waiting
-    const msg=(data as {message?:{toolCallId:string;isError:boolean;content:{type:string;text?:string}[]}})?.message
-    if(!turn || !wait || !msg || binding.request_id!==turn.request || msg.toolCallId!==wait.callId)return
-    // Keep sibling writes blocked until the next model decision.
-    if(msg.isError || wait.answered)return
-    let text:string
-    try {
-      const body=msg.content.filter(c=>c.type==='text').map(c=>c.text).join('')
-      const answers=JSON.parse(body)?.answers
-      const a=Array.isArray(answers) && answers.length===1 ? answers[0] : undefined
-      if(!a || (wait.id && a.id!==wait.id) || !Array.isArray(a.selected))return
-      if(a.selected.length===0 && typeof a.custom==='string' && a.custom.trim())text=a.custom.trim()
-      else if(a.selected.length===1 && !a.custom && typeof a.selected[0]==='string' &&
-        (wait.labels.size===0 || wait.labels.has(a.selected[0].trim())))text=a.selected[0]
-      else return
-    }catch { return }
-    if(turn.config.continuity && wait.id && wait.question){
+    const result=data as {error?:unknown;message?:{toolCallId:string;isError:boolean;content:{type:string;text?:string}[]}}|undefined
+    const msg=result?.message
+    if(!turn || !wait?.choice || wait.multiple || wait.resolved || binding.request_id!==turn.request ||
+       !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
+    const text=submittedAnswer(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
+    if(!text)return
+    const {question}=wait.choice
+    if(turn.config.continuity){
       const owner=this.store.instructionSession(session,binding.task_id)
-      this.store.atomic(()=>this.store.translation.ledger.rememberAnswer(owner,binding.task_id,turn.request,wait.question,text,wait.callId,seq))
+      this.store.atomic(()=>this.store.translation.ledger.rememberAnswer(owner,binding.task_id,turn.request,question,text,wait.callId,seq))
     }
-    turn.answers.push({question:wait.question,answer:text})
-    turn.resolved.add(normalizeQuestion(wait.question))
-    wait.answered=true
+    turn.answers.push({question,answer:text})
+    turn.resolved.add(questionKey(question))
+    // Release only at the next model decision. Another tool in this batch did not see the answer.
+    wait.resolved=true
   }
 
   guard(binding:BindingRow|undefined,name:string,args:unknown):string|undefined {
@@ -215,9 +196,9 @@ export class TranslationRuntime {
     const turn=this.active.get(session)
     const current=turn?.request===binding.request_id ? turn : undefined
     if(name==='ask_user_question'){
-      const choice=oneChoice(args)
+      const choice=singleChoice(args)
       const single=current?.config.guide || current?.config.compare
-      if(single && choice && current?.resolved.has(normalizeQuestion(choice.question)))return '这个问题已有回答，按用户已选方向继续。'
+      if(single && choice && current?.resolved.has(questionKey(choice.question)))return '这个问题已有回答，按用户已选方向继续。'
       if(single && (current?.waiting?.multiple || !choice))return '请只提交一个单选问题和 2 至 4 个互斥的选项，界面已提供自定义输入。'
       return
     }

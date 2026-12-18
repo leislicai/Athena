@@ -1,3 +1,4 @@
+import { singleChoice, submittedAnswer, type SingleChoice } from '../../../contracts/clarification.ts'
 import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './delivery.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
@@ -31,17 +32,13 @@ function textOf(content: readonly ContentBlock[]): string {
 export function messagesOf(entries: readonly SessionEventLikeEntry[]): ConversationMessage[] {
   const messages: ConversationMessage[] = []
   const scheduleCalls = new Set<string>()
-  const questions=new Map<string,{id:string;question:string}>()
+  const questions=new Map<string,SingleChoice>()
   const plans=new Map<string,NonNullable<ConversationMessage['labPlan']>>()
   const readers=new Map<string,NonNullable<ConversationMessage['labReader']>>()
   function rememberQuestion(callId:string,raw:string) {
-    try {
-      const list=JSON.parse(raw)?.questions
-      const first=list?.[0]
-      if (Array.isArray(list) && list.length===1 && typeof first?.question==='string' && typeof first.id==='string') {
-        questions.set(callId,{id:first.id,question:first.question})
-      }
-    } catch { /* Incomplete call. */ }
+    const choice=singleChoice(raw)
+    if(choice)questions.set(callId,choice)
+    else questions.delete(callId)
   }
   let cards: NonNullable<ConversationMessage['scheduleCards']> = []
   let hint: { requestId: string; question: string; options: readonly string[] } | undefined
@@ -110,12 +107,9 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       const question=questions.get(result.toolCallId)
       questions.delete(result.toolCallId)
       let decision:ConversationMessage['decision']
-      if(question && !result.isError && !event.data.error){
-        try {
-          const a=JSON.parse(textOf(result.content))?.answers?.[0]
-          const answer=a?.custom || (a?.selected?.length===1 ? a.selected[0] : undefined)
-          if(a?.id===question.id && typeof answer==='string' && answer.trim())decision={question:question.question,answer}
-        } catch { /* An aborted exchange has no confirmed answer. */ }
+      if(question && result.isError===false && !event.data.error){
+        const answer=submittedAnswer(question,textOf(result.content))
+        if(answer)decision={question:question.question,answer}
       }
       messages.push({ id: String(event.seq), role: 'tool', text: '', ...turn, toolCallId:result.toolCallId,...(decision?{decision}:{}) })
       continue

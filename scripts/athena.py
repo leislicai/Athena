@@ -112,8 +112,8 @@ def compile_tree():
                            "team": {"team"}, "contracts": {"contracts", "team"}}
                 if layer in allowed and resolved.parts[0] not in allowed[layer]:
                     raise ValueError(f"Application layer violation {src}: {name}")
-                # The visibility contract is dependency-free. Compile it under each TS project root.
-                if layer == "client" and resolved == Path("contracts/visibility.ts"):
+                # Compile dependency-free interaction contracts under each TS project root.
+                if layer == "client" and resolved in {Path("contracts/visibility.ts"), Path("contracts/clarification.ts")}:
                     shared = CLIENT / "src" / resolved
                     output[str(shared)] = (ROOT / resolved).read_bytes()
                     return match["lead"] + relative(dest, shared) + mark + query

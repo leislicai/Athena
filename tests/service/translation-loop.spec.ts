@@ -1,5 +1,6 @@
 import UserQuestions from '../../../interaction/user-questions/src/index.ts'
 import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
+import { singleChoice, submittedAnswer } from '../../contracts/clarification.ts'
 import { guidance } from '../../service/translation/guidance.ts'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -64,6 +65,19 @@ async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
   }
   return {ctx,store,mainId,sideId,adapter,send,db,library,root,runtime}
 }
+
+it('binds each single choice to one explicit answer, with no fallback for malformed results',()=>{
+  const item={id:'a',question:'Φ?',options:[{label:'α'},{label:'β'}]}
+  expect(singleChoice({questions:[{...item,multi_select:true}]})).toBeUndefined()
+  expect(singleChoice({questions:[{...item,options:[{label:'α'},{label:' α '}]}]})).toBeUndefined()
+  const choice=singleChoice(JSON.stringify({questions:[item]}))!
+  const reply=(id:string,selected:string[],custom?:string)=>submittedAnswer(choice,{answers:[{id,selected,custom}]})
+  expect(reply('b',['α'])).toBeUndefined()
+  expect(reply('a',['γ'])).toBeUndefined()
+  expect(reply('a',['β'],'Ω')).toBeUndefined()
+  expect(reply('a',[],' ')).toBeUndefined()
+  expect(reply('a',[],' Ω ')).toBe('Ω')
+})
 
 it('round-trips one blocking question through the native loop and keeps chat settings stable',async()=>{
   const {ctx,store,mainId,sideId,adapter,send}=await setup([

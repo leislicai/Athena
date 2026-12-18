@@ -1,0 +1,53 @@
+/** Shared by live execution and transcript replay. This contract has no model or UI dependencies. */
+export interface SingleChoice {
+  readonly id: string
+  readonly question: string
+  readonly labels: ReadonlySet<string>
+}
+
+export function questionKey(text: string) {
+  return text.normalize('NFC').trim()
+}
+
+function objectOf(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value) } catch { return }
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
+}
+
+/** Only the host adds the free-text entry. Do not infer an option from its index or description. */
+export function singleChoice(value: unknown): SingleChoice | undefined {
+  const list = objectOf(value)?.questions
+  if (!Array.isArray(list) || list.length !== 1) return
+  const item = list[0]
+  if (!item || typeof item.id !== 'string' || !item.id.trim() ||
+      typeof item.question !== 'string' || !item.question.trim() ||
+      (item.multi_select !== undefined && item.multi_select !== false) ||
+      (item.multiSelect !== undefined && item.multiSelect !== false) ||
+      !Array.isArray(item.options) || item.options.length < 2 || item.options.length > 4) return
+
+  const labels = new Set<string>()
+  for (const option of item.options) {
+    if (typeof option?.label !== 'string') return
+    const label = questionKey(option.label)
+    if (!label || labels.has(label) || ['其他', '其它', 'other'].includes(label.toLowerCase())) return
+    labels.add(label)
+  }
+  return { id: item.id, question: item.question.trim(), labels }
+}
+
+/** Match a single successful tool result to its exact question. A skip is never a decision. */
+export function submittedAnswer(choice: SingleChoice, value: unknown): string | undefined {
+  const answers = objectOf(value)?.answers
+  if (!Array.isArray(answers) || answers.length !== 1) return
+  const answer = answers[0]
+  if (!answer || answer.id !== choice.id || !Array.isArray(answer.selected)) return
+  if (answer.selected.length === 0) {
+    if (typeof answer.custom === 'string' && answer.custom.trim()) return answer.custom.trim()
+    return
+  }
+  if (answer.selected.length !== 1 || (answer.custom !== undefined && answer.custom !== '')) return
+  const label = answer.selected[0]
+  if (typeof label === 'string' && choice.labels.has(questionKey(label))) return label.trim()
+}

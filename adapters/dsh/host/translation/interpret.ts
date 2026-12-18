@@ -22,7 +22,6 @@ const instructions={
 } as const
 
 const short=(s:unknown,max:number):s is string=>typeof s==='string' && !!s.trim() && s.length<=max
-export const normalizeQuestion=(s:string)=>s.normalize('NFKC').trim().toLowerCase().replace(/[\s\p{P}]/gu,'')
 
 function decode(phase:Phase,raw:string,data:Input):Analysis {
   const invalid={outcome:'invalid'}
