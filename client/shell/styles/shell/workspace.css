@@ -114,7 +114,15 @@
 .panes[data-split=true], .chatPane { --athena-chat-inset: 14px; }
 .panes { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .rail, .sidebarWork { overscroll-behavior-y: contain; }
-.chatPane { display: grid; min-width: 0; flex: none; grid-template-rows: auto minmax(0,1fr); min-height: 0; }
+.chatPane {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  flex: none;
+  /* Keep the longest chat option from widening the header and transcript beyond the split. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
 .chatPane > header { display: flex; gap: 10px; padding: 12px 18px; align-items: center; }
 .chatPane > header button { flex: none; padding: 4px; background: none; border: none; font: inherit; color: var(--athena-text-secondary); font-size: 12px; cursor: pointer; }
 .chatPane > header button:last-child { font-size: 18px; }
