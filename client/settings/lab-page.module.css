@@ -44,7 +44,11 @@
 .compare h2 {font-size:16px; font-weight:600;margin:0}
 .pin {background:transparent; color:var(--athena-text-secondary); font-size:13px}
 .compare p {color:var(--athena-text-secondary);font-size:13px;line-height:1.55;margin:7px 0}
-.groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:8px;margin:14px 0}
+.compare .delivery {color:var(--athena-text);padding:10px 14px;border-radius:12px;background:var(--athena-hover)}
+.groups {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:14px 0}
+@container (max-width: 842px) { .groups {grid-template-columns:repeat(3,minmax(0,1fr))} }
+@container (max-width: 450px) { .groups {grid-template-columns:repeat(2,minmax(0,1fr))} }
+@container (max-width: 308px) { .groups {grid-template-columns:1fr} }
 .groups button {padding:13px 12px;background:transparent;border-radius:13px;border:1px solid var(--athena-chat-line);font-size:13px;color:inherit;text-align:left;line-height:1.35}
 .groups button:hover {background:var(--athena-hover)}
 .groups button strong {font-size:14px}

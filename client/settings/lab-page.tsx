@@ -13,12 +13,13 @@ const features = [
 ] as const
 const presets = [
   ['A','0000','lab.A'],['B','1000','lab.B'],['C','1100','lab.C'],['D','1110','lab.D'],['E','1101','lab.E'],
+  ['F','delivery','lab.F'],
 ] as const satisfies readonly (readonly [AthenaLabUpdate['key'],string,AthenaKey])[]
 
 export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabStore }) {
   const id = useId()
   const { value, saving, error } = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const signature=value ? features.map(([k])=>Number(value[k])).join('') : ''
+  const signature=value?.delivery ? 'delivery' : value ? features.map(([k])=>Number(value[k])).join('') : ''
   const group=presets.find(([,bits])=>bits===signature)?.[0]
   useEffect(() => {
     const refresh = () => { void store.load() }
@@ -51,11 +52,12 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
           <p>{t('lab.compareDetail')}</p>
           {value.compare && <>
           <div className={css.groups} role="group" aria-label={t('lab.presets')}>
-            {presets.map(([key,bits,label])=><button key={key} type="button" aria-pressed={signature===bits}
+            {presets.map(([key,bits,label])=><button key={key} type="button" aria-label={key+' '+t(label)} aria-pressed={signature===bits}
               disabled={!!saving} onClick={()=>void store.change(key)}>
               <strong>{key}</strong><span>{t(label)}</span>
             </button>)}
           </div>
+            {value.delivery && <p className={css.delivery}>{t('lab.deliveryDetail')}</p>}
             <p>{t('lab.compareHint')}</p>
             <button type="button" role="switch" className={css.pin} aria-checked={!!value.personalize}
               disabled={!!saving} onClick={()=>void store.change('personalize')}>
@@ -64,7 +66,7 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
             <p>{t('lab.personalizeHint')}</p>
           </>}
         </div>
-        {value.compare && <div className={css.list} aria-busy={!!saving}>
+        {value.compare && !value.delivery && <div className={css.list} aria-busy={!!saving}>
           {features.map(([key,label,detail]) => (
             <button type="button" key={key} className={css.row} role="switch" aria-checked={value[key]}
               aria-labelledby={id+key} aria-describedby={id+key+'-detail'} aria-disabled={!!saving}

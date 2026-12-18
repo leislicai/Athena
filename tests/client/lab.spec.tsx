@@ -120,3 +120,23 @@ it('sends only the explicit rating and its identifiers and lets the user undo it
   fireEvent.change(select,{target:{value:'undo'}})
   await waitFor(()=>expect(screen.queryByText(t('lab.undo'))).toBeNull())
 })
+
+it('shows delivery as a separate preset and restores the baseline controls on return to C',async()=>{
+  const base={...off,compare:true,guide:true,continuity:true}
+  const get=vi.fn(async()=>ok(base))
+  const set=vi.fn(async({key}:AthenaLabUpdate)=>ok(key==='F'?{...base,delivery:true}:base))
+  render(<LabPage store={new LabStore({get,set})} t={t}/>)
+  const f=await screen.findByRole('button',{name:'F '+t('lab.F')})
+  const c=screen.getByRole('button',{name:'C '+t('lab.C')})
+  expect(c.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(f)
+  await screen.findByText(t('lab.deliveryDetail'))
+  expect(set).toHaveBeenCalledWith({key:'F',enabled:true})
+  expect(f.getAttribute('aria-pressed')).toBe('true')
+  expect(c.getAttribute('aria-pressed')).toBe('false')
+  expect(screen.queryByRole('switch',{name:t('lab.audit')})).toBeNull()
+  fireEvent.click(c)
+  await screen.findByRole('switch',{name:t('lab.guide')})
+  expect(f.getAttribute('aria-pressed')).toBe('false')
+  expect(c.getAttribute('aria-pressed')).toBe('true')
+})

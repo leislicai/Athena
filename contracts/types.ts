@@ -30,6 +30,7 @@ export interface AthenaQuestionUpdate {
 }
 
 export interface AthenaLabSettings {
+  readonly delivery?: boolean
   readonly preference?: AthenaQuestionPreference
   readonly personalize?: boolean
   readonly guide: boolean
@@ -40,7 +41,7 @@ export interface AthenaLabSettings {
 }
 
 export interface AthenaLabUpdate {
-  readonly key: 'guide' | 'continuity' | 'parse' | 'audit' | 'compare' | 'personalize' | 'A' | 'B' | 'C' | 'D' | 'E'
+  readonly key: 'guide' | 'continuity' | 'parse' | 'audit' | 'compare' | 'personalize' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
   readonly enabled: boolean
 }
 
