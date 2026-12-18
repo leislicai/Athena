@@ -8,7 +8,7 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'work' | 'library' | 'assistants'>
-  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'mode' | 'workState' | 'assistantState' | 'artifactContinuation' | 'modalDetails' | 'closeDetails' | 'libraryState' | 'readingDocument' | 'selectedReadVersion' | 'readerFile' | 'readerVersionId' | 'readingAlongside' | 'showOverview' | 'other' | 'view' | 'setView' | 'setSideBySide'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'mode' | 'workState' | 'assistantState' | 'artifactContinuation' | 'modalDetails' | 'closeDetails' | 'libraryState' | 'readingDocument' | 'selectedReadVersion' | 'readerFile' | 'readerVersionId' | 'readingAlongside' | 'other' | 'view' | 'setView' | 'setSideBySide'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'loadExecutionAssistant' | 'locateMessage' | 'reloadContext' | 'openTask'>
   & Pick<ReturnType<typeof useLibraryNavigation>, 'startTaskDraft'>
   & Pick<ReturnType<typeof useSplitView>, 'parallel' | 'split'>
@@ -18,8 +18,10 @@ export function renderWorkspaceOverlays({
   mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
   artifactContinuation, modalDetails, closeDetails, locateMessage,
   startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
-  readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView, setSideBySide
+  readerFile, readerVersionId, readingAlongside, parallel, split, other, view, setView, setSideBySide
 }: Inputs) {
+  // The sidebar may be open while a document is being read from the workspace.
+  const workspaceReader = mode === 'workspace' && libraryState.readerOrigin !== 'quick'
   return (
     <>
     {mode === 'workspace' && workState.drawerTaskId !== null ? (
@@ -97,7 +99,7 @@ export function renderWorkspaceOverlays({
         extractionErrorLabel={t('library.readerExtractionError')}
         unavailableLabel={t('library.readerUnavailable')}
         retryLabel={t('action.retry')}
-        {...readerFile === null || readerVersionId === null ? {} : { onRetry: () => { void library.openFile(readerFile.fileId, readerVersionId) } }}
+        {...readerFile === null || readerVersionId === null ? {} : { onRetry: () => { void library.openFile(readerFile.fileId, readerVersionId, undefined, libraryState.readerOrigin) } }}
         linesLabel={t('library.readerLines')}
         continueLabel={t('library.readerContinue')}
         closeLabel={t('library.readerClose')}
@@ -105,7 +107,7 @@ export function renderWorkspaceOverlays({
         downloadLabel={t('library.readerDownload')}
         revealLabel={t('library.readerRevealVersion')}
         quoteLabel={t('library.quoteSelection')}
-        {...view==='library' && selectedReadVersion && readerFile?.supported && !readerFile.removedAt && !showOverview ? {
+        {...workspaceReader && view === 'library' && selectedReadVersion && readerFile?.supported && !readerFile.removedAt ? {
           onJoin:()=>{
             library.stageFiles([readerFile],selectedReadVersion)
             library.closeReader()
@@ -114,7 +116,7 @@ export function renderWorkspaceOverlays({
         } : {}}
         onClose={() => { readingAlongside.current = false; library.closeReader() }}
         onReadMore={() => { void (readingDocument ? library.readDocumentMore() : library.readMore()) }}
-        {...mode === 'workspace' && !showOverview ? { onQuote: (excerpt, citation) => {
+        {...workspaceReader ? { onQuote: (excerpt, citation) => {
           const fileId = libraryState.selectedFile?.fileId
           const versionId = libraryState.readVersionId
           if (fileId === undefined || versionId === null) return

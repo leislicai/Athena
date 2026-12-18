@@ -181,21 +181,22 @@ it('reviews v2 once and removes the completed item without rewriting the previou
   expect(JSON.stringify(props.state.messages)).toBe(history)
 })
 
-it('uses the same filters, activity target and workspace action in both presentations', () => {
+it('opens independent sections and keeps the activity target and workspace action available', () => {
   const { props } = fixture()
   const feed = { ...props.feed, items: [
     { seq: 1, type: 'task.started', taskId: 'a', at: running.updatedAt, summary: '正在起草' },
     { seq: 2, type: 'task.awaiting_confirm', taskId: 'b', executionId: 'v2', at: running.updatedAt, summary: '可确认初稿' },
   ] as const }
   const view = render(<QuickPanel {...props} feed={feed} />)
+  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
   fireEvent.click(view.getByRole('button', { name: '工作成果' }))
   expect(view.queryByText('正在起草')).toBeNull()
   fireEvent.click(view.getByText('可确认初稿'))
   expect(feed.onOpenTask).toHaveBeenCalledWith('b', 'v2')
   fireEvent.click(view.getByRole('button', { name: '待我处理' }))
-  expect(view.queryByText('可确认初稿')).toBeNull()
+  expect(view.getByText('可确认初稿')).toBeTruthy()
   expect(view.getByText('会议纪要')).toBeTruthy()
-  expect(view.queryByText('试点汇报')).toBeNull()
+  expect(view.getByText('试点汇报')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: '全部动态' }))
   expect(view.getByText('正在起草')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: '查看全部工作' }))
@@ -212,8 +213,8 @@ it('counts two waiting starts and a review as three pending and zero running in 
   const count = (name: string) => view.getByRole('heading', { name, level: 2 }).textContent
   const select = (name: string) => fireEvent.click(view.getByRole('button', { name }))
   expect(view.queryByRole('button', { name: '进行中' })).toBeNull()
-  expect(view.queryByRole('heading', { name: '正在执行' })).toBeNull()
-  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('3')
+  expect(count('正在执行')).toBe('正在执行0')
+  expect(count('待我处理')).toBe('待我处理3')
   expect(view.queryByText('事项0')).toBeNull()
   select('待我处理')
   expect(count('待我处理')).toBe('待我处理3')
@@ -221,7 +222,7 @@ it('counts two waiting starts and a review as three pending and zero running in 
   view.rerender(<QuickPanel {...props} work={{ ...work, today: { ...today, needsYou: needsYou.slice(1), active: [running] } }} />)
   expect(count('待我处理')).toBe('待我处理2')
   select('全部动态')
-  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('2')
+  expect(view.getByText('事项1')).toBeTruthy()
   expect(count('正在执行')).toBe('正在执行1')
   expect(view.getByText(/1\/3/)).toBeTruthy()
   expect(view.getByText('试点汇报')).toBeTruthy()
@@ -235,14 +236,15 @@ it('includes blocked and paused work in pending, preserves full counts and avoid
     needsResume: [{ ...pending, taskId: 'x', title: '暂停事项', status: 'paused', group: 'needs_resume' }],
   } }
   const view = render(<QuickPanel {...props} work={work} />)
-  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('4')
+  expect(view.getByRole('button', { name: '待我处理', expanded: false }).textContent).toBe('待我处理4')
   fireEvent.click(view.getByRole('button', { name: '待我处理' }))
   expect(view.getByRole('heading', { name: '待我处理', level: 2 }).textContent).toBe('待我处理4')
   expect(view.getByText('暂停事项')).toBeTruthy()
   expect(view.getByText('补资料事项')).toBeTruthy()
-  expect(view.queryByText(running.title)).toBeNull()
+  expect(view.getByText(running.title)).toBeTruthy()
   view.rerender(<QuickPanel {...props} work={{ ...work, todayError: true }} />)
-  expect(view.queryByRole('heading', { level: 2 })).toBeNull()
+  expect(view.queryByRole('heading', { name: /待我处理|正在执行/ })).toBeNull()
+  expect(view.getByRole('button', { name: '全部动态' })).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: zh['action.retry'] }))
   expect(props.onRefresh).toHaveBeenCalledOnce()
 })
@@ -262,6 +264,10 @@ it('groups activity by local date and keeps one result per execution without hid
   expect(view.getByText('昨天')).toBeTruthy()
   expect(view.getByText('修订稿')).toBeTruthy()
   expect(view.queryByText('定时任务')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '今天' }))
+  expect(view.queryByText('修订稿')).toBeNull()
+  expect(view.getByText('首稿')).toBeTruthy()
+  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
   fireEvent.click(view.getByRole('button', { name: '工作成果' }))
   expect(view.queryByText('修订稿')).toBeNull()
   expect(view.getByText('首稿')).toBeTruthy()
@@ -290,7 +296,7 @@ it('loads earlier results separately and retries the same cursor without losing 
   expect(readResults.mock.calls).toEqual([[undefined], [9], [9]])
   expect(feed.onOpenTask).toHaveBeenCalledWith('old', 'v1')
   expect(view.queryByText(zh['quick.olderResults'])).toBeNull()
-  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
+  fireEvent.click(view.getByRole('button', { name: '工作成果' }))
   expect(view.queryByText('早期成果')).toBeNull()
 })
 
@@ -308,19 +314,19 @@ it('opens existing goals from activity and avoids navigation to removed goals', 
   expect(feed.onOpenGoal).toHaveBeenCalledOnce()
 })
 
-it('remembers preview expansion and collapsed groups independently when changing filters', () => {
+it('remembers preview expansion and collapsed groups independently when toggling sections', () => {
   const { props } = fixture()
   const active = Array.from({ length: 4 }, (_, i) => ({ ...running, taskId: String(i), title: '事项' + i }))
   const view = render(<QuickPanel {...props} work={{ ...props.work, today: { ...props.work.today!, active } }} />)
   fireEvent.click(view.getByText(/展开全部/))
-  const activeGroup = () => view.getByRole('heading', { name: '正在执行' }).closest('details')!
-  activeGroup().open = false
-  fireEvent(activeGroup(), new Event('toggle'))
+  const activeGroup = view.getByRole('button', { name: '正在执行' })
+  fireEvent.click(activeGroup)
   fireEvent.click(view.getByRole('button', { name: '待我处理' }))
-  expect(view.queryByRole('heading', { name: '正在执行' })).toBeNull()
-  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
-  expect(activeGroup().open).toBe(false)
+  expect(view.queryByText('事项3')).toBeNull()
+  expect(activeGroup.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(activeGroup)
   expect(view.getByText('事项3')).toBeTruthy()
+  expect(view.getByText('会议纪要')).toBeTruthy()
 })
 
 it('acknowledges only loaded results and opens their pinned file separately from work details', async () => {

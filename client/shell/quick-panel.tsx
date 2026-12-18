@@ -1,8 +1,5 @@
-import { Tooltip } from '@athena/platform/client-ui-primitives'
-import { IconActivity, IconWorkList, IconLibrary } from './nav-icons.tsx'
 import { QuickGroups } from './quick-groups.tsx'
 import { PlanEditor } from '../conversation/plan-editor.tsx'
-import ui from '../theme/page.module.css'
 import css from './quick.module.css'
 import { Icon, WorkBadge, type QuickPanelProps } from './quick-panel-types.tsx'
 import { useQuickRoute } from './use-quick-route.tsx'
@@ -15,12 +12,7 @@ import { renderQuickFooter } from './quick-footer.tsx'
 
 export { type QuickWorkDraft, EMPTY_QUICK_DRAFT, type QuickPanelProps } from './quick-panel-types.tsx'
 
-const filters = [
-  ['quick.all', IconActivity], ['work.today.pending', IconWorkList],
-  ['quick.outputsFilter', IconLibrary],
-] as const
-
-/** In-app navigation for the floating work panel. */
+/** The workspace sidebar and the compact window share work navigation. */
 export function QuickPanel({
   t, feed, state, conversation, work, pending, library, assistants, drafts, onDraftChange, onAddResources,
   onSupplement, onResume, onReadPlan, onApprove, onRevise, onConfirmResult, onReadReceipt,
@@ -31,8 +23,8 @@ export function QuickPanel({
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,
-    setSupplementing, editing, setEditing, filter, rows, supplementing, requestIds, bindings,
-    visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
+    setSupplementing, editing, setEditing, rows, supplementing, requestIds, bindings,
+    visibleReplies, plan, planError, setRetry, loadError, closed, above, selected,
     enterError
   } = useQuickRoute({ work, state })
   const { rememberListPosition, showDetail, tail, pendingPlanVersion } = useQuickDetail({
@@ -47,7 +39,6 @@ export function QuickPanel({
     conversation, onNewRequest, setSupplementing, onSupplement, onOpenInWorkspace, route, showDetail,
     onResume, editing, setEditing, setPlan, currentDetail, isNew, taskId, drafts
   })
-  const count = work.todayError ? 0 : rows?.pending.length ?? 0
   const unread = Boolean(work.unreadResultSeq)
   return (
     <QuickGroups><section data-route={route.kind} className={css.quick} aria-label={t('quick.open')} onKeyDown={event => {
@@ -55,29 +46,15 @@ export function QuickPanel({
       event.preventDefault()
       if (entering === null && !newSubmitting && !supplementing) goBack()
     }}>
-      <header className={css.pageHead}>
-        {route.kind === 'list' ? <div role="group" aria-label={t('activity.title')} className={`${ui.tabs} ${css.filters}`}>
-          {filters.map(([key, Glyph]) => <Tooltip key={key} portal label={t(key)} side="top">
-            <button type="button" aria-label={t(key)} aria-pressed={filter === key} onClick={() => {
-              setFilter(key)
-              listPosition.current = 0
-              if (scroll.current) scroll.current.scrollTop = 0
-            }}>
-              <Glyph size={17} />
-              {key === 'work.today.pending' && count > 0 && <b className={css.tabBadge}>{count > 99 ? '99+' : count}</b>}
-              {key === 'quick.outputsFilter' && unread && <b className={css.tabDot} title={t('quick.unread')} />}
-            </button>
-          </Tooltip>)}
-        </div> : <>
-          <button type="button" className={css.back} onClick={goBack} disabled={entering !== null || newSubmitting || supplementing}>
-            <Icon name="back" />{t(route.kind === 'chat' ? 'quick.backDetails' : 'quick.backList')}
-          </button>
-          {isNew ? <h1>{t('quick.newWork')}</h1> : task === undefined ? null : <div className={css.detailHeading}>
-            <h1 ref={heading} tabIndex={-1}>{task.title}</h1>
-            <WorkBadge t={t} task={task} />
-          </div>}
-        </>}
-      </header>
+      {route.kind !== 'list' && <header className={css.pageHead}>
+        <button type="button" className={css.back} onClick={goBack} disabled={entering !== null || newSubmitting || supplementing}>
+          <Icon name="back" />{t(route.kind === 'chat' ? 'quick.backDetails' : 'quick.backList')}
+        </button>
+        {isNew ? <h1>{t('quick.newWork')}</h1> : task === undefined ? null : <div className={css.detailHeading}>
+          <h1 ref={heading} tabIndex={-1}>{task.title}</h1>
+          <WorkBadge t={t} task={task} />
+        </div>}
+      </header>}
 
       {enterError || work.error === 'action' ? <p className={css.notice} role="alert">{t('work.error.action')}</p> : null}
       <div className={css.scroll} key={route.kind} ref={scroll} onScroll={event => {
@@ -89,7 +66,7 @@ export function QuickPanel({
       }}>
         {route.kind === 'list' ? <>
           {renderQuickList({
-            filter, heading, t, rows, work, onRefresh, showDetail, entering, state, supplementing,
+            heading, t, rows, work, onRefresh, showDetail, entering, state, supplementing,
             primaryAction, feed: { ...feed, onOpenFile, unread }
           })}
         </> : route.kind === 'detail' && task !== undefined ? (

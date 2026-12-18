@@ -108,11 +108,11 @@ export function useWorkspaceNavigation({
   useEffect(() => window.dshDesktop?.panel?.onToggleQuick?.(showQuick), [showQuick])
 
   const navigate = useCallback((next: RootView) => {
-    setOverview(false)
+    if (narrow) setOverview(false)
     if (work.getSnapshot().drawerTaskId !== null) closeDetails()
     if (next === 'conversation') setSideBySide(false)
     setView(next)
-  }, [closeDetails, work])
+  }, [closeDetails, work, narrow])
   const [directoryPickerError, setDirectoryPickerError] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
   const { selected: topic, choose: switchTopic, attach, titles, projected, positions, requests, drafts } = useTopics(state, conversation, library)

@@ -34,7 +34,7 @@ it('keeps the panel open for nested dialogs and returns focus after Escape', () 
     const [open, setOpen] = useState(false)
     return <>
       <button aria-controls="athena-quick" onClick={() => setOpen(!open)}>Athena</button>
-      {open && <QuickFlyout t={t} onClose={() => setOpen(false)}><input aria-label="草稿" /></QuickFlyout>}
+      {open && <QuickFlyout overlay t={t} onClose={() => setOpen(false)}><input aria-label="草稿" /></QuickFlyout>}
     </>
   }
   render(<Page />)
@@ -55,4 +55,15 @@ it('keeps the panel open for nested dialogs and returns focus after Escape', () 
   fireEvent.click(opener)
   fireEvent.pointerDown(document.body)
   expect(screen.queryByRole('complementary')).toBeNull()
+})
+
+it('keeps a docked sidebar open while the workspace is in use', () => {
+  const onClose = vi.fn()
+  render(<><input aria-label="正文" /><QuickFlyout t={t} onClose={onClose}>内容</QuickFlyout></>)
+  const input = screen.getByRole('textbox')
+  fireEvent.pointerDown(input)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(onClose).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: t('work.drawer.close') }))
+  expect(onClose).toHaveBeenCalledOnce()
 })

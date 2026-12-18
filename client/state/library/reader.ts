@@ -7,7 +7,8 @@ import { TEXT_LINES, PAGE_SIZE } from './contracts.ts'
 type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'readDocumentMore' | 'readMore' | 'readerRequestId' | 'remote' | 'state'>
 
 /** Read file metadata and begin reading its exact current version. */
-export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string): Promise<void> {
+export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string,
+  origin: 'workspace' | 'quick' = 'workspace'): Promise<void> {
   const readerRequestId = ++ctx.readerRequestId
   const result = await ctx.remote.libraryFileGet({ fileId, opened: true })
   if (readerRequestId !== ctx.readerRequestId) return
@@ -15,7 +16,7 @@ export async function openFile(ctx: Access, fileId: string, versionId?: string, 
   const selectedVersionId = versionId ?? result.value.file.currentVersionId
   const version = result.value.versions.find(item => item.versionId === selectedVersionId)
   ctx.patch({ versionsByFileId: { ...ctx.state.versionsByFileId, [fileId]: result.value.versions } })
-  ctx.patch({ selectedFile: result.value.file, versions: result.value.versions, readVersionId: selectedVersionId,
+  ctx.patch({ selectedFile: result.value.file, readerOrigin: origin, versions: result.value.versions, readVersionId: selectedVersionId,
     readText: '', readLines: 0, readOffset: 1, readEof: false, readBlocks: [], readExtractionId: sourceExtractionId ?? null,
     readExtractionState: version?.extractionState ?? null, readBlockCursor: undefined, readErrorMessage: null,
     reading: false, error: null })
@@ -195,7 +196,7 @@ export async function downloadVersion(ctx: Access, fileId: string, versionId: st
 /** Close the reader without changing persistent references. */
 export function closeReader(ctx: Access): void {
   ctx.readerRequestId += 1
-  ctx.patch({ selectedFile: null, versions: [], readVersionId: null, readText: '', readLines: 0,
+  ctx.patch({ selectedFile: null, readerOrigin: 'workspace', versions: [], readVersionId: null, readText: '', readLines: 0,
     readOffset: 1, readEof: true, readBlocks: [], readExtractionId: null, readExtractionState: null,
     readBlockCursor: undefined, readErrorMessage: null, reading: false })
 }

@@ -183,12 +183,13 @@ describe('Athena library client state', () => {
         sha256: 'sha', offset: request.offset ?? 0, text: 'new content', lines: 1, eof: true }),
     }))
 
-    const oldRead = store.openFile('old')
+    const oldRead = store.openFile('old', undefined, undefined, 'quick')
     await store.openFile('new')
     resolveOld(ok({ file: file('old'), versions: [version('old-v1')] }))
     await oldRead
     expect(store.getSnapshot().selectedFile?.fileId).toBe('new')
     expect(store.getSnapshot().readText).toBe('new content')
+    expect(store.getSnapshot().readerOrigin).toBe('workspace')
   })
 
   it('starts text reads at line 1 and preserves the newline between pages', async () => {
@@ -237,7 +238,8 @@ describe('Athena library client state', () => {
       },
     }))
 
-    await store.openFile('deck', 'deck-v3', 'extraction-v3')
+    await store.openFile('deck', 'deck-v3', 'extraction-v3', 'quick')
+    expect(store.getSnapshot().readerOrigin).toBe('quick')
 
     expect(requests).toEqual([{ fileId: 'deck', versionId: 'deck-v3', extractionId: 'extraction-v3', limit: 50 }])
     expect(store.getSnapshot().readExtractionId).toBe('extraction-v3')

@@ -292,8 +292,8 @@ export class LibraryStore {
   }
 
   /** Read file metadata and begin reading its exact current version. */
-  openFile(fileId: string, versionId?: string, sourceExtractionId?: string): Promise<void> {
-    return reader.openFile(this.access, fileId, versionId, sourceExtractionId)
+  openFile(fileId: string, versionId?: string, sourceExtractionId?: string, origin?: LibraryState['readerOrigin']): Promise<void> {
+    return reader.openFile(this.access, fileId, versionId, sourceExtractionId, origin)
   }
 
   /** Re-read an open version when its exact pending extraction becomes durable. */

@@ -115,6 +115,19 @@ it('moves the work selection between pinned and recent rows and labels their act
   rerender(sidebar({ ...props, selectedTaskId: recent.taskId }))
   expect(pinRow.hasAttribute('aria-current')).toBe(false)
   expect(row.getAttribute('aria-current')).toBe('true')
+  const collapse = (pane: string) => fireEvent.click(screen.getByRole('button', {
+    name: zh['settings.hidePane'].replace('{pane}', pane),
+  }))
+  collapse(zh['work.sidebar.pinned'])
+  expect(screen.queryByRole('button', { name: pinned.title })).toBeNull()
+  expect(row.isConnected).toBe(true)
+  collapse(zh['work.sidebar.recent'])
+  expect(row.isConnected).toBe(false)
+  collapse(zh['chat.list'])
+  const rail = screen.getByRole('navigation')
+  expect(rail.closest('aside')?.dataset.collapse).toBe('true')
+  fireEvent.click(within(rail).getByRole('button', { name: zh['chat.list'] }))
+  expect(rail.closest('aside')?.dataset.collapse).toBe('false')
 })
 
 it('opens the chat shelf over a constrained conversation and consumes Escape before the work panel', () => {

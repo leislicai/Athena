@@ -5,6 +5,7 @@ import { zh, en } from '../locales/schedules.ts'
 import { useState, useEffect } from 'react'
 import { signalWorkspaceReady } from '../state/panel-mode.ts'
 import { IdentityProvider } from './identity.tsx'
+import { QuickGroups } from './quick-groups.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
 import { LabProvider } from '../conversation/consultation.tsx'
 import { QuestionsContext } from '../conversation/question-panel.tsx'
@@ -94,7 +95,7 @@ export function AthenaRoot({
     activityTasks, pending, setSplitWidth, parallel, split, toggleSplit, discussion, splitWidth,
     rightId, openRight, choices, sibling
   } = useSplitView({
-    workState, view, topic, topicWorkId, approvalState, sideBySide, other, t, sideTitles, setOverview,
+    workState, view, topic, topicWorkId, approvalState, sideBySide, other, t, sideTitles, narrow, setOverview,
     setSideBySide, chooseTopic, attach, readingAlongside, work, goals, library, memory,
     assistantState, startNewWorkFromArtifact, continueArtifactWork
   })
@@ -246,9 +247,12 @@ export function AthenaRoot({
         mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
         artifactContinuation, modalDetails, closeDetails, locateMessage,
         startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
-        readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView, setSideBySide
+        readerFile, readerVersionId, readingAlongside, parallel, split, other, view, setView, setSideBySide
       })}
-      {showOverview && <QuickFlyout t={t} models={modelState} onModelSettings={openModelSettings} onClose={closeQuick}>{quickPanel}</QuickFlyout>}
+      <QuickGroups>
+        {showOverview && <QuickFlyout t={t} models={modelState} onModelSettings={openModelSettings}
+          overlay={narrow} onClose={closeQuick}>{quickPanel}</QuickFlyout>}
+      </QuickGroups>
     </div>
     </IdentityProvider>
     </ScheduleContext.Provider>

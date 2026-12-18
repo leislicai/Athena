@@ -9,8 +9,7 @@
   text-align: start;
 }
 
-.workIcon,
-.emptyIcon {
+.workIcon {
   display: grid;
   flex: none;
   width: 32px;
@@ -23,8 +22,9 @@
 
 .rowText {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
-  gap: 5px;
+  gap: 3px;
   min-width: 0;
 }
 
@@ -85,4 +85,3 @@
   color: var(--athena-text-secondary);
   font-size: 12px;
 }
-
