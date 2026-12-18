@@ -1,0 +1,36 @@
+.panel {
+  display:flex; flex-direction:column; width:min(100%, 820px); max-height:min(64vh, 530px); min-width:0;
+  margin-inline:auto; border-radius:22px; border:1px solid var(--athena-chat-line);
+  color:var(--athena-text); background:var(--athena-panel);
+  box-shadow:0 4px 22px rgb(0 0 0 / 6%); overflow:hidden;
+}
+.body {padding:18px 16px 2px; overflow:auto; min-height:0; overscroll-behavior:contain}
+.body header,.panel footer,.row,.other {display:flex; align-items:center; gap:12px}
+.body header,.panel footer {justify-content:space-between}
+.body header {padding:0 6px 12px; font-size:16px; line-height:1.55; align-items:baseline; overflow-wrap:anywhere}
+.body strong {font-weight:600}
+.body small,.body p {font-size:13px; line-height:1.55; color:var(--athena-text-secondary)}
+.body header small {white-space:nowrap; flex:none; color:var(--athena-muted)}
+.body p {margin:0 6px 10px}
+.row {font-size:14px; line-height:1.5; padding:12px; border-radius:12px; cursor:pointer; border:1px solid transparent; margin:2px 0; overflow-wrap:anywhere}
+.row small {display:block; margin-top:3px}
+.row:hover {background:var(--athena-hover)}
+.row[data-selected=true] {background:color-mix(in srgb,var(--athena-marker) 9%,transparent); border-color:color-mix(in srgb,var(--athena-marker) 32%,transparent)}
+.row input[type=radio] {appearance:auto; width:17px; height:17px; flex:none; margin:0; accent-color:var(--athena-marker);cursor:pointer}
+.other {flex:none;cursor:pointer}
+.input {background:transparent; border:none; min-width:0; flex:1; font:inherit; color:inherit; outline:none}
+.input:focus-visible {box-shadow:0 1px var(--athena-marker)}
+.panel footer {padding:12px 20px 14px; border-top:1px solid var(--athena-chat-line)}
+.panel button {font:inherit; font-size:13px; font-weight:520; border:none; padding:8px 16px; border-radius:99px; cursor:pointer}
+.stop {background:transparent; color:var(--athena-text-secondary)}
+.stop:hover {background:var(--athena-hover)}
+.submit {color:var(--athena-panel); background:var(--athena-text)}
+.submit span {font-size:16px; margin-inline-start:3px}
+.submit:disabled {opacity:.35;cursor:default}
+@media(max-height:520px){.panel{max-height:58vh}.body{padding:10px}.panel footer{padding:6px 12px}}
+
+.recap {align-self:center; width:min(92%, 620px); padding:12px 18px; margin:8px auto; border-left:2px solid var(--athena-marker); font-size:14px; line-height:1.6; overflow-wrap:anywhere; color:var(--athena-text)}
+.recap span {color:var(--athena-text-secondary)}
+.recap div {margin-top:5px}
+.recap small {margin-right:10px; color:var(--athena-muted)}
+.note {display:block; font-size:12px; line-height:1.5; margin-top:6px; color:var(--athena-text-secondary); overflow-wrap:anywhere}

@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { AthenaScheduleRequest as Request, AthenaScheduleValue, AthenaScheduleItem, AthenaOfficeRuntimeValue } from '../../../../contracts/types.ts'
+import { publicMessages } from '../../../../service/work/chat-search.ts'
 import { SchedulePlans, planFor, type Plan } from '../../../../service/work/schedule-plans.ts'
 import type { WorkStore } from '../../../../service/work/store.ts'
 import type { LibraryStore } from '../../../../service/library/store.ts'
@@ -46,11 +47,7 @@ export class ScheduleManager {
     if (selected.version && selected.id) data = (await this.library.readAllContent(selected.id, selected.version)).content
     if (plan.scope === 'chat') {
       const agent = await this.runtime.resolveAgent(plan.origin)
-      data = agent.session.snapshotEvents().flatMap(e => {
-        const blocks = e.type === 'user/message' && e.data.source.kind === 'user' ? e.data.content
-          : e.type === 'assistant/message' && !e.data.message.content.some(b => b.type === 'tool-call') ? e.data.message.content : []
-        return blocks.flatMap(b => b.type === 'text' ? [b.text] : [])
-      }).slice(-12).join('\n')
+      data = [...publicMessages(agent.session.snapshotEvents(),false)].slice(-12).map(line=>line.body).join('\n')
     }
     return ['这是自动运行。现在执行任务，最终回答直接给出完整正文，不要只回复已生成、已完成或再次设置定时任务。',
       '时间 ' + new Date().toLocaleString('zh-CN') + ' ' + Intl.DateTimeFormat().resolvedOptions().timeZone,

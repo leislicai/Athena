@@ -3,9 +3,35 @@
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Bumped only with a backward-compatible migration step. */
-export const SCHEMA_VERSION = 31
+export const SCHEMA_VERSION = 32
 
 const DDL: readonly string[] = [
+  'CREATE TABLE IF NOT EXISTS tr_experiment (session TEXT PRIMARY KEY, config TEXT NOT NULL, first_request TEXT NOT NULL, input_digest TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS tr_run (session TEXT NOT NULL, request TEXT NOT NULL, config TEXT NOT NULL, reader TEXT, reviewer TEXT, PRIMARY KEY(session,request))',
+  "CREATE TABLE IF NOT EXISTS tr_preference (id INTEGER PRIMARY KEY CHECK (id=1),mode TEXT NOT NULL CHECK(mode IN ('auto','balanced','fewer','more')))",
+  `CREATE TABLE IF NOT EXISTS tr_feedback (
+    seq INTEGER PRIMARY KEY, session TEXT NOT NULL, request TEXT NOT NULL,
+    value TEXT NOT NULL CHECK(value IN ('missed','right','excess')), UNIQUE(session,request),
+    FOREIGN KEY(session,request) REFERENCES tr_run(session,request) ON DELETE CASCADE)`,
+  `CREATE TABLE IF NOT EXISTS tr_work (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, task TEXT NOT NULL, head INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(owner,task))`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS tr_task ON tr_work(task) WHERE task<>''",
+  `CREATE TABLE IF NOT EXISTS tr_input (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, request TEXT NOT NULL,
+    work TEXT NOT NULL REFERENCES tr_work(id) ON DELETE CASCADE, digest TEXT NOT NULL,
+    protection INTEGER NOT NULL, view INTEGER NOT NULL, received INTEGER NOT NULL,
+    origin TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', revision INTEGER,
+    UNIQUE(source,request,origin))`,
+  'CREATE INDEX IF NOT EXISTS tr_queue ON tr_input(work,status,seq)',
+  `CREATE TABLE IF NOT EXISTS tr_revision (
+    work TEXT NOT NULL REFERENCES tr_work(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
+    event TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(work,revision), UNIQUE(work,event))`,
+  `CREATE TABLE IF NOT EXISTS tr_call (
+    seq INTEGER PRIMARY KEY REFERENCES tr_input(seq) ON DELETE CASCADE, basis INTEGER NOT NULL,
+    budget INTEGER NOT NULL, elapsed INTEGER, outcome TEXT NOT NULL, usage TEXT)`,
+  `CREATE TABLE IF NOT EXISTS tr_check_required (
+    execution TEXT PRIMARY KEY, basis TEXT NOT NULL)`,
   'CREATE TABLE IF NOT EXISTS athena_delivery_checks (execution_id TEXT PRIMARY KEY, failures INTEGER NOT NULL, result TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS athena_summary_previews (session_id TEXT PRIMARY KEY,value TEXT NOT NULL)',
   `CREATE TABLE IF NOT EXISTS athena_intent_revisions (
@@ -17,6 +43,10 @@ const DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS athena_summary_receipts (
     session_id TEXT NOT NULL, destination_id TEXT NOT NULL, request_id TEXT NOT NULL,
     status TEXT NOT NULL CHECK(status IN ('pending','delivered','unknown')), PRIMARY KEY(session_id,request_id))`,
+  `CREATE TABLE IF NOT EXISTS tr_operation (
+    id TEXT PRIMARY KEY, side TEXT NOT NULL, request TEXT NOT NULL, destination TEXT NOT NULL,
+    digest TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('reserved','dispatching','pending','unknown','delivered','cancelled')),
+    UNIQUE(side,request), FOREIGN KEY(side,request) REFERENCES athena_summary_receipts(session_id,request_id) ON DELETE CASCADE)`,
   'CREATE TABLE IF NOT EXISTS athena_schedule_plans (id TEXT PRIMARY KEY, plan TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS athena_schedule_runs (id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, destination TEXT, result TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS athena_schedule_history ON athena_schedule_runs(schedule_id)',
@@ -285,10 +315,45 @@ const DDL: readonly string[] = [
  * @returns the open database.
  */
 export async function openWorkDatabase(path: string): Promise<DatabaseSync> {
-  const { DatabaseSync } = await import('node:sqlite')
+  const { DatabaseSync, backup } = await import('node:sqlite')
   const db = new DatabaseSync(path)
+  // Reject unknown formats before the first DDL or application data mutation.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").get()) {
+    const row = db.prepare('SELECT version FROM schema_meta LIMIT 1').get()
+    if (row && (!Number.isInteger(row.version) || Number(row.version) < 1 || Number(row.version) > SCHEMA_VERSION)) {
+      db.close()
+      throw new Error('athena-work: unsupported schema version ' + String(row.version))
+    }
+    if (row && Number(row.version)<SCHEMA_VERSION && path!==':memory:' && path) {
+      // SQLite backup includes committed WAL pages. Never copy just the base file.
+      try {
+        const { randomUUID } = await import('node:crypto')
+        const target = path+'.before-v'+String(SCHEMA_VERSION)+'-'+randomUUID()+'.bak'
+        await backup(db,target)
+        const copy=new DatabaseSync(target,{readOnly:true})
+        try {
+          if (copy.prepare('PRAGMA quick_check').get()?.quick_check!=='ok' ||
+            copy.prepare('SELECT version FROM schema_meta LIMIT 1').get()?.version!==row.version)
+            throw new Error('无法核对工作库备份，已停止升级。')
+        } finally { copy.close() }
+      } catch (error) { db.close(); throw error }
+    }
+  }
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA foreign_keys = ON')
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    migrate(db)
+    db.exec('COMMIT')
+    return db
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    db.close()
+    throw error
+  }
+}
+
+function migrate(db:DatabaseSync):void {
   for (const statement of DDL) db.exec(statement)
   for (const table of ['resource_links', 'execution_file_inputs'] as const) {
     const columns = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as unknown as { name?: string }[]).map(column => column.name))
@@ -404,10 +469,9 @@ export async function openWorkDatabase(path: string): Promise<DatabaseSync> {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === 20) {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
-  } else if (meta.version === 21 || meta.version === 22 || meta.version === 23 || meta.version === 24 || meta.version === 25 || meta.version === 26 || meta.version === 27 || meta.version === 28 || meta.version === 29 || meta.version === 30) {
+  } else if (meta.version === 21 || meta.version === 22 || meta.version === 23 || meta.version === 24 || meta.version === 25 || meta.version === 26 || meta.version === 27 || meta.version === 28 || meta.version === 29 || meta.version === 30 || meta.version === 31) {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === SCHEMA_VERSION) {
     // Current schema is ready.
   } else throw new Error(`athena-work: unsupported schema version ${String(meta.version)}`)
-  return db
 }

@@ -194,6 +194,7 @@ export class SharedConversation implements ConversationStore {
     discussionTaskId?: string | null,
   ): Promise<boolean> {
     const binding = this.binding
+    const submitted=performance.now()
     const trimmed = text.trim()
     if (binding === undefined || trimmed === '' || this.state.phase !== 'subscribed') return false
     this.patch({ sending: true, error: null })
@@ -231,17 +232,16 @@ export class SharedConversation implements ConversationStore {
           return false
         }
       }
-      const result = refs.length > 0 || discussionTaskId !== undefined
-        ? await this.services.athena.librarySendWithResources({
+      const result = await this.services.athena.librarySendWithResources({
           sessionId: binding.sessionId,
           requestId,
           mode: 'queue',
           text: trimmed,
           refs,
           ...(discussionTaskId === undefined ? {} : { discussionTaskId }),
+          elapsedMs: Math.ceil(performance.now()-submitted),
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         })
-        : await binding.session.prompt([{ type: 'text', text: trimmed }], 'queue', undefined, requestId)
       if (!result.ok) {
         submission.abandon()
         abandonSubmission = undefined

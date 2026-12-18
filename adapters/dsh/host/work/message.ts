@@ -13,6 +13,11 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly planId?: string | undefined
       readonly planVersion?: number | undefined
       readonly summaryReceipt?: { readonly confirmed: string; readonly unknown: string; readonly omitted: string }
+      readonly labPlan?: { readonly action:'direct'|'assume'|'ask'; readonly detail?:string }
+      readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
+      readonly labReview?: { readonly outcome: string; readonly detail?: string }
+      readonly reviewDraft?: true
+      readonly draftResult?: { readonly messageSeq: number; readonly issue?: string }
       readonly clarification?: { readonly question: string; readonly options: readonly string[] }
       readonly sections: readonly { readonly name: string; readonly text: string }[]
     }
@@ -41,6 +46,11 @@ export function workMessage(source: Omit<AthenaWorkSource, 'kind' | 'sections'> 
       ...(planId === undefined ? {} : { planId }),
       ...(planVersion === undefined ? {} : { planVersion }),
       ...(source.summaryReceipt ? { summaryReceipt: source.summaryReceipt } : {}),
+      ...(source.labPlan ? {labPlan:source.labPlan} : {}),
+      ...(source.labReader ? {labReader:source.labReader} : {}),
+      ...(source.labReview ? {labReview:source.labReview} : {}),
+      ...(source.reviewDraft ? { reviewDraft: true } : {}),
+      ...(source.draftResult ? { draftResult: source.draftResult } : {}),
       ...(source.clarification ? { clarification: source.clarification } : {}),
       sections,
     },

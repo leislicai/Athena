@@ -14,13 +14,12 @@ export const MEMORY_POLICY = [
   '- 不同事项分别提交；保存后，用简短业务语言告知用户结果。',
 ].join('\n');
 
+
 export function registerAthenaMemoryPolicy(ctx) {
   ctx.systemPrompt.section({
     name: 'athena:memory-policy',
     order: ctx.systemPrompt.getSectionOrder('TEAM_POLICY') + 50,
-    text: process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1'
-      ? '仅在用户明确说记住时，用 athena_memory_remember_explicit 原样保存周报表达偏好，保留受众和文种。不要自动建议保存，不保存单次要求或许可。按实际结果报告，可在个人记忆中查看、修改或归档。'
-      : MEMORY_POLICY,
+    text: MEMORY_POLICY,
   });
 }
 

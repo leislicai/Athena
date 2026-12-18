@@ -1,5 +1,11 @@
 /** 简体中文 */
 export const zh = {
+  'question.other':'其他',
+  'question.choice':'单选',
+  'question.input':'输入你的想法…',
+  'question.submit':'继续',
+  'question.stop':'停止本轮',
+  'question.result':'你的选择',
   'review.heading': '主聊汇总 · 第 {n} 版',
   'review.edit': '核对正文',
   'review.body': '发送前可修改正文',
@@ -154,6 +160,12 @@ export const zh = {
 
 /** English */
 export const en = {
+  'question.other':'Other',
+  'question.choice':'Choose one',
+  'question.input':'Write your own answer…',
+  'question.submit':'Continue',
+  'question.stop':'Stop this turn',
+  'question.result':'Your choice',
   'review.heading': 'Main chat summary · v{n}',
   'review.edit': 'Review summary',
   'review.body': 'Edit before sending',

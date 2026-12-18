@@ -1,4 +1,4 @@
-import { DeliveryCheck, SummaryPresentation } from './delivery.ts'
+import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './delivery.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { type ConversationMessage, type StreamingText } from './contracts.ts'
@@ -31,10 +31,23 @@ function textOf(content: readonly ContentBlock[]): string {
 export function messagesOf(entries: readonly SessionEventLikeEntry[]): ConversationMessage[] {
   const messages: ConversationMessage[] = []
   const scheduleCalls = new Set<string>()
+  const questions=new Map<string,{id:string;question:string}>()
+  const plans=new Map<string,NonNullable<ConversationMessage['labPlan']>>()
+  const readers=new Map<string,NonNullable<ConversationMessage['labReader']>>()
+  function rememberQuestion(callId:string,raw:string) {
+    try {
+      const list=JSON.parse(raw)?.questions
+      const first=list?.[0]
+      if (Array.isArray(list) && list.length===1 && typeof first?.question==='string' && typeof first.id==='string') {
+        questions.set(callId,{id:first.id,question:first.question})
+      }
+    } catch { /* Incomplete call. */ }
+  }
   let cards: NonNullable<ConversationMessage['scheduleCards']> = []
   let hint: { requestId: string; question: string; options: readonly string[] } | undefined
   let requestId: string | undefined
   let receipt = new SummaryPresentation()
+  let draft = new DraftPresentation()
   let audit = new DeliveryCheck()
   let shownCheck: string | undefined
   let hasUserMessage = false
@@ -46,11 +59,15 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     const event = entry.event
     if (event.type === 'turn/start') {
       receipt = new SummaryPresentation()
+      draft = new DraftPresentation()
       audit = new DeliveryCheck()
       shownCheck = undefined
       hint = undefined
       requestId = undefined
       scheduleCalls.clear()
+      readers.clear()
+      plans.clear()
+      questions.clear()
       cards = []
       hasUserMessage = false
       turnSeq = event.seq
@@ -63,14 +80,16 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       const status = receipt.final() ?? (audit.text !== shownCheck ? audit.text : undefined)
       if (status) {
         messages.push({ id: String(event.seq), role: 'assistant', text: status, settled: true, ...turn })
-      } else if (hasUserMessage && (reason === 'blocked' || reason === 'aborted' || reason === 'error' || reason === 'interrupted' || reason === 'max-tokens')) {
-        messages.push({ id: String(event.seq), role: 'reply-failed', text: partial, ...turn, ...(reason === 'aborted' ? { stopped: true } : {}) })
+      } else if (hasUserMessage && ((draft.active && !draft.shown) || reason === 'blocked' || reason === 'aborted' || reason === 'error' || reason === 'interrupted' || reason === 'max-tokens')) {
+        messages.push({ id: String(event.seq), role: 'reply-failed', text: draft.active ? '' : partial, ...turn, ...(reason === 'aborted' ? { stopped: true } : {}) })
       }
       hasUserMessage = false
       turnSeq = undefined
+      draft = new DraftPresentation()
       receipt = new SummaryPresentation()
     }
     if (event.type === 'tool/call') {
+      if(event.data.name==='ask_user_question')rememberQuestion(event.data.callId,event.data.arguments)
       receipt.call(event.data.callId, event.data.name)
       audit.call(event.data.callId, event.data.name)
     }
@@ -88,7 +107,17 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
           }
         } catch { /* Incomplete tool output cannot confirm a schedule. */ }
       }
-      messages.push({ id: String(event.seq), role: 'tool', text: '', ...turn, toolCallId: event.data.message.toolCallId })
+      const question=questions.get(result.toolCallId)
+      questions.delete(result.toolCallId)
+      let decision:ConversationMessage['decision']
+      if(question && !result.isError && !event.data.error){
+        try {
+          const a=JSON.parse(textOf(result.content))?.answers?.[0]
+          const answer=a?.custom || (a?.selected?.length===1 ? a.selected[0] : undefined)
+          if(a?.id===question.id && typeof answer==='string' && answer.trim())decision={question:question.question,answer}
+        } catch { /* An aborted exchange has no confirmed answer. */ }
+      }
+      messages.push({ id: String(event.seq), role: 'tool', text: '', ...turn, toolCallId:result.toolCallId,...(decision?{decision}:{}) })
       continue
     }
     // Render only the durable delivery. Later admission to model history carries the same message.
@@ -105,6 +134,26 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       const source = event.data.source
       if (source.kind !== 'user') {
         receipt.context(source)
+        const meta:unknown=source
+        if (meta && typeof meta==='object' && 'kind' in meta && meta.kind==='plugin:athena-work' &&
+            'requestId' in meta && typeof meta.requestId==='string' && 'labReader' in meta &&
+            (meta.labReader==='applied'||meta.labReader==='skipped'||meta.labReader==='timeout'||
+             meta.labReader==='failed'||meta.labReader==='invalid'||meta.labReader==='oversized'))
+          readers.set(meta.requestId,meta.labReader)
+        if(meta && typeof meta==='object' && 'kind' in meta && meta.kind==='plugin:athena-work' &&
+            'requestId' in meta && typeof meta.requestId==='string' && 'labPlan' in meta){
+          const p=meta.labPlan
+          if(p && typeof p==='object' && 'action' in p &&
+              (p.action==='direct'||p.action==='assume'||p.action==='ask'))
+            plans.set(meta.requestId,{action:p.action,...('detail' in p && typeof p.detail==='string'?{detail:p.detail}:{})})
+        }
+        const checked = draft.context(source)
+        if (checked && !receipt.active) {
+          const review='labReview' in source ? source.labReview : undefined
+          const labReview=review && typeof review==='object' && 'outcome' in review && typeof review.outcome==='string'
+            ? {outcome:review.outcome,...('detail' in review && typeof review.detail==='string'?{detail:review.detail}:{})} : undefined
+          messages.push({ id: String(checked.seq), role:'assistant', text:checked.text, settled:true, ...turn,...(labReview?{labReview}:{}) })
+        }
         hint = questionHint(source) ?? hint
         continue
       }
@@ -113,9 +162,12 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       hasUserMessage = true
       requestId = 'rpcId' in event.data.source ? String(event.data.source.rpcId) : undefined
       receipt.human(requestId)
+      draft.human(requestId)
       audit = new DeliveryCheck()
       shownCheck = undefined
-      messages.push({ id: String(event.seq), role: 'user', text: textOf(event.data.content), ...turn, ...(requestId === undefined ? {} : { requestId }) })
+      const labPlan=requestId && plans.get(requestId)
+      const labReader=requestId && readers.get(requestId)
+      messages.push({ id: String(event.seq), role: 'user', text: textOf(event.data.content), ...turn,...(labPlan?{labPlan}:{}),...(labReader?{labReader}:{}), ...(requestId === undefined ? {} : { requestId }) })
       continue
     }
     if (event.type === 'assistant/attempt' && hasUserMessage) {
@@ -126,6 +178,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       partial = ''
       for (const block of event.data.message.content) {
         if (block.type !== 'tool-call') continue
+        if(block.name==='ask_user_question')rememberQuestion(block.id,block.arguments)
         receipt.call(block.id, block.name)
         audit.call(block.id, block.name)
         if (block.name === 'athena_schedule') scheduleCalls.add(block.id)
@@ -133,6 +186,10 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       // In a directed summary, only the correlated host receipt speaks for the delivery.
       if (receipt.active) continue
       const intermediate = event.data.message.content.some(block => block.type === 'tool-call')
+      if (draft.active) {
+        if (!intermediate) draft.candidate(event.seq, textOf(event.data.message.content))
+        continue
+      }
       const text = audit.text ? (intermediate || shownCheck === audit.text ? '' : audit.text) : textOf(event.data.message.content)
       if (!intermediate && audit.text) shownCheck = audit.text
       // Keep the durable assistant seq even for a tool-call-only message so
@@ -174,6 +231,7 @@ export class LiveReply {
     if (head?.type !== 'event' || head.event.type !== 'turn/start') return
     this.turn = head.event.data.turn
     const receipt = new SummaryPresentation()
+    const draft = new DraftPresentation()
     let audit = new DeliveryCheck()
     for (let i = start + 1; i < entries.length; i++) {
       const row = entries[i]!
@@ -186,12 +244,14 @@ export class LiveReply {
         const source = event.data.source
         if (source.kind !== 'user') {
           receipt.context(source)
+          draft.context(source)
           continue
         }
         receipt.human('rpcId' in source ? source.rpcId : undefined)
+        draft.human('rpcId' in source ? source.rpcId : undefined)
         this.clear()
         audit = new DeliveryCheck()
-        this.accepting = !receipt.active
+        this.accepting = !receipt.active && !draft.active
       } else if (event.type === 'tool/call') {
         audit.call(event.data.callId, event.data.name)
       } else if (event.type === 'tool/result') {

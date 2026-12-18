@@ -1,176 +1,318 @@
-import { preferenceAllowed, savedPreference } from '../../../../service/translation/preferences.ts'
-import { approvedRevision, reviewEdit, wantsReview, wantsStop } from '../../../../service/translation/review.ts'
-import type { Scope } from '../../../../contracts/translation.ts'
-import { advanceIntent, describeIntent, needsInterpretation } from '../../../../service/translation/dialogue.ts'
-import { interpret } from './interpret.ts'
-import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
-import type { ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { Guidance, IntentChange } from '../../../../contracts/translation.ts'
-import { decideClarification } from '../../../../service/translation/clarification.ts'
-import { describeGuidance } from '../../../../service/translation/expression.ts'
+import type { LlmRuntime, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
-import { workMessage } from '../work/message.ts'
+import type { IndependentReader } from '../../../../service/translation/independent.ts'
+import { type Prepared, parseBudget } from '../../../../service/translation/ledger.ts'
+import { workBrief } from '../../../../service/translation/collaboration.ts'
+import { recognizeSummary } from '../../../../service/translation/intent.ts'
+import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
+import type { LabConfig } from '../../../../service/translation/lab.ts'
+import { workMessage, type AthenaWorkSource } from '../work/message.ts'
+import { analyze, normalizeQuestion, type Clarification } from './interpret.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
   return message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
 }
 
-/** Keep suggested guidance separate from the user message that can authorize a tool. */
-export class TranslationRuntime {
-  private readonly previews = new Map<string, { request: string; scope?: Scope; stop: boolean; invalidate: boolean; expected?: string; body?: string }>()
-  private readonly prepared = new Map<string, { request: string; guidance: Guidance; intent?: IntentChange; preference?: string; used?: boolean }>()
-  private readonly active = new Map<string, { request: string; guidance: Guidance; intent?: IntentChange; preference?: string; used?: boolean }>()
-  private readonly store: WorkStore
-  constructor(store: WorkStore) { this.store = store }
+type Reply={question:string;answer:string}
+type Ask=(prompt:Clarification)=>Promise<string>
+type Turn = {
+  answers:Reply[]; resolved:Set<string>
+  request:string; config:LabConfig; text:string; basis:Prepared; llm:LlmRuntime; route:Readonly<ModelSelection>
+  material:string; review:boolean; stale?:boolean; checked?:boolean
+  last?:{text:string;seq:number}
+  waiting?:{callId:string;question:string;id:string;labels:Set<string>;answered?:true;multiple:boolean}
+}
 
-  async prepare(binding: BindingRow, step: PreStepDecision, llm: LlmRuntime, route: Readonly<ModelSelection>, signal: AbortSignal): Promise<PreStepDecision> {
-    if (step.kind !== 'enter' || binding.origin !== 'human') return step
-    const index = step.messages.findLastIndex(m => m.source.kind === 'user')
-    const human = step.messages[index]
-    if (!human || human.source.kind !== 'user' || !('rpcId' in human.source) || human.source.rpcId !== binding.request_id) return step
-    const previous = this.store.translation.report(binding.session_id, binding.task_id)
-    const text = humanText(human)!
-    const prior = this.store.translation.intent(binding.session_id, binding.task_id)
-    const extract = process.env.ATHENA_TRANSLATION_PARSE === '1' && needsInterpretation(text)
-    const suggestion = extract ? await interpret(llm, route, text, signal) : undefined
-    if (signal.aborted) return step
-    const intent = advanceIntent({ text, requestId: binding.request_id, ...(prior ? { previous: prior } : {}),
-      ...(suggestion ? { suggestion } : {}), failed: extract && !suggestion,
-      ambiguousVersion: /(?:这份|这个|原件).{0,6}覆盖|覆盖回去/u.test(text) })
-    const side = binding.session_id
-    const main = this.store.mainFor(side)
-    const book = this.store.translation.reviews
-    const old = main !== side ? book.current(side) : undefined
-    const pending = old?.status === 'draft'
-    const held = old?.status === 'pending' || old?.status === 'unknown'
-    const stop = !!old && wantsStop(text)
-    const scope = process.env.ATHENA_TRANSLATION_REVIEW === '1' && side !== main && !held && !stop
-      ? wantsReview(text) ?? (pending && reviewEdit(text) ? (/只发文字|不带|不要附件|仅文字/u.test(text) ? 'text-only' : old.scope) : undefined)
-      : undefined
-    const invalidate = pending && (!!scope || !!intent?.frame.active.noSend)
-    const confirm = pending && approvedRevision(text) === old.revision
-    const waiting = (pending || held) && /主聊|收到了?没|发了没/u.test(text) && !confirm
-    if (scope || stop || invalidate) this.previews.set(side, { request: binding.request_id, stop, invalidate, ...(scope ? { scope } : {}) })
-    const preference = process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1' && savedPreference(text) ? text : undefined
-    if (!preference && !scope && !stop && !waiting && !intent && !previous && !/汇报|问我|访谈|采访我|向我提问/u.test(text)) return step
-    const task = binding.task_id ? this.store.task(binding.task_id) : undefined
-    const requirements = task ? [task.objective, ...this.store.requirements(task.task_id)
-      .filter(r => r.status === 'open').map(r => r.text)] : []
-    const materials = step.messages.flatMap(m => m.source.kind === 'plugin:athena-library'
-      && (m.source.requestId === binding.request_id || (binding.execution_id && m.source.executionId === binding.execution_id))
-      ? m.content.flatMap(part => part.type === 'text' ? [part.text] : []) : [])
-    const guidance = decideClarification({ text, requirements, materials, ...(previous ? { previous } : {}) })
-    this.prepared.set(binding.session_id, { request: binding.request_id, guidance, ...(intent ? { intent } : {}), ...(preference ? { preference } : {}) })
-    if (guidance.action === 'pass' && !intent && !scope && !stop && !waiting) return step
-    const previewNote = scope ? '只写将要投递的独立汇总正文。不得调用发送工具，不加说明或回执。用户会在预览中核对版本。'
-      : stop ? '用户已要求停止后续投递。已提交的原操作仍需核对回执，不能声称已撤回。'
-      : waiting ? '当前有待确认的汇总或未核实的回执。只提示用户核对下方版本与回执，不调用发送工具。' : ''
-    const instruction = [previewNote, intent ? describeIntent(intent) : '', intent?.question ? '' : describeGuidance(guidance)].filter(Boolean).join('\n')
-    const clarification = intent?.question ? { question: intent.question, options: intent.options ?? [] }
-      : guidance.action === 'ask' ? { question: guidance.question, options: guidance.options } : undefined
-    const hint = workMessage({
-      form: 'snapshot', requestId: binding.request_id, taskId: binding.task_id ?? undefined,
-      ...(clarification ? { clarification } : {}),
-      sections: [{ name: intent ? '本轮目标和有效要求' : '汇报准备', text: instruction }],
-    }, instruction)
-    const messages = [...step.messages]
-    messages.splice(index, 0, hint)
-    return { ...step, messages }
+function oneChoice(value:unknown){
+  if (typeof value==='string') {
+    try { value=JSON.parse(value) } catch { return }
+  }
+  const list=(value as {questions?:unknown[]}|null)?.questions
+  if(!Array.isArray(list) || list.length!==1)return
+  const q=list[0] as Record<string,unknown> | undefined
+  if(!q || typeof q.id!=='string' || !q.id.trim() || typeof q.question!=='string' || !q.question.trim() ||
+    q.multi_select===true || !Array.isArray(q.options) || q.options.length<2 || q.options.length>4)return
+  const labels=new Set<string>()
+  for (const choice of q.options) {
+    if(typeof choice?.label!=='string' || !choice.label.trim() || labels.has(choice.label.trim()))return
+    labels.add(choice.label.trim())
+  }
+  return {question:q.question,id:q.id,labels}
+}
+
+export class TranslationRuntime {
+  private readonly store:WorkStore
+  private readonly prepared=new Map<string,Turn>()
+  private readonly active=new Map<string,Turn>()
+  private readonly prompts=new Map<string,string>()
+  private readonly independent?:IndependentReader|undefined
+
+  constructor(store:WorkStore, independent?:IndependentReader){this.store=store;this.independent=independent}
+
+  stage(session:string,request?:string) {
+    const active=this.active.get(session)
+    if(active?.waiting?.answered)delete active.waiting
+    if (request) this.prompts.set(session,request)
+    else if(!this.active.has(session)) this.prompts.delete(session)
   }
 
-  /** Persist only after a real, matching human message was admitted. */
-  admitted(binding: BindingRow): void {
-    const prepared = this.prepared.get(binding.session_id)
-    this.active.delete(binding.session_id)
-    const preview = this.previews.get(binding.session_id)
-    if (preview && preview.request === binding.request_id && binding.origin === 'human') {
-      const book = this.store.translation.reviews
-      const old = book.current(binding.session_id)
-      if (old && preview.stop) book.stop(old.side, old.destinationId, old)
-      else if (old && preview.invalidate) book.invalidate(old)
-      const after = book.current(binding.session_id)
-      if (after) preview.expected = after.token
+  policy(session:string) {
+    const request=this.prompts.get(session)
+    const lab=this.store.translation.lab
+    const pinned=lab.pinned(session)
+    const config=request ? lab.get(session,request) : pinned
+    return [pinned?isolation:'',config?.guide?guidance:'',config?.guide?styleHint(config.style):''].filter(Boolean).join('\n')
+  }
+
+  async prepare(binding:BindingRow,step:PreStepDecision,llm:LlmRuntime,route:Readonly<ModelSelection>,signal:AbortSignal,agent:Agent,ask:Ask):Promise<PreStepDecision>{
+    if(step.kind!=='enter' || binding.origin!=='human')return step
+    const index=step.messages.findLastIndex(m=>m.source.kind==='user')
+    const human=step.messages[index]
+    const {session_id:session,request_id:request,task_id:task}=binding
+    if(!human || human.source.kind!=='user' || !('rpcId' in human.source) || human.source.rpcId!==request)return step
+    const owner=this.store.instructionSession(session,task)
+    const text=humanText(human)!
+    const input={session,owner,task,request,text,origin:'chat' as const}
+    const {ledger,lab}=this.store.translation
+    const ticket=this.store.atomic(()=>ledger.receive(input))
+    if(ticket.status!=='queued')return step
+    const config=this.store.atomic(()=>lab.capture(session,request,text,[]))
+    let basis=ledger.prepare(input,ticket)
+    let history=workBrief(basis.state,config.continuity)
+    const selected=step.messages.filter(m=>m.source.kind==='plugin:athena-library' && m.source.requestId===request)
+    const sourceText=(m:UserMessage)=>m.content.flatMap(p=>p.type==='text'?[p.text]:[]).join('\n')
+    let material=selected.map(sourceText).join('\n')
+    if(config.isolation===2){
+      const refs=selected.flatMap(m=>m.source.kind==='plugin:athena-library'?m.source.refs:[])
+      const method=step.messages.find(m=>m.source.kind==='plugin:athena-assistant')
+      const assistant=method?.source
+      lab.seal(session,request,text,material,refs,[route.provider,route.model,
+        ...(method && assistant?.kind==='plugin:athena-assistant'?[assistant.assistantId,assistant.assistantVersionId,sourceText(method)]:[])])
+      // A follow-up may refer to material explicitly attached earlier in this same isolated session.
+      if(!material && config.continuity && (config.parse || config.audit)){
+        const previous=agent.session.snapshotEvents().findLast(e=>e.type==='user/message' &&
+          e.data.source.kind==='plugin:athena-library' && e.data.source.form==='message-references')
+        if(previous?.type==='user/message')material=sourceText(previous.data)
+      }
     }
-    if (!prepared || prepared.request !== binding.request_id || binding.origin !== 'human') {
-      this.store.translation.suspendOtherTasks(binding.session_id, binding.task_id)
+    const resolved=new Set(config.continuity ? basis.state.turns?.flatMap(t=>t.source==='answer' && t.question ? [normalizeQuestion(t.question)]:[]) : [])
+    const answers:Reply[]=[]
+    let plan:{action:'direct'|'assume'|'ask';detail?:string}|undefined
+    let reader:NonNullable<AthenaWorkSource['labReader']>='skipped'
+    let note:string|undefined
+    if(config.parse && text.trim() && text.length<=6000 && material.length<=24000){
+      const started=performance.now()
+      const budget=parseBudget(Date.now()-ticket.received)
+      if(this.store.atomic(()=>ledger.claimParse(basis,budget))){
+        const priorEvidence=config.continuity ? basis.state.turns?.map(t=>t.text)??[] : []
+        const result=await analyze(llm,route,'reader',{current:text,history,material,priorEvidence,style:config.style??'balanced'},signal,budget)
+        if(result.outcome==='timeout' || result.outcome==='invalid' || result.outcome==='failed')reader=result.outcome
+        ledger.settleParse(basis,performance.now()-started,result.outcome,result.usage)
+        const valid=ledger.current(basis)
+        lab.record(session,request,'reader',valid?result.outcome:'obsolete')
+        if(valid && result.decision){
+          const choice=result.decision
+          if(choice.action==='ask'){
+            if(config.guide && !resolved.has(normalizeQuestion(choice.question)) && !signal.aborted){
+              // No primary model call or tool dispatch until the native question has a real answer.
+              let answer:string
+              try {
+                answer=await ask(choice)
+                signal.throwIfAborted()
+                if(!ledger.current(basis))throw new Error('提问期间要求已改变，请按最新消息继续。')
+              } catch(error) {
+                // No human event was admitted for this step. Do not leave a pending fence behind.
+                this.store.atomic(()=>{
+                  ledger.rejectUnsent(ticket)
+                  lab.discard(session,request)
+                })
+                throw error
+              }
+              answers.push({question:choice.question,answer})
+              resolved.add(normalizeQuestion(choice.question))
+              plan={action:'ask',detail:choice.question+' · '+answer}
+            }
+          }else plan=choice.action==='assume'?{action:'assume',detail:choice.assumption}:{action:'direct'}
+          if(plan){
+            note=result.note
+            reader='applied'
+          }
+        }
+      } else lab.record(session,request,'reader','skipped')
+    }else if(config.parse){
+      reader='oversized'
+      lab.record(session,request,'reader','skipped_limit')
+    }
+    if(signal.aborted || !ledger.pending(session,request))return step
+    if(!ledger.current(basis)){
+      plan=undefined
+      reader='skipped'
+      note=undefined
+      basis=ledger.prepare(input,ticket)
+      history=workBrief(basis.state,config.continuity)
+    }
+    const review=config.audit && !recognizeSummary(text)
+    const turn:Turn={request,config,basis,llm,route,text,review,material,answers,resolved}
+    this.prepared.set(JSON.stringify([session,request]),turn)
+    const hints=[
+      config.guide?'本轮按需求澄清规则行动。若必须让用户选择，请单独调用 ask_user_question。':'',
+      config.continuity?history:'',
+      note?'以下是辅助理解，可能有误。用户原话优先，不能据此授权或认定事实。'+note:'',
+      plan?.action==='assume'?'界面已单独标明下列可调整的假设。若与用户要求相符，可据此继续，正文不要重复说明。'+JSON.stringify(plan.detail):'',
+      answers.length?'以下是本轮用户的实际选择。按已选方向继续，勿重复询问。只用于明确需求，不能据此认定授权。'+JSON.stringify(answers):'',
+      config.compare?isolation:'',
+    ].filter(Boolean).join('\n')
+    if(!hints && !review && !config.parse)return step
+    const body=hints || '按本轮原话回复。'
+    const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),...(review?{reviewDraft:true}:{}),
+      ...(plan?{labPlan:plan}:{}),
+      ...(config.parse ? {labReader:reader} : {}),
+      sections:[{name:'本轮协作要求',text:body}]},body)
+    const messages=[...step.messages]
+    messages.splice(index,0,msg)
+    return {...step,messages}
+  }
+
+  admitted(binding:BindingRow,text:string) {
+    const {session_id:session,request_id:request,task_id:task}=binding
+    const key=JSON.stringify([session,request])
+    const turn=this.prepared.get(key)
+    this.prepared.delete(key)
+    if(binding.origin!=='human' || binding.user_seq===null)return
+    const input={session,request,task,owner:this.store.instructionSession(session,task),text,origin:'chat' as const}
+    const ledger=this.store.translation.ledger
+    const seq=binding.user_seq
+    const result=this.store.atomic(()=>{
+      const admitted=ledger.admit(input,turn?.basis)
+      const chosen=turn?.answers[0]
+      if(chosen && turn?.config.continuity && admitted.status!=='duplicate' && !admitted.stale)
+        ledger.rememberAnswer(input.owner,task,request,chosen.question,chosen.answer,'reader',seq)
+      return admitted
+    })
+    if(result.status==='duplicate')return
+    if(turn){
+      turn.stale=result.stale
+      this.active.set(session,turn)
+    }else this.active.delete(session)
+  }
+
+  // The full set of tool calls is known before dispatch. A decision cannot race a parallel write.
+  assistant(binding:BindingRow|undefined,content:readonly unknown[],seq:number) {
+    if(!binding)return
+    const turn=this.active.get(binding.session_id)
+    if(!turn || binding.request_id!==turn.request)return
+    const calls=content.filter((v):v is {type:'tool-call';id:string;name:string;arguments:unknown}=>
+      !!v && typeof v==='object' && 'type' in v && v.type==='tool-call')
+    const ask=calls.find(c=>c.name==='ask_user_question')
+    if(ask){
+      const q=oneChoice(ask.arguments)
+      turn.waiting={callId:ask.id,question:q?.question??'',id:q?.id??'',labels:q?.labels??new Set(),
+        multiple:calls.some(other=>other!==ask && other.name===ask.name)}
+    }
+    if(!calls.length){
+      const text=content.flatMap(v=>v && typeof v==='object' && 'type' in v && v.type==='text' && 'text' in v && typeof v.text==='string'?[v.text]:[]).join('\n')
+      turn.last={seq,text}
+    }
+  }
+
+  result(binding:BindingRow|undefined,data:unknown,seq:number) {
+    if(!binding)return
+    const session=binding.session_id
+    const turn=this.active.get(session)
+    const wait=turn?.waiting
+    const msg=(data as {message?:{toolCallId:string;isError:boolean;content:{type:string;text?:string}[]}})?.message
+    if(!turn || !wait || !msg || binding.request_id!==turn.request || msg.toolCallId!==wait.callId)return
+    // Keep sibling writes blocked until the next model decision.
+    if(msg.isError || wait.answered)return
+    let text:string
+    try {
+      const body=msg.content.filter(c=>c.type==='text').map(c=>c.text).join('')
+      const answers=JSON.parse(body)?.answers
+      const a=Array.isArray(answers) && answers.length===1 ? answers[0] : undefined
+      if(!a || (wait.id && a.id!==wait.id) || !Array.isArray(a.selected))return
+      if(a.selected.length===0 && typeof a.custom==='string' && a.custom.trim())text=a.custom.trim()
+      else if(a.selected.length===1 && !a.custom && typeof a.selected[0]==='string' &&
+        (wait.labels.size===0 || wait.labels.has(a.selected[0].trim())))text=a.selected[0]
+      else return
+    }catch { return }
+    if(turn.config.continuity && wait.id && wait.question){
+      const owner=this.store.instructionSession(session,binding.task_id)
+      this.store.atomic(()=>this.store.translation.ledger.rememberAnswer(owner,binding.task_id,turn.request,wait.question,text,wait.callId,seq))
+    }
+    turn.answers.push({question:wait.question,answer:text})
+    turn.resolved.add(normalizeQuestion(wait.question))
+    wait.answered=true
+  }
+
+  guard(binding:BindingRow|undefined,name:string,args:unknown):string|undefined {
+    if(!binding)return
+    const {session_id:session,task_id:task}=binding
+    const turn=this.active.get(session)
+    const current=turn?.request===binding.request_id ? turn : undefined
+    if(name==='ask_user_question'){
+      const choice=oneChoice(args)
+      const single=current?.config.guide || current?.config.compare
+      if(single && choice && current?.resolved.has(normalizeQuestion(choice.question)))return '这个问题已有回答，按用户已选方向继续。'
+      if(single && (current?.waiting?.multiple || !choice))return '请只提交一个单选问题和 2 至 4 个互斥的选项，界面已提供自定义输入。'
       return
     }
-    this.prepared.delete(binding.session_id)
-    this.active.set(binding.session_id, prepared)
-    // A proposed question may be skipped if more context arrives or the turn aborts.
-    this.store.atomic(() => {
-      if (prepared.intent) this.store.translation.rememberIntent(binding.session_id, binding.task_id, binding.request_id, prepared.intent.frame)
-      this.store.translation.record(binding.session_id, binding.task_id, binding.request_id,
-        prepared.guidance.action === 'draft' ? prepared.guidance.state : undefined)
-    })
+    const operation=(args as {action?:unknown})?.action
+    if(current?.config.compare || this.store.translation.lab.pinned(session))return '独立对照只允许通过单选问题确认方向。'
+    if(['read','ls','glob','grep','read_image','web_fetch','web_search'].includes(name) ||
+      (name==='athena_conversation_work' && ['history','summary'].includes(String(operation))))return
+    if(current?.waiting)return '尚未收到本次提问的有效回答，不能代替用户决定。请单独发起一个单选问题或停止本轮。'
+    if(current?.stale)return '用户要求发生变化，尚未执行此次操作。'
+    const owner=this.store.instructionSession(session,task)
+    const tx=this.store.translation
+    const frame=tx.intent(owner,task)
+    const send=name==='athena_send_to_main'
+    if(tx.ledger.blocked(session,owner,task,send?'send':'write',name==='athena_artifact_register'?args:undefined)
+      || (send?frame?.active.noSend:frame?.active.noCode))
+      return '当前操作受到用户限制，尚未执行。'
   }
 
-  replied(binding: BindingRow | undefined, content: readonly unknown[]): void {
-    if (!binding) return
-    const current = this.active.get(binding.session_id)
-    if (!current || current.request !== binding.request_id) return
-    const guidance = current.guidance
-    const text = content.flatMap(block => {
-      if (!block || typeof block !== 'object' || !('type' in block) || block.type !== 'text'
-        || !('text' in block) || typeof block.text !== 'string') return []
-      return [block.text]
-    }).join('\n')
-    const preview = this.previews.get(binding.session_id)
-    if (preview?.request === binding.request_id && preview.scope && text.trim() && text.length <= 12000) preview.body = text
-    if (guidance.action === 'ask' && !current.intent?.question && text.includes(guidance.question)) {
-      this.store.atomic(() => this.store.translation.record(binding.session_id, binding.task_id, binding.request_id, guidance.state))
-    }
-  }
-
-  inChat(binding: BindingRow | undefined): boolean {
-    if (!binding) return false
-    const active = this.active.get(binding.session_id)
-    return active?.request === binding.request_id && (active.guidance.action !== 'pass' || !!active.intent?.question)
-  }
-
-  guard(binding: BindingRow | undefined, name: string, args: unknown): string | undefined {
-    const current = binding ? this.active.get(binding.session_id) : undefined
-    if (process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1' && ['athena_memory_suggest','athena_memory_remember_explicit'].includes(name)) {
-      if (name !== 'athena_memory_remember_explicit' || binding?.origin !== 'human' || current?.request !== binding.request_id ||
-          !current.preference || current.used || !preferenceAllowed(current.preference, args)) {
-        return '没有保存。本次只支持本人明确要求记住的周报表达偏好，不能从对话推断或扩大适用范围。'
-      }
-      current.used = true
-    }
-    if (!binding) return
-    const decision = current?.request === binding.request_id ? current.intent : undefined
-    // A requirement can be added in the drawer after this model turn started.
-    const latest = this.store.translation.intent(binding.session_id, binding.task_id)?.active
-    const readOnly = latest?.noCode || decision?.frame.active.noCode
-    if (name === 'athena_send_to_main' && (latest?.noSend || decision?.frame.active.noSend)) return '本次仍有禁止投递的要求，没有发送。'
-    const paused = this.previews.get(binding.session_id)?.request === binding.request_id
-    if (!readOnly && !decision?.readOnly && !paused && current?.guidance.action !== 'ask' && current?.guidance.action !== 'clarify_action') return
-    const info = args as { action?: string; taskRef?: string } | undefined
-    if (name === 'athena_conversation_work') {
-      if (info?.action === 'history' || info?.action === 'summary') return
-      if (!readOnly && info?.action === 'continue' && info.taskRef && decision?.resumeOnly?.includes(info.taskRef)) return
-    }
-    if (['read', 'ls', 'glob', 'grep', 'web_fetch', 'web_search', 'ask_user_question', 'athena_send_to_main'].includes(name)) return
-    return '当前仅允许查询、分析和讨论。没有执行修改或启动工作，需用户明确更改限制。'
-  }
-
-  finish(session: string, completed: boolean): void {
-    const preview = this.previews.get(session)
-    if (completed && preview?.scope && preview.body && preview.request === this.active.get(session)?.request) {
-      const main = this.store.mainFor(session)
-      const book = this.store.translation.reviews
-      const old = book.current(session)
-      // A delayed reply cannot replace a manual edit, a cancellation or an in-flight submission.
-      if (main !== session && !this.store.isDeletedChat(session) && old?.token === preview.expected
-        && (!old || old.destinationId === main) && (!preview.invalidate || old?.status === 'draft')
-        && old?.status !== 'pending' && old?.status !== 'unknown') {
-        book.preview(session, main, preview.request, preview.body, preview.scope)
+  async checkReply(binding:BindingRow|undefined,agent:Agent,signal:AbortSignal){
+    if(!binding || binding.origin!=='human')return
+    const session=binding.session_id
+    const turn=this.active.get(session)
+    if(!turn?.review || turn.checked || turn.request!==binding.request_id || !turn.last)return
+    turn.checked=true
+    const {seq,text}=turn.last
+    const owner=this.store.instructionSession(session,binding.task_id)
+    const {ledger,lab}=this.store.translation
+    const basis=ledger.basis(owner,binding.task_id)
+    const history=workBrief(ledger.state(owner,binding.task_id),turn.config.continuity)
+    let outcome='unknown'
+    let issue:string|undefined
+    if(turn.material.length>24000 || text.length>16000 || turn.text.length>6000)issue='材料或回复较长，未进行独立复核。'
+    if(!issue && !turn.stale && text.trim()){
+      if(this.independent?.status()==='verified'){
+        const checked=await this.independent.review({work:turn.request,version:String(seq),
+          sources:[{id:'input',text:turn.text},{id:'context',text:JSON.stringify({history,material:turn.material,answers:turn.answers})}],sections:[{id:'reply',text}]},signal)
+        outcome=checked.status==='verified' ? (checked.findings?.some(v=>v.outcome==='mismatch')?'mismatch':'match') : 'unknown'
+      }else{
+        const read=await analyze(turn.llm,turn.route,'reviewer',{current:turn.text,history,material:turn.material,answers:turn.answers,candidate:text},signal,7500)
+        outcome=read.outcome
+        if(outcome==='timeout')issue='独立复核超时，已保留原回复。'
+        if(outcome==='invalid')issue='复核结果格式无效，已保留原回复。'
+        if(outcome==='unknown' && read.note)issue='未能完成复核。'+read.note
+        if(outcome==='mismatch')issue='复核发现回复可能偏离你的要求。'+read.note
       }
     }
-    this.prepared.delete(session)
+    if(signal.aborted || turn!==this.active.get(session))return
+    if(basis!==ledger.basis(owner,binding.task_id)){outcome='obsolete';issue='核对期间要求已变化，请按最新要求重新生成。'}
+    if(outcome==='mismatch' && !issue)issue='复核发现回复可能偏离你的要求，请核对。'
+    lab.record(session,turn.request,'reviewer',outcome)
+    const note=outcome==='match'?'已对照本轮要求复核回复文字。':issue ?? '这次未能完成独立核对，保留原回复供你判断。'
+    agent.session.append('user/message',workMessage({form:'snapshot',requestId:turn.request,
+      draftResult:{messageSeq:seq},labReview:{outcome,...(issue?{detail:issue}:{})},sections:[{name:'回复复核',text:note}]},note),{surfaceOp:'append'})
+  }
+
+  finish(session:string,_completed:boolean) {
     this.active.delete(session)
-    this.previews.delete(session)
+    this.prompts.delete(session)
+    for(const [key,t] of this.prepared)if(t.basis.ticket.source===session)this.prepared.delete(key)
   }
 }

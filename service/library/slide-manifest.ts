@@ -37,6 +37,8 @@ if index is None or not 1<=len(index)<=500: raise ValueError()
 seen=set()
 hidden=[]
 second=''
+slides=[]
+images=[]
 for i,item in enumerate(index,1):
     key=next(v for k,v in item.attrib.items() if k.endswith('}id'))
     name=targets[key]
@@ -51,8 +53,12 @@ for i,item in enumerate(index,1):
         first=hashlib.sha256(raw)
         first.update(rel)
         for part in sorted(set(refs.values())): first.update(hashlib.sha256(read(part)).digest())
-    if i==2: second=''.join(t.text or '' for t in page.iterfind('.//{*}t'))
-print(json.dumps(dict(pages=len(index),hidden=hidden,first=first.hexdigest(),second=second),ensure_ascii=False))`
+    if page.findall('.//{*}pic') or page.findall('.//{*}blip'): images.append(i)
+    paragraphs=page.findall('.//{*}p')
+    text='\n'.join(''.join(t.text or '' for t in p.iterfind('.//{*}t')) for p in paragraphs or [page])
+    slides.append(text)
+    if i==2: second=text
+print(json.dumps(dict(pages=len(index),hidden=hidden,first=first.hexdigest(),second=second,slides=slides,images=images),ensure_ascii=False))`
 
 export async function slideManifest(bytes: Uint8Array, executable: string, signal?: AbortSignal): Promise<SlideManifest> {
   return new Promise((resolve, reject) => {

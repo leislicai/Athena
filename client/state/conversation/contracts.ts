@@ -61,6 +61,10 @@ export interface ConversationMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'reply-failed'
   readonly text: string
   readonly toolCallId?: string
+  readonly decision?: {question:string;answer:string}
+  readonly labPlan?: {action:'direct'|'assume'|'ask';detail?:string}
+  readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
+  readonly labReview?: {outcome:string;detail?:string}
   /** Exact client prompt identity echoed by this real user/message event. */
   readonly requestId?: string
   /** Durable start sequence of the turn containing this row. */

@@ -1,3 +1,5 @@
+import { QuestionFeedback } from './consultation.tsx'
+import questionCss from './question-panel.module.css'
 import { ClarificationOptions } from './clarification-options.tsx'
 import { ScheduleCard } from '../schedules/context.tsx'
 import { Fragment } from 'react'
@@ -47,6 +49,12 @@ export function renderTurnRow({
         )}
       </article>
       }
+      if(message.role==='tool' && message.decision)return (
+        <aside key={message.id} className={questionCss.recap}>
+          <span>{message.decision.question}</span>
+          <div><small>{t('question.result')}</small>{message.decision.answer}</div>
+        </aside>
+      )
       const proposal = message.role === 'tool' && message.toolCallId !== undefined
         ? memory.proposalForToolCall(message.toolCallId)
         : undefined
@@ -92,6 +100,15 @@ export function renderTurnRow({
                 </details>
               ) : message.role === 'assistant' ? <ReplyContent t={t} text={message.text} />
                 : <p className={css.text}>{message.text}</p>}
+            {message.labPlan ? <small className={questionCss.note}>
+              {t(message.labPlan.action==='direct'?'lab.direct':message.labPlan.action==='ask'?'lab.ask':'lab.assume')}
+              {message.labPlan.detail && <> · {message.labPlan.detail}</>}
+            </small> : message.labReader && <small className={questionCss.note}>
+              {t(`lab.${message.labReader}`)}
+            </small>}
+            {message.labReview && showBody && <small className={questionCss.note}>
+              {message.labReview.detail || t(message.labReview.outcome==='match'?'lab.matched':'lab.unchecked')}
+            </small>}
             {message.clarificationOptions && showReply && message === state.messages.at(-1) && (
               <ClarificationOptions options={message.clarificationOptions} draft={state.draft} setDraft={setDraft}
                 busy={state.running || state.sending || blocked} />
@@ -174,6 +191,9 @@ export function renderTurnRow({
               onOpenFile={(fileId, versionId, extractionId) => { void openFile(fileId, versionId, extractionId) }} />}
             {message.role === 'assistant' && showReply && message.text && !message.supplemental ? (
               <div className={css.messageTools} data-visible={reactionMenu === message.id || reactions[message.id] !== undefined}>
+                {responseRequestId && state.sessionId && (!state.sideChatId ||
+                  workState.sideChats?.some(chat=>chat.sessionId===state.sessionId && !chat.labGroup)) &&
+                  <QuestionFeedback t={t} sessionId={state.sessionId} requestId={responseRequestId} />}
                 <button type="button" aria-label={t(copied === message.id ? 'topics.copied' : 'topics.copy')}
                   title={t(copied === message.id ? 'topics.copied' : 'topics.copy')} onClick={() => {
                   void navigator.clipboard?.writeText(message.text).then(() => setCopied(message.id), () => setCopied(undefined))

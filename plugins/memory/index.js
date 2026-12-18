@@ -16,7 +16,6 @@ export function apply(ctx, config = {}) {
   const home = process.env.DSH_HOME;
   if (!home) throw new Error('请通过Athena独立运行环境启动。');
   setPromptLang('zh');
-  registerAthenaMemoryPolicy(ctx);
   const memoryWorkspace = join(home, '..', 'personal-memory');
   mkdirSync(memoryWorkspace, { recursive: true });
   const tools = new Map();
@@ -80,6 +79,7 @@ export function apply(ctx, config = {}) {
     memoryDatabasePath: memoryDbPath(memoryWorkspace),
     databasePath: config.databasePath ?? join(home, 'storages', 'athena-memory.sqlite'),
   });
+  registerAthenaMemoryPolicy(ctx);
   ctx.provide('athenaMemory', service);
   ctx.on('dispose', () => service.close());
   const prepareContext = (session, decision) => {

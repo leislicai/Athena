@@ -1,0 +1,15 @@
+.panel {
+  color:var(--athena-text-secondary);font-size:13px;line-height:1.55;
+  padding:16px 18px;border:1px solid var(--athena-chat-line);border-radius:16px;margin-bottom:16px;
+}
+.panel header,.panel div,.panel footer {display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.panel header,.panel footer {justify-content:space-between}
+.panel strong {font-size:15px;color:var(--athena-text);font-weight:550}
+.panel p {margin:9px 0}
+.panel header {margin-bottom:12px}
+.panel button {background:transparent;color:inherit;font-size:13px;border-radius:9px;padding:5px 10px;cursor:pointer}
+.panel button:hover,.rate:hover {background:var(--athena-hover)}
+.panel button[aria-pressed=true] {color:var(--athena-marker);background:color-mix(in srgb,var(--athena-marker) 10%,transparent)}
+.note,.rate,.panel footer {font-size:12px;color:var(--athena-muted)}
+.note {line-height:1.6;text-align:center;margin:5px 0 12px}
+.rate {max-width:116px;padding:2px;border:0;border-radius:6px;background:transparent;cursor:pointer}

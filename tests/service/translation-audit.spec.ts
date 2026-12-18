@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { LibraryStore } from '../../service/library/store.ts'
 import { slideManifest } from '../../service/library/slide-manifest.ts'
@@ -10,11 +10,10 @@ import { WorkStore } from '../../service/work/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { installWorkTools } from '../../adapters/dsh/host/work/tools.ts'
 import type { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
-import { advanceIntent } from '../../service/translation/dialogue.ts'
 
 // Build tiny OOXML packages with library slide order different from the file order, using only stdlib.
 function deck(root: string, count: number, hidden = false) {
-  const path = join(root, '汇报' + count + (hidden ? '隐藏页' : '') + '.pptx')
+  const path = join(root, 'test' + count + (hidden ? '隐藏页' : '') + '.pptx')
   execFileSync('python3', ['-c', [
     'import sys,zipfile', 'f=zipfile.ZipFile(sys.argv[1],"w")',
     'nums=list(range(1,int(sys.argv[2])+1))', 'nums[:2]=[2,1]',
@@ -31,11 +30,14 @@ function deck(root: string, count: number, hidden = false) {
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), 'athena-audit-'))
   const db = await openWorkDatabase(':memory:')
-  onTestFinished(() => { db.close(); vi.unstubAllEnvs(); rmSync(root, { recursive:true, force:true }) })
-  vi.stubEnv('ATHENA_TRANSLATION_AUDIT', '1')
+  onTestFinished(() => { db.close(); rmSync(root, { recursive:true, force:true }) })
   const store = new WorkStore(db)
   const library = new LibraryStore(db, join(root, 'library'), store)
-  const task = store.createTask({title:'演示',objective:'生成两页PPT',sessionId:'s',complex:false})
+  const task = store.createTask({title:'T',objective:'X',sessionId:'s',complex:false})
+  // Existing databases can contain explicit constraints. No input classification is exercised.
+  store.translation.lab.set('audit',true)
+  const previous={ revision:1,kind:'draft',active:{pages:{id:'r/pages',key:'pages',requestId:'r',quote:'2'}} } as const
+  store.translation.rememberIntent('s',task.task_id,'r',previous)
   const execution = store.startExecution({taskId:task.task_id,sessionId:'s'})
   const executionId = execution.execution_id
   const binding = store.upsertBinding({requestId:'r',sessionId:'s',userSeq:2,turnSeq:1,taskId:task.task_id,executionId,origin:'human'})
@@ -46,13 +48,14 @@ async function setup() {
   let duringRead: (()=>void) | undefined
   installWorkTools(ctx,store,runtime,library,async()=> { duringRead?.(); return 'python3' })
   const submit = (ids?:string[]) => tools.find(t=>t.name==='athena_work_report')!.execute(
-    {status:'done',summary:'已全部达标',...(ids ? {artifactIds:ids} : {})}, {agent:{session:{id:'s'}},signal:new AbortController().signal})
+    {status:'done',summary:'已全部达标',outputs:['自称都已完成'],...(ids ? {artifactIds:ids} : {})}, {agent:{session:{id:'s'}},signal:new AbortController().signal})
   const register = async (pages:number,hidden=false) => {
     const file=await library.importFile(deck(root,pages,hidden))
     return store.registerArtifact({taskId:task.task_id,kind:'deliverable',description:'演示',fileId:file.file.fileId,
       versionId:file.version.versionId,executionId})
   }
-  const change = () => store.translation.rememberIntent('s', task.task_id, 'new', advanceIntent({text:'改用 v3，其他不变。',requestId:'new'})!.frame)
+  const change = () => store.translation.rememberIntent('s',task.task_id,'new',{...previous,revision:2,
+    active:{...previous.active,input:{id:'new/input',key:'input',requestId:'new',quote:'v3'}}})
   const finalize = () => store.finalizeResult(executionId, {messageSeq:5,turnSeq:1,report:JSON.parse(store.execution(executionId)!.report_json!)})
   return { root, submit, register, change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
 }
@@ -101,34 +104,4 @@ it('T22: cannot claim input v3 without a matching frozen baseline',async()=>{
   await register(2)
   change()
   expect((await submit()).accepted).toBe(false)
-})
-
-it('B/C controlled replay: the same bad submission reaches review only with the audit disabled',async()=>{
-  const b=await setup()
-  await b.register(3)
-  vi.stubEnv('ATHENA_TRANSLATION_AUDIT','0')
-  expect((await b.submit()).accepted).toBe(true)
-  b.finalize()
-  expect(b.row().status).toBe('awaiting_confirm')
-  expect(b.row().report_json).toContain('已全部达标')
-  const c=await setup()
-  await c.register(3)
-  expect((await c.submit()).accepted).toBe(false)
-  expect(c.row().report_json).toBeNull()
-})
-
-it('keeps the actual user source and separates a drawer revision from the previous quote', async()=>{
-  const db=await openWorkDatabase(':memory:')
-  try {
-    const store=new WorkStore(db)
-    const task=store.createTask({title:'试点',objective:'撰写汇报',sessionId:'session',complex:false})
-    store.upsertBinding({sessionId:'session',taskId:task.task_id,requestId:'user1',origin:'human',userSeq:9})
-    const first=advanceIntent({text:'生成两页PPT，第一页不变，第二页只写已部署。',requestId:'user1'})!
-    store.translation.rememberIntent('session',task.task_id,'user1',first.frame)
-    store.addRequirement(task.task_id,'待上线也可以单列，别混在一起。','user')
-    const rows=store.detail(task).currentInstructions!
-    expect(rows[0]).toEqual({key:'secondScope',quote:'待上线也可以单列',previous:'第二页只写已部署'})
-    expect(rows).toContainEqual({key:'lockFirst',quote:'第一页不变',userSeq:9})
-    expect(rows).toContainEqual({key:'pages',quote:'两页',userSeq:9})
-  } finally {db.close()}
 })

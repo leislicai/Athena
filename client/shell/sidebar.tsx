@@ -28,7 +28,7 @@ export interface SidebarProps {
   readonly inert?: boolean
   readonly view: RootView
   readonly onConversation: () => void
-  readonly topics: ReadonlyArray<{ id: string; title: string; sessionId?: string; archived?: boolean }>
+  readonly topics: ReadonlyArray<{ id: string; title: string; editTitle?: string; sessionId?: string; archived?: boolean }>
   readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<void>
   readonly mainSessionId?: string | undefined
   readonly searchSessions: (query: string, signal: AbortSignal) => Promise<string[]>
@@ -305,7 +305,8 @@ function ChatActions({ topic, t, change, close }: {
   close: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [title, setTitle] = useState(topic.title)
+  const originalTitle=topic.editTitle ?? topic.title
+  const [title, setTitle] = useState(originalTitle)
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -344,7 +345,7 @@ function ChatActions({ topic, t, change, close }: {
       <footer>
         <button type="button" disabled={busy} onClick={close}>{t('topics.cancel')}</button>
         {confirm ? <button type="button" data-danger disabled={busy} onClick={() => void apply('delete')}>{t('topics.delete')}</button>
-          : <button type="submit" disabled={busy || !title.trim() || title.trim() === topic.title}>{t('topics.rename')}</button>}
+          : <button type="submit" disabled={busy || !title.trim() || title.trim() === originalTitle}>{t('topics.rename')}</button>}
       </footer>
     </form>
   </dialog>

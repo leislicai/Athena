@@ -73,7 +73,9 @@ function activeHuman(agent: Agent, binding: BindingRow | undefined) {
 
 function authorized(agent: Agent, binding: BindingRow | undefined, store: WorkStore) {
   const human = activeHuman(agent, binding)
-  if (!human || !binding || store.translation.intent(binding.session_id, binding.task_id)?.active.noSend) return
+  if (!human || !binding || store.translation.ledger.blocked(binding.session_id,store.instructionSession(binding.session_id,binding.task_id),binding.task_id,'send')
+    || store.translation.intent(binding.session_id, binding.task_id)?.active.noSend
+    || store.translation.intent(store.instructionSession(binding.session_id,binding.task_id), binding.task_id)?.active.noSend) return
   if (confirmedPreview(store, binding.session_id, human)) return 'text-only'
   return outstanding(store, binding.session_id) ? undefined : mainSummaryIntent(human)
 }
@@ -180,8 +182,9 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
   })
   ctx.tools.register(defineTool({
     name: 'athena_send_to_main',
-    description: 'Send one self-contained summary from this personal side chat to its main chat only when the current user explicitly asks to do so now. Summarize the requested discussion, never copy raw history or private instructions. Wait for delivery before confirming. Ordinary summaries stay here.',
+    description: 'Use previewOnly for a draft the user can review before sending. Send one self-contained summary from this personal side chat to its main chat only when the current user explicitly asks to do so now. Summarize the requested discussion, never copy raw history or private instructions. Wait for delivery before confirming. Ordinary summaries stay here.',
     parameters: {
+      previewOnly: { type: 'boolean', description: 'Prepare a reviewable draft without delivering it.' },
       summary: { type: 'string', required: true, description: 'The actual summary in Markdown, without a source heading or delivery receipt.' },
       versionIds: { type: 'array', items: { type: 'string' }, description: 'Optional relevant deliverable versions from the supplied list, in display order.' },
     },
@@ -189,13 +192,19 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
       schema: { type: 'string' },
       render: (_args, result) => [{ type: 'text', text: result }],
     },
-    execute: async ({ summary, versionIds }, { agent, signal }) => {
+    execute: async ({ summary, versionIds, previewOnly }, { agent, signal }) => {
       const binding = agent && runtime.bindingOf(agent.session.id)
-      if (!agent || !binding || !authorized(agent, binding, store)) throw new Error('未发送。需要用户在当前旁聊明确要求汇总到主聊。')
+      if (!agent || !binding || !activeHuman(agent,binding)) throw new Error('未发送。需要用户在当前旁聊发起请求。')
       const side = agent.session.id
       const main = store.mainFor(side)
       const valid = () => main !== side && main === currentMain() && store.mainFor(side) === main && !store.isDeletedChat(side)
       if (!valid()) throw new Error('未发送。仅可从个人旁聊汇总到所属主聊。')
+      if (previewOnly || !authorized(agent,binding,store)) {
+        if (store.translation.ledger.blocked(side,store.instructionSession(side,binding.task_id),binding.task_id,'send'))
+          throw new Error('本轮暂停投递。')
+        store.atomic(()=>store.translation.reviews.preview(side,main,binding.request_id,summary,'text-only'))
+        return '仅创建了文字预览，尚未发送。请用户核对后使用预览中的确认按钮。不要重复调用。'
+      }
       const original = activeHuman(agent, binding)
       const preview = original && confirmedPreview(store, side, original)
       if (preview) {
@@ -220,17 +229,20 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
         const readReceipt = (): Receipt | undefined => {
           for (const event of target.session.snapshotEvents()) {
             if (event.type !== 'agent/inbox/spliced') continue
-            for (const { source } of event.data.inserted) {
+            for (const { source, content } of event.data.inserted) {
               if (source.kind === 'plugin:athena-side-summary' && source.side === side && source.requestId === request) {
-                return { requestId: source.requestId, side: source.side, destinationId: target.session.id,
-                  versionIds: source.files.map(file => file.versionId) }
+                const versions=source.files.map(file => file.versionId)
+                if (content.length!==1 || content[0]?.type!=='text' ||
+                    !journal.matchesDispatch(side,main,request,content[0].text,versions)) throw new Error(deliveryReply('unknown'))
+                return { requestId:source.requestId, side:source.side, destinationId:target.session.id, versionIds:versions }
               }
             }
           }
         }
-        const existing = readReceipt()
         const prior = journal.delivery(side, main, request)
         if (prior === 'delivered') return deliveryReply(prior, true)
+        if (prior && journal.cancelUnsubmitted(side,main,request)) throw new Error('原操作未发出，请重新确认。')
+        const existing = readReceipt()
         // An interrupted attempt might have committed before shutdown. Reconcile, never re-inject.
         if (prior && !existing) throw new Error(deliveryReply('unknown'))
         const requested = existing?.versionIds ?? permittedVersions(scope, versionIds ?? [])
@@ -240,7 +252,9 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
           if (!file) throw new Error('未发送。请重新选择列出的成果版本，或仅发送汇总正文。')
           return artifactValue(file)
         })
-        if (!prior && !journal.reserve(side, main, request)) throw new Error(deliveryReply('unknown'))
+        if (!prior && requested.length && journal.ledger.blocked(side,store.instructionSession(side,binding.task_id),binding.task_id,'files'))
+          throw new Error('用户已限制附件。')
+        if (prior && !journal.operation(side,main,request)) throw new Error(deliveryReply('unknown'))
         try {
           if (!existing) {
             // Automatic titles can contain several sentences of the first private prompt.
@@ -248,20 +262,26 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
             const original = first?.type === 'user/message' ? first.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ').trim().replace(/\s+/gu, ' ') : ''
             const name = store.chatName(side)
             const title = (original.startsWith(name) ? name.split(/[，。；！？,;\n]/u)[0] || '本次讨论' : name).replace(/[\\*`_<>[\]~|]/gu, '\\$&')
+            const payload = `这是「${title}」旁聊的汇总。\n\n${body}`
             const message = createUserMessage({
               source: { kind: 'plugin:athena-side-summary', side, requestId: binding.request_id, files },
-              content: [{ type: 'text', text: `这是「${title}」旁聊的汇总。\n\n${body}` }],
+              content: [{ type: 'text', text: payload }],
             })
-            // Let DSH admit the model-facing context after the system prompt, even on a brand-new main chat.
+            const op=store.atomic(()=>journal.reserveDispatch(side,main,request,payload,requested))
+            const started=store.atomic(()=>journal.beginDispatch(op,!signal.aborted && valid()
+              && authorized(agent,runtime.bindingOf(side),store)===scope && runtime.bindingOf(side)?.request_id===request
+              && (!requested.length || !journal.ledger.blocked(side,store.instructionSession(side,binding.task_id),binding.task_id,'files'))))
+            if (!started) throw new Error('未发出，本次授权已失效。')
             target.inject(message)
+            journal.dispatched(op.id)
           }
           await ctx.sessions.flush(target.session)
           const expected = { requestId: request, side, destinationId: main, versionIds: requested }
           if (verifyDelivery(expected, readReceipt(), true) !== 'delivered') throw new Error('Missing receipt')
-          journal.settle(side, main, request, 'delivered')
+          store.atomic(()=>journal.settle(side, main, request, 'delivered'))
           return deliveryReply('delivered', !!existing)
         } catch {
-          journal.settle(side, main, request, 'unknown')
+          store.atomic(()=>journal.settle(side, main, request, 'unknown'))
           throw new Error(deliveryReply('unknown'))
         }
       })
@@ -273,7 +293,7 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
 function confirmedPreview(store: WorkStore, side: string, human: UserMessage) {
   const draft = store.translation.reviews.current(side)
   const text = humanText(human)
-  return process.env.ATHENA_TRANSLATION_REVIEW === '1' && draft?.status === 'draft' && draft.expires > Date.now()
+  return draft?.status === 'draft' && draft.expires > Date.now()
     && text && approvedRevision(text) === draft.revision && draft.versionIds.length === 0 ? draft : undefined
 }
 
@@ -313,12 +333,15 @@ export async function postPreview(host: SummaryHost, side: string, stamp: Stamp,
     }
     if (old.status === 'delivered' || old.status === 'cancelled') return old
     if (old.status === 'draft' && lookup) return old
+    if (old.status === 'pending' && store.translation.cancelUnsubmitted(side,main,old.id))
+      return store.atomic(()=>book.retireUnsent(side,main,old))
     const title = '旁聊汇总 · 第' + String(old.revision) + '版'
     const payload = title + '\n\n' + old.body
     if (old.status === 'draft') {
-      if (process.env.ATHENA_TRANSLATION_REVIEW !== '1' || !recheck()) throw new Error('本次授权已失效。')
+      if (!recheck()) throw new Error('本次授权已失效。')
       const binding = store.binding(old.requestId)
       if (!binding || store.translation.intent(side, binding.task_id)?.active.noSend
+        || store.translation.intent(store.instructionSession(side,binding.task_id), binding.task_id)?.active.noSend
         || store.translation.intent(side, null)?.active.noSend) throw new Error('当前禁止投递。')
       const readable = previewFiles(store, old)
       const files = old.versionIds.map(id => {
@@ -330,13 +353,32 @@ export async function postPreview(host: SummaryHost, side: string, stamp: Stamp,
         source: { kind: 'plugin:athena-side-summary', side, requestId: old.id, files },
         content: [{ type: 'text', text: payload }],
       })
-      store.atomic(() => {
+      const op = store.atomic(() => {
+        const owner = store.instructionSession(side,binding.task_id)
+        if (store.translation.ledger.blocked(side,owner,binding.task_id,'send') ||
+            (files.length && store.translation.ledger.blocked(side,owner,binding.task_id,'files'))) throw new Error('用户已限制投递。')
         book.claim(side, main, stamp, new Set(readable.keys()))
-        if (!store.translation.reserve(side, main, old.id)) throw new Error('请核对原操作。')
+        return store.translation.reserveDispatch(side,main,old.id,payload,old.versionIds)
       })
-      try { target.inject(message) } catch {
-        store.translation.settle(side, main, old.id, 'unknown')
-        return book.reconcile(side, main, stamp, false)
+      const started=store.atomic(()=>{
+        const owner=store.instructionSession(side,binding.task_id)
+        const fresh=book.current(side)
+        const valid=!signal.aborted && currentMain()===main && store.mainFor(side)===main && !store.isDeletedChat(side)
+          && fresh?.status==='pending' && fresh.token===stamp.token && fresh.revision===stamp.revision && !fresh.stopRequested
+          && fresh.expires>Date.now() && !store.translation.intent(owner,binding.task_id)?.active.noSend
+          && !store.translation.ledger.blocked(side,owner,binding.task_id,'send')
+          && (!files.length || !store.translation.ledger.blocked(side,owner,binding.task_id,'files'))
+        return store.translation.beginDispatch(op,valid)
+      })
+      if (!started) return store.atomic(()=>book.retireUnsent(side,main,old))
+      try {
+        target.inject(message)
+        store.translation.dispatched(op.id)
+      } catch {
+        return store.atomic(()=>{
+          store.translation.settle(side, main, old.id, 'unknown')
+          return book.reconcile(side, main, stamp, false)
+        })
       }
     }
     let confirmed = false
@@ -348,6 +390,8 @@ export async function postPreview(host: SummaryHost, side: string, stamp: Stamp,
           const source = item.source
           if (source.kind !== 'plugin:athena-side-summary' || item.content.length !== 1
             || item.content[0]?.type !== 'text' || item.content[0].text !== payload) return false
+          if (store.translation.operation(side,main,old.id) && !store.translation.matchesDispatch(
+            side,main,old.id,payload,source.files.map(f=>f.versionId))) return false
           return verifyDelivery(expected, { side: source.side, requestId: source.requestId, destinationId: target.session.id,
             versionIds: source.files.map(f => f.versionId) }, true) === 'delivered'
         }))

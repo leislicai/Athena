@@ -55,10 +55,10 @@ it('shows an unfinished reply only for turns with a human message', () => {
 })
 
 describe('assistant selection on resource prompts', () => {
-  it('uses one request identity for the helper selection and the resource-backed prompt', async () => {
+  it.each([true, false])('uses one identity and the protected send path, resources=%s', async withResources => {
     const requestId = 'request-42'
     const selection: AssistantChoice = { assistantId: 'assistant-a', versionId: 'version-3' }
-    const refs: readonly AthenaResourceRef[] = [{ fileId: 'file-a', versionId: 'version-2', purpose: 'conversation-message' }]
+    const refs: readonly AthenaResourceRef[] = withResources ? [{ fileId: 'file-a', versionId: 'version-2', purpose: 'conversation-message' }] : []
     const beginSubmission = vi.fn(() => ({ requestId: requestId as never, abandon: vi.fn() }))
     const prompt = vi.fn(async () => ({ ok: true as const, value: { accepted: true as const } }))
     const assistantRequestSelectionSet = vi.fn(async () => ({ ok: true as const, value: {} as never }))
@@ -84,7 +84,7 @@ describe('assistant selection on resource prompts', () => {
     expect(assistantRequestSelectionSet).toHaveBeenCalledWith({
       sessionId: 'session-a', requestId, assistantId: selection.assistantId, versionId: selection.versionId,
     })
-    expect(librarySendWithResources).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-a', requestId, text: 'use this source', refs }))
+    expect(librarySendWithResources).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-a', requestId, text: 'use this source', refs, elapsedMs: expect.any(Number) }))
     expect(prompt).not.toHaveBeenCalled()
   })
 })

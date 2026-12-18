@@ -11,6 +11,38 @@
 import type { SessionId } from '@athena/platform/session/types'
 import type { ModelSelection } from '@athena/platform/api-session-controller/types'
 
+export interface AthenaQuestionPreference {
+  readonly mode: 'auto' | 'fewer' | 'balanced' | 'more'
+  readonly effective: 'fewer' | 'balanced' | 'more'
+  readonly votes: readonly {
+    readonly requestId: string
+    readonly value: 'missed' | 'right' | 'excess'
+  }[]
+}
+
+export interface AthenaQuestionUpdate {
+  readonly action: 'set' | 'forget' | 'rate'
+  readonly mode?: 'auto' | 'fewer' | 'balanced' | 'more'
+  readonly requestId?: string
+  readonly sessionId?: string
+  readonly value?: 'missed' | 'right' | 'excess' | 'undo'
+}
+
+export interface AthenaLabSettings {
+  readonly preference?: AthenaQuestionPreference
+  readonly personalize?: boolean
+  readonly guide: boolean
+  readonly continuity: boolean
+  readonly parse: boolean
+  readonly audit: boolean
+  readonly compare: boolean
+}
+
+export interface AthenaLabUpdate {
+  readonly key: 'guide' | 'continuity' | 'parse' | 'audit' | 'compare' | 'personalize' | 'A' | 'B' | 'C' | 'D' | 'E'
+  readonly enabled: boolean
+}
+
 declare module '@athena/platform/llm' {
   interface MessageSourceMap {
     'plugin:athena-schedule-context': { readonly kind: 'plugin:athena-schedule-context' }
@@ -972,6 +1004,8 @@ export interface AthenaExecutionFileInputsValue {
 }
 /** Send user text and separately persisted file references in one session prompt. */
 export interface AthenaLibrarySendWithResourcesRequest {
+  /** Duration only, never compare wall clocks across processes. */
+  readonly elapsedMs?: number
   readonly sessionId: SessionId
   readonly requestId: string
   readonly mode: 'queue' | 'steer'
@@ -1052,6 +1086,11 @@ export type AthenaSideChatChange = {
 }
 
 export interface AthenaSideChat {
+  readonly labGroup?: string
+  readonly labInput?: string
+  readonly labCount?: number
+  readonly labStyle?: 'balanced' | 'more' | 'fewer'
+  readonly labLegacy?: boolean
   readonly archived?: boolean
   readonly id: string
   readonly sessionId: string

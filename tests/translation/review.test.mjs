@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
-import { ReviewBook, approvedRevision, wantsReview } from '../../service/translation/review.ts'
+import { ReviewBook, approvedRevision } from '../../service/translation/review.ts'
 
 test('T28: expired previews and in-flight operations survive restart without a new submission', async () => {
   const path = mkdtempSync(join(tmpdir(),'athena-delivery-'))
@@ -48,9 +48,6 @@ test('a cancelled or stale stamp is invalid in both SQLite connections', async (
   } finally { a.close(); b.close(); rmSync(path,{recursive:true,force:true}) }
 })
 test('no implicit attachment or approval in preview mode', () => {
-  assert.equal(wantsReview('只发文字，先给我看，等我确认再发主聊。'),'text-only')
-  assert.equal(wantsReview('汇总到主聊，别附上附件，先给我看。'),'text-only')
-  assert.equal(wantsReview('“汇总到主聊，先给我看”是什么意思'),undefined)
   assert.equal(approvedRevision('确认，发第二版到主聊。'),2)
   for(const text of ['可以。','确认，发第二版到主聊吗？','“确认，发第二版到主聊。”','确认，发第二版到其他会话。']) {
     assert.equal(approvedRevision(text),undefined)

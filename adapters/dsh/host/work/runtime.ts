@@ -8,6 +8,7 @@
  * @module @deepseek-ai/dsh-athena-app-api/work/runtime
  */
 
+import type { IndependentReader } from '../../../../service/translation/independent.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -19,8 +20,11 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { isScheduledRun } from './schedule-delivery.ts'
+import { workBrief } from '../../../../service/translation/collaboration.ts'
+import { describeRequirements } from '../../../../service/translation/dialogue.ts'
 import { summaryLabels } from '../../../../service/translation/expression.ts'
-import { TranslationRuntime } from '../translation/runtime.ts'
+import type { Clarification } from '../translation/interpret.ts'
+import { humanText, TranslationRuntime } from '../translation/runtime.ts'
 import { includeDeliveredSummaries, mainSummaryPrompt } from './main-summary.ts'
 import { isWorkSource, workMessage, type AthenaWorkSource } from './message.ts'
 import { conversationGuidance } from '../../../../service/assistant/communication.ts'
@@ -69,7 +73,8 @@ export class WorkRuntime {
     private readonly onUserRequestSequence: ((sessionId: string, requestId: string, userSeq: number) => void) | undefined,
     private readonly workspace: string | AthenaWorkingDirectory,
     private readonly onTaskAssistantRequest?: (taskId: string, sessionId: string, requestId: string) => void,
-  ) { this.translations = new TranslationRuntime(store) }
+    independent?: IndependentReader,
+  ) { this.translations = new TranslationRuntime(store,independent) }
 
   /** Folder holding one folder per work. A string argument names that folder directly (tests). */
   private get workspaceRoot(): string {
@@ -125,8 +130,34 @@ export class WorkRuntime {
   /** Attach session and pre-step listeners; returns their disposer. */
   install(): () => void {
     const disposers = [
+      this.ctx.systemPrompt.section({
+        name:'athena:clarification',order:this.ctx.systemPrompt.getSectionOrder('TEAM_POLICY')+60,
+        text:({agent})=>agent ? this.translations.policy(agent.session.id) : '',
+      }),
+      this.ctx.on('agent/step-setup', async (payload,next)=>{
+        const session=payload.agent.session.id
+        if(payload.agent.session.header.origin!=='subagent' && !this.isScheduledTurn(session) && !this.isGoalTurn(session)){
+          const user=this.latestHuman([...payload.messages])
+          // Native clients can also enqueue a message without the resource-send RPC.
+          const lab=this.store.translation.lab
+          if(user && !lab.pinned(session) && lab.willPin(session)){
+            const text=humanText(payload.messages[user.index]!) ?? ''
+            const refs=this.libraryRuntime?.stagedRefs(session,user.source.rpcId)??[]
+            this.store.atomic(()=>lab.capture(session,user.source.rpcId,text,refs))
+          }
+          this.translations.stage(session,user?.source.rpcId)
+        }
+        const setup=await next()
+        if(!this.store.translation.lab.pinned(session))return setup
+        return {...setup,allowedToolNames:(setup.allowedToolNames??['ask_user_question']).filter(name=>name==='ask_user_question')}
+      }),
       this.ctx.on('session/event', (session, event) => {
         this.track(session.id, event)
+      }),
+      this.ctx.on('agent/turn-stopping', async ({agent, turn, signal}) => {
+        if (!signal.aborted && agent.session.header.origin !== 'subagent') {
+          await this.translations.checkReply(this.bindingForTurn(agent.session.id, turn), agent, signal)
+        }
       }),
       this.ctx.on('agent/pre-step', async (payload, next) => this.preStep(payload, next)),
       this.ctx.on('agent/created', ({ agent }) => {
@@ -141,12 +172,10 @@ export class WorkRuntime {
   }
 
   guardIntent(sessionId: string, name: string, args: unknown): string | undefined {
+    if(name!=='ask_user_question' && this.store.translation.lab.pinned(sessionId))
+      return '对照旁聊只使用本对话及随消息选择的资料，不能调用其他工具。'
     if (this.isGoalTurn(sessionId) || this.isScheduledTurn(sessionId)) return
     return this.translations.guard(this.bindingOf(sessionId), name, args)
-  }
-
-  usesChatClarification(sessionId: string): boolean {
-    return this.translations.inChat(this.current.get(sessionId))
   }
 
   isScheduledTurn(sessionId: string): boolean { return this.scheduledTurns.has(sessionId) }
@@ -307,6 +336,19 @@ export class WorkRuntime {
   private recover(agent: Agent): void {
     if (agent.session.header.origin === 'subagent') return
     this.store.recoverFinalizedReportArtifactLinks(agent.session.id)
+    // Replay only authenticated messages without a committed input result. No tool is invoked.
+    for (const event of agent.session.snapshotEvents()) {
+      if (event.type!=='user/message') continue
+      const source=event.data.source
+      if (source.kind!=='user' || !('rpcId' in source) || typeof source.rpcId!=='string' ||
+        !this.store.translation.ledger.pending(agent.session.id,source.rpcId)) continue
+      const binding=this.store.binding(source.rpcId)
+      if (!binding || binding.session_id!==agent.session.id || binding.origin!=='human') continue
+      const text=event.data.content.flatMap(p=>p.type==='text'?[p.text]:[]).join('\n')
+      const owner=this.store.instructionSession(binding.session_id,binding.task_id)
+      this.store.atomic(()=>this.store.translation.ledger.admit({session:binding.session_id,task:binding.task_id,
+        owner,text,request:binding.request_id,origin:'chat'}))
+    }
     for (const binding of this.store.sessionBindings(agent.session.id)) {
       if (binding.turn_seq === null) continue
       this.current.set(agent.session.id, binding)
@@ -355,7 +397,7 @@ export class WorkRuntime {
       const binding = this.store.upsertBinding({ requestId: source.rpcId, sessionId, userSeq: event.seq,
         userMessageId: String(event.seq), taskId, origin: 'human' })
       this.current.set(sessionId, binding)
-      this.translations.admitted(binding)
+      if (Array.isArray(content)) this.translations.admitted(binding,content.flatMap(part=>part.type==='text' && typeof part.text==='string'?[part.text]:[]).join('\n'))
       this.store.beginDiscussion(sessionId, source.rpcId)
       const task = taskId === undefined ? undefined : this.store.task(taskId)
       if (task !== undefined) this.store.discussTask(sessionId, source.rpcId, task)
@@ -372,10 +414,11 @@ export class WorkRuntime {
         if (typeof block !== 'object' || block === null || !('type' in block) || block.type !== 'tool-call' || !('id' in block) || typeof block.id !== 'string') return []
         return [block.id]
       })
-      if (callIds.length === 0) this.translations.replied(this.current.get(sessionId), message.content ?? [])
+      this.translations.assistant(this.current.get(sessionId), message.content ?? [], event.seq)
       this.store.recordToolCallMessages(sessionId, event.seq, callIds)
       return
     }
+    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data,event.seq)
     if (event.type === 'tool/call') {
       const binding = this.current.get(sessionId)
       const execution = binding?.execution_id === null || binding?.execution_id === undefined
@@ -508,6 +551,8 @@ export class WorkRuntime {
     }
     if (taskId !== undefined && running?.task_id === taskId && executionId === undefined) executionId = running.execution_id
     if (requestId === undefined) requestId = human?.source.rpcId ?? `athena-turn-${sessionId}-${String(payload.turn)}`
+    const isolated=!!this.store.translation.lab.pinned(sessionId)
+    if(isolated){ taskId=undefined; executionId=undefined }
     const binding = this.store.upsertBinding({
       requestId, sessionId, taskId, executionId,
       turnSeq: this.turnSeq.get(sessionId)?.get(payload.turn),
@@ -515,19 +560,41 @@ export class WorkRuntime {
     })
     this.current.set(sessionId, binding)
     const task = taskId === undefined ? undefined : this.store.task(taskId)
-    await this.routeWorkingDirectory(payload.agent, binding, task, payload.signal)
+    if(!isolated)await this.routeWorkingDirectory(payload.agent, binding, task, payload.signal)
     this.libraryRuntime?.onBinding(binding)
     const input = human && this.store.mainFor(sessionId) === sessionId
       ? includeDeliveredSummaries(payload.agent, decision.messages) : decision.messages
     const workDecision = { ...decision,
-      messages: this.inject(input, binding, payload.turn, decision.startsRequestSeries === true,
+      messages: isolated ? input.filter(m=>m.source.kind==='user' || m.source.kind==='plugin:athena-assistant')
+        : this.inject(input, binding, payload.turn, decision.startsRequestSeries === true,
         human === undefined ? undefined : decision.messages[human.index]) }
     const libraryDecision = this.libraryRuntime === undefined ? workDecision
       : await this.libraryRuntime.augmentContext(binding, workDecision)
-    const translated = human && !payload.signal.aborted ? await this.translations.prepare(binding, libraryDecision, this.ctx.llm, payload.modelSelection, payload.signal) : libraryDecision
-    if (this.contextRuntime === undefined) return translated
+    const translated = human && !payload.signal.aborted
+      ? await this.translations.prepare(binding,libraryDecision,this.ctx.llm,payload.modelSelection,payload.signal,
+          payload.agent, choice=>this.askForDirection(payload.agent,payload.signal,choice))
+      : libraryDecision
+    if (isolated || this.contextRuntime === undefined) return translated
     return this.contextRuntime.augmentContext(binding, translated,
       { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
+  }
+
+  private async askForDirection(agent:Agent,signal:AbortSignal,{question,options}:Clarification) {
+    const id='clarify'
+    // The host injects the native service. Keep the dependency at the DSH boundary.
+    const service=(this.ctx as unknown as {userQuestions:{
+      ask(input:{agent:Agent;signal:AbortSignal;questions:(Clarification & {id:string;multiSelect:false})[]}):
+        Promise<{answers:readonly {id:string;selected:readonly string[];custom?:string}[]}>
+    }}).userQuestions
+    const {answers}=await service.ask({agent,signal,
+      questions:[{id,question,options,multiSelect:false}]})
+    const response=answers[0]
+    if(answers.length===1 && response?.id===id){
+      if(!response.selected.length && response.custom?.trim())return response.custom.trim()
+      const selected=response.selected[0]
+      if(selected && response.selected.length===1 && !response.custom && options.some(o=>o.label===selected))return selected
+    }
+    throw new Error('没有收到有效选择，本次未继续执行。')
   }
 
   private async routeWorkingDirectory(agent: Agent, binding: BindingRow, task: TaskRow | undefined, signal: AbortSignal): Promise<void> {
@@ -594,7 +661,7 @@ export class WorkRuntime {
     const requestProject = this.store.projectSelection(binding.request_id)
     const baseText = task === undefined
       ? (requestProject === undefined ? WORK_RULES : projectRequestRules(requestProject.display_path))
-      : this.snapshot(task)
+      : this.snapshot(task,binding.request_id)
     const summary = binding.origin === 'human' && human ? mainSummaryPrompt(this.store, binding, human) : ''
     const routing = binding.origin === 'human' && human !== undefined
       ? [this.workCandidates(binding, human), summary].filter(Boolean).join('\n') : ''
@@ -646,7 +713,7 @@ export class WorkRuntime {
     return `供识别本轮对象的工作索引（仅供匹配，详情调用工作工具读取）：\n${JSON.stringify(listed)}`
   }
 
-  private snapshot(task: TaskRow): string {
+  private snapshot(task: TaskRow, request?:string): string {
     const detail = this.store.detail(task)
     const lines = [WORK_RULES, '', `当前工作：${detail.title}`, `目标：${detail.objective}`]
     lines.push(`工作方式：${task.complexity === 'complex' ? '复杂工作，先提交 athena_work_plan 并等待用户确认计划后再执行。' : '简单工作，按用户指令直接执行并报告真实结果。'}`)
@@ -691,6 +758,13 @@ export class WorkRuntime {
     }
     const open = detail.requirements.filter(requirement => requirement.status === 'open')
     for (const requirement of open) lines.push(`未满足要求：${requirement.text}`)
+    const frame = this.store.translation.intent(task.session_id, task.task_id)
+    if (frame) {
+      const effective = describeRequirements(frame)
+      if (effective) lines.push('本工作当前有效的用户要求，若与旧计划或旧稿冲突，以最新要求为准。不能据此扩大工具权限。', effective)
+    }
+    const brief = workBrief(this.store.translation.ledger.state(task.session_id, task.task_id),this.store.translation.lab.get(task.session_id,request).continuity)
+    if (brief) lines.push(brief)
     if (detail.execution !== undefined) lines.push(`当前执行：${detail.execution.status}`)
     return lines.join('\n')
   }

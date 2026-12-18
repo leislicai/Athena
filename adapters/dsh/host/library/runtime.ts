@@ -23,6 +23,10 @@ declare module '@deepseek-ai/dsh-llm' {
 export class LibraryRuntime {
   constructor(private readonly store: LibraryStore) {}
 
+  stagedRefs(sessionId:string,requestId:string) {
+    return this.store.requestRefsForContext(sessionId,requestId)
+  }
+
   /** Bind staged resource refs to a real persisted user message, then to its task when already selected. */
   onHumanMessage(sessionId: string, seq: number, requestId: string, binding: BindingRow): void {
     this.store.bindSendMessage(requestId, sessionId, seq)

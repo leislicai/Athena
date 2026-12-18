@@ -1,6 +1,7 @@
 /** Model-facing Athena work tools. */
 
-import { checkPresentation } from '../translation/audit.ts'
+import { holds, outputBasis } from '../../../../service/translation/collaboration.ts'
+import { checkDelivery } from '../translation/audit.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -85,8 +86,13 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       }
       const running = store.runningExecution(sessionId)
       if (running !== undefined) throw new Error('athena-work: another task is already running in this conversation')
-      const task = store.createTask({ title: args.title, objective: args.objective, complex: args.complex, sessionId, originUserSeq: binding.user_seq ?? undefined })
-      if (binding.origin === 'human' && binding.task_id === null) store.translation.attachTask(sessionId, task.task_id, binding.request_id)
+      const task = store.atomic(() => {
+        const created = store.createTask({ title: args.title, objective: args.objective, complex: args.complex, sessionId, originUserSeq: binding.user_seq ?? undefined })
+        if (binding.origin === 'human' && binding.task_id === null) store.translation.attachTask(sessionId, created.task_id, binding.request_id)
+        return created
+      })
+      // Freeze the accepted versions for this same request, including after a blocking question.
+      if (binding.origin==='human' && binding.task_id===null) library.adoptRequestToTask(sessionId,binding.request_id,task.task_id)
       if (projectSelection !== undefined) store.associateProjectSelection(binding.request_id, sessionId, task.task_id)
       await runtime.prepareTaskWorkspace(exec.agent!, task.task_id, task.title)
       if (projectSelection !== undefined) await ctx.workingDirectory.set(exec.agent!, projectSelection.source_path, exec.signal)
@@ -112,6 +118,8 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       kind: { type: 'string', required: true, enum: ['process', 'deliverable'] },
       description: { type: 'string', required: true },
       stepId: { type: 'string', description: 'Approved plan step that produced this artifact.' },
+      actionId: { type:'string',description:'For a multi-goal work, use the action ID from the current instructions.' },
+      actionBasis: { type:'string',description:'Exact actionBasis in those instructions, required with actionId.' },
     },
     output: { schema: { type: 'object', additionalProperties: false, properties: {
       artifactId: { type: 'string', required: true }, fileId: { type: 'string', required: true }, versionId: { type: 'string', required: true },
@@ -148,16 +156,40 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       if (outside || (isProject ? !approvedPath : rel.split(sep)[0] !== expectedFolder)) {
         throw new Error(`athena-work: ${args.kind} artifacts must be inside ${expectedFolder}`)
       }
+      const owner=store.instructionSession(sessionId,task.task_id)
+      const ledger=store.translation.ledger
+      const state=ledger.state(owner,task.task_id)
+      const action=state.actions.find(a=>a.id===args.actionId)
+      if (args.kind==='deliverable' && state.actions.some(a=>a.requires.length) && !args.actionId)
+        throw new Error('这份成果涉及多个步骤，请指定对应动作和本次要求版本。')
+      if (args.actionId!==undefined || args.actionBasis!==undefined) {
+        if (!action || !args.actionBasis || holds(state,action).length || outputBasis(state,action)!==args.actionBasis)
+          throw new Error('目标或依赖已变化，请先核对当前要求。')
+        if (action.requires.includes('baseVersion')) {
+          const frozen=store.executionBaseline(execution.execution_id)
+          if (!frozen || frozen.files.length!==1 || frozen.fileSelectionRevision!==library.selection(task.task_id).revision ||
+            !state.selected || state.selected.value.toLowerCase()!=='v'+String(frozen.files[0]!.versionNumber))
+            throw new Error('基准稿尚未和唯一的文件版本对应，先保留原稿。')
+        }
+      }
+      const fetchedBasis=ledger.basis(owner,task.task_id)
       const imported = await library.importFile(absolute)
+      exec.signal.throwIfAborted()
+      if (fetchedBasis!==ledger.basis(owner,task.task_id) || ledger.blocked(sessionId,owner,task.task_id,'write',args) ||
+          store.execution(execution.execution_id)?.status!=='running') throw new Error('导入期间要求已变化，本次不更新当前成果。')
       const snapshot = store.contextSnapshotsForRequest(binding.request_id).at(-1)
       const baseline = store.executionBaseline(execution.execution_id)
-      const artifactId = store.registerArtifact({ taskId: task.task_id, kind: args.kind, fileId: imported.file.fileId,
+      const artifactId = store.atomic(()=>{
+        if (action && args.actionBasis && !ledger.recordOutput(owner,task.task_id,action.id,args.actionBasis,
+            imported.version.versionId,state.outputs[action.produces]?.version)) throw new Error('该成果已过期或已经登记。')
+        return store.registerArtifact({ taskId: task.task_id, kind: args.kind, fileId: imported.file.fileId,
         versionId: imported.version.versionId, description: args.description, executionId: execution.execution_id,
         ...(task.plan_id === null ? {} : { planId: task.plan_id }), ...(task.plan_version === null ? {} : { planVersion: task.plan_version }),
         ...(args.stepId === undefined ? {} : { stepId: args.stepId }), requestId: binding.request_id,
         ...(snapshot === undefined ? {} : { requestSeries: snapshot.requestSeries, requestSnapshotId: snapshot.snapshotId }),
         ...(baseline === undefined ? {} : { baselineId: baseline.snapshotId }),
-        toolCallId: exec.callId,
+          toolCallId: exec.callId,
+        })
       })
       const purpose = `artifact:${args.kind}`
       library.link({ fileId: imported.file.fileId, versionId: imported.version.versionId, purpose, targetKind: 'task', targetId: task.task_id })
@@ -272,26 +304,45 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       const binding = mustBinding(runtime, sessionId)
       const execution = runtime.executionOf(sessionId)
       if (execution === undefined || execution.status !== 'running') throw new Error('athena-work: no running execution for this turn')
-      if (execution.result_ref_json !== null || (execution.report_json && process.env.ATHENA_TRANSLATION_AUDIT === '1')) throw new Error('athena-work: this execution already reported a result')
+      if (execution.result_ref_json !== null || (execution.report_json && store.translation.lab.get(sessionId,binding.request_id).audit)) throw new Error('athena-work: this execution already reported a result')
       if (args.status === 'blocked' && args.reasonKind === undefined) throw new Error('athena-work: blocked reports must include reasonKind')
       const artifactVersions = args.status === 'done'
         ? store.resolveReportArtifactVersions(execution.execution_id, args.artifactIds)
         : undefined
+      const owner=store.instructionSession(sessionId,execution.task_id)
+      const checkDependencies=()=>{
+        if (args.status!=='done') return
+        const ledger=store.translation.ledger
+        const work=ledger.state(owner,execution.task_id)
+        if (ledger.blocked(sessionId,owner,execution.task_id,'write')) throw new Error('有新的限制，先保留当前成果。')
+        for (const action of work.actions.filter(a=>a.requires.length)) {
+          const fact=work.outputs[action.produces]
+          if (!fact || holds(work,action).length || fact.basis!==outputBasis(work,action) ||
+              !artifactVersions?.some(v=>v.versionId===fact.version))
+            throw new Error('关联步骤或基准稿尚未核实，不能把整个工作报为完成。')
+        }
+      }
+      checkDependencies()
       let checkedSummary: string | undefined
-      if (artifactVersions && process.env.ATHENA_TRANSLATION_AUDIT === '1') {
+      if (artifactVersions && store.translation.lab.get(sessionId,binding.request_id).audit) {
         const basis = store.deliveryBasis(sessionId, execution.task_id)
-        const audit = await checkPresentation(store, library, execution.execution_id, artifactVersions,
+        const audit = await checkDelivery(store, library, execution.execution_id, artifactVersions,
           python ?? (async () => { throw new Error('无法读取文件。') }), exec.signal)
         exec.signal.throwIfAborted()
         if (runtime.bindingOf(sessionId)?.request_id !== binding.request_id ||
           store.execution(execution.execution_id)?.status !== 'running') throw new Error('执行已变化，不能用旧结果交付。')
         if (audit) {
-          if (audit.ok && basis !== store.deliveryBasis(sessionId, execution.task_id)) throw new Error('要求已变化，当前结果不可交付。')
+          store.translation.requireCheck(execution.execution_id,basis)
+          if (basis !== store.deliveryBasis(sessionId, execution.task_id) || artifactVersions.some(ref =>
+            store.artifactRecord(ref.artifactId)?.version_id !== ref.versionId)) {
+            const stale = '核对期间要求或文件已变化，已保留旧稿，请重新核对。'
+            return {accepted:false, checkText:stale, nextText:stale}
+          }
           const failures = store.translation.noteCheck(execution.execution_id, audit.ok, audit.summary,
-            basis)
+            basis, audit.evidence)
           if (!audit.ok) {
-            if (failures === 1) return { accepted:false, checkText: audit.summary, nextText: audit.summary + '请仅在原授权范围内修正一次，再提交新版本。' }
-            const summary = audit.summary + '已停止自动修正。请确认下一步如何取舍。'
+            if (failures === 1 && !audit.hold) return { accepted:false, checkText: audit.summary, nextText: audit.summary + '请仅在原授权范围内修正一次，再提交新版本。' }
+            const summary = audit.hold ? audit.summary : audit.summary + '已停止自动修正。请确认下一步如何取舍。'
             store.report(execution.execution_id, {status:'blocked',summary,reasonKind:'decision'}, binding.turn_seq ?? undefined)
             await runtime.freezeProjectExecution(execution.execution_id)
             return {accepted:false,nextText:summary,checkText:summary}
@@ -299,9 +350,10 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
           checkedSummary = audit.summary
         }
       }
+      checkDependencies()
       store.report(execution.execution_id, {
         status: args.status, summary: checkedSummary ?? args.summary,
-        ...(args.outputs === undefined ? {} : { outputs: args.outputs }),
+        ...(checkedSummary || args.outputs === undefined ? {} : { outputs: args.outputs }),
         ...(artifactVersions === undefined ? {} : { artifactIds: artifactVersions.map(ref => ref.artifactId), artifactVersions }),
         ...(args.reasonKind === undefined ? {} : { reasonKind: args.reasonKind }),
       }, binding.turn_seq ?? undefined)

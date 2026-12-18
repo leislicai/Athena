@@ -23,6 +23,7 @@ export interface AthenaRootInjected {
   alongside: ConversationPane
   shortcut: ConversationPane
   /** Approval queue owned at plugin scope, shared by every view. */
+  questions: import('../state/questions.ts').QuestionQueue
   approvals: ApprovalQueue
   /** Desktop/browser panel mode. */
   panel: PanelModeController
@@ -37,6 +38,7 @@ export interface AthenaRootInjected {
   identity: IdentityStore
   /** Host-backed assistant configuration and selection facts. */
   assistants: AssistantStore
+  lab: import('../state/lab.ts').LabStore
   modelConnections: ModelConnectionsStore
 }
 

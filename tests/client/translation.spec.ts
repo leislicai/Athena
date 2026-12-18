@@ -76,3 +76,25 @@ it('projects a verified host check in place of a contradictory model reply, neve
   expect(messagesOf([...start,result('report',checked),entry('tool/call',{callId:'fix',name:'athena_work_report'}),
     result('fix','已回读 2 页，均未隐藏。'),...end] as never).at(-1)?.text).toBe('已回读 2 页，均未隐藏。')
 })
+
+it('does not flash a false approval during streaming, correction, interruption, replay or a mismatched verdict',async()=>{
+  const {streamingOf} = await import('../../client/state/conversation/messages.ts')
+  const event=(seq:number,type:string,data:unknown)=>({type:'event',event:{seq,type,data}})
+  const snapshot=(seq:number, fields:object,requestId='p')=>event(seq,'user/message',{source:{kind:'plugin:athena-work',requestId,...fields},content:[]})
+  const assistant=(seq:number,text:string)=>event(seq,'assistant/message',{message:{content:[{type:'text',text}]}})
+  const lead=[event(1,'turn/start',{turn:1}),snapshot(2,{reviewDraft:true}),
+    event(3,'user/message',{source:{kind:'user',rpcId:'p'},content:[{type:'text',text:'汇报'}]})]
+  const transient={type:'transient',event:{data:{turn:1,attemptId:'a',chunk:{type:'text-delta',index:0,text:'已经获批。'}}}}
+  expect(streamingOf([...lead,transient] as never)).toEqual([])
+  const before=[...lead,assistant(4,'已获批。'),snapshot(5,{}),assistant(6,'申请试点。')]
+  const end=event(8,'turn/end',{reason:{kind:'completed'}})
+  const replies=(tail:unknown[])=>messagesOf([...before,...tail] as never).filter(m=>m.role==='assistant').map(m=>m.text)
+  expect(replies([])).toEqual([])
+  expect(replies([snapshot(7,{draftResult:{messageSeq:4}}),end])).toEqual([])
+  expect(replies([snapshot(7,{draftResult:{messageSeq:6}},'another'),end])).toEqual([])
+  expect(replies([snapshot(7,{draftResult:{messageSeq:6}}),end])).toEqual(['申请试点。'])
+  expect(replies([snapshot(7,{draftResult:{messageSeq:6,issue:'没有获批的依据。'}}),end])).toEqual(['没有获批的依据。'])
+  const failed = messagesOf([...lead,event(4,'assistant/attempt',{stream:[{type:'text-chunks',texts:['已获批。']}]}),
+    event(5,'turn/end',{reason:{kind:'aborted'}})] as never)
+  expect(failed.at(-1)).toMatchObject({role:'reply-failed',text:''})
+})

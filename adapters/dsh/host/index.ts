@@ -225,7 +225,7 @@ export class AthenaAppApi extends TypertRemoteService {
    * the `agents` → `agentPresets` dependency has no path back to Athena.
    */
   static inject = [
-    'typert', 'storageDomain', 'sessionController', 'sessionPersistence', 'sessions', 'tools', 'athenaMemory',
+    'typert', 'systemPrompt', 'userQuestions', 'storageDomain', 'sessionController', 'sessionPersistence', 'sessions', 'tools', 'athenaMemory',
     'llm', 'workingDirectory', 'skills', 'agentPresets', 'agents', 'credentials', 'settings', 'mcpManager', 'pluginManager',
   ]
 
@@ -253,6 +253,29 @@ export class AthenaAppApi extends TypertRemoteService {
   private assistantRuntime: AssistantRuntime | undefined
   private workingDirectory: AthenaWorkingDirectory | undefined
   private dshHome: string | undefined
+
+  /** @returns the four current experiment settings for this profile. */
+  @Remote('labGet')
+  labGet(): M3B.AthenaLabSettings { return this.work().translation.lab.view() }
+
+  @Remote('questionPreferenceSet')
+  questionPreferenceSet(request: M3B.AthenaQuestionUpdate): M3B.AthenaLabSettings {
+    const store=this.work()
+    return store.atomic(()=>{
+      store.translation.lab.preferences.update(request)
+      return store.translation.lab.view()
+    })
+  }
+
+  /** @param request - the single switch the user changed. @returns settings after the change. */
+  @Remote('labSet')
+  labSet(request: M3B.AthenaLabUpdate): M3B.AthenaLabSettings {
+    const store = this.work()
+    return store.atomic(() => {
+      store.translation.lab.set(request.key,request.enabled)
+      return store.translation.lab.view()
+    })
+  }
 
   /** Read the skill catalog, server tool profiles, and revisioned assistant defaults for one Session. */
   @Remote('assistantOptionsGet')
@@ -519,8 +542,7 @@ export class AthenaAppApi extends TypertRemoteService {
       (executionId, sessionId, taskId, requestId) => {
         assistantRuntime.adoptExecution(executionId, sessionId, taskId, requestId)
         return assistantStore.executionAssistant(executionId)
-      }, (sessionId, requestId) => assistantRuntime.bindingSnapshotForRequest(sessionId, requestId),
-      process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1')
+      }, (sessionId, requestId) => assistantRuntime.bindingSnapshotForRequest(sessionId, requestId))
     this.contextRuntime = contextRuntime
     this.goalPlanning = new GoalPlanning(() => workingDirectory.root(), library, store)
     const goalRuntime = new GoalRuntime(this.ctx, goals, store, this.goalPlanning)
@@ -598,22 +620,16 @@ export class AthenaAppApi extends TypertRemoteService {
     })
     this.ctx.tools.guard((exec) => {
       if (exec.agent === undefined || exec.agent.session.header.origin === 'subagent') {
-        if (process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1' && ['athena_memory_suggest','athena_memory_remember_explicit'].includes(exec.name)) {
-          return '保存偏好必须绑定当前用户请求。'
-        }
         return undefined
       }
       const name = exec.name
+      const intentRefusal = runtime.guardIntent(exec.agent.session.id, name, exec.arguments)
+      if (intentRefusal) return intentRefusal
       if (runtime.isScheduledTurn(exec.agent.session.id)) {
         return name === 'web_search' || name === 'web_fetch' ? undefined : '定时执行仅使用指定的资料；需要进一步操作时，请在结果中请求用户确认。'
       }
       if (goalRuntime.isGoalTurn(exec.agent.session.id)) {
         return name === 'athena_goal_suggestions' ? undefined : '当前回合用于提交目标工作建议，只能调用 athena_goal_suggestions。'
-      }
-      const intentRefusal = runtime.guardIntent(exec.agent.session.id, name, exec.arguments)
-      if (intentRefusal) return intentRefusal
-      if (name === 'ask_user_question' && runtime.usesChatClarification(exec.agent.session.id)) {
-        return '请在当前聊天里直接回复，汇报引导无需另开提问窗口。'
       }
       if (name === 'athena_goal_suggestions') return '只能在有效的目标建议生成回合中调用该工具。'
       const mutating = name === 'write' || name === 'edit' || name === 'apply_patch' || name === 'bash'
@@ -1084,16 +1100,29 @@ export class AthenaAppApi extends TypertRemoteService {
     request: AthenaLibrarySendWithResourcesRequest,
     signal: AbortSignal,
   ): Promise<SessionPromptValue> {
+    signal.throwIfAborted()
     if (!request.text.trim()) throw new Error('athena-library: resource sends require user text')
     if (this.work().isDeletedChat(request.sessionId)) throw new Error('athena: deleted side chat')
     const discussion = request.discussionTaskId
     if (discussion !== null && discussion !== undefined && !this.work().canDiscuss(request.sessionId, this.taskOrThrow(discussion))) {
       throw new Error('athena-work: discussion belongs to a different conversation')
     }
-    this.libraryStore().stageSend(request)
-    if (discussion !== undefined) {
-      this.work().upsertBinding({ requestId: request.requestId, sessionId: request.sessionId, taskId: discussion ?? undefined, origin: 'human' })
-    }
+    const store = this.work()
+    const running = store.runningExecution(request.sessionId)
+    const focusId = store.focusTaskId()
+    const focus = focusId ? store.task(focusId) : undefined
+    const taskId = store.translation.lab.willPin(request.sessionId) ? null : discussion === undefined
+      ? running?.task_id ?? (focus?.session_id === request.sessionId && ['running','awaiting_start'].includes(focus.status) ? focus.task_id : null)
+      : discussion
+    const input = {session:request.sessionId, owner:store.instructionSession(request.sessionId,taskId),task:taskId,
+      request:request.requestId,origin:'chat' as const,text:request.text}
+    store.atomic(() => {
+      if (store.translation.ledger.ticket(input)) throw new Error('这条消息已登记，请查看原消息。')
+      store.translation.lab.capture(input.session,input.request,input.text,request.refs)
+      store.translation.ledger.receive(input,Number.isFinite(request.elapsedMs)?request.elapsedMs:0)
+      if (request.refs.length) this.libraryStore().stageSend(request)
+      store.upsertBinding({ requestId: request.requestId, sessionId: request.sessionId, taskId: taskId ?? undefined, origin: 'human' })
+    })
     const prompt: SessionPromptRequest = {
       requestId: request.requestId as SessionRequestId,
       sessionId: request.sessionId,
@@ -1101,15 +1130,26 @@ export class AthenaAppApi extends TypertRemoteService {
       content: [{ type: 'text', text: request.text }],
       ...(request.clientTimeZone === undefined ? {} : { clientTimeZone: request.clientTimeZone }),
     }
+    let ack: SessionPromptValue
     try {
-      const ack = await this.ctx.sessionController.prompt(prompt, signal)
-      this.libraryStore().acceptedSend(request.requestId)
-      return ack
+      ack = await this.ctx.sessionController.prompt(prompt, signal)
     } catch (error) {
-      this.libraryStore().failedSend(request.requestId)
-      if (discussion !== undefined) this.work().discardDiscussionBinding(request.sessionId, request.requestId)
+      // Only explicit pre-admission rejections release protection. A lost acknowledgement proves nothing.
+      if (error instanceof RemoteError && ['session/invalid-time-zone','session/not-found',
+          'session/attachment-invalid','session/agent-busy'].includes(error.code)) {
+        store.atomic(() => {
+          const ticket = store.translation.ledger.ticket(input)
+          if (ticket?.status !== 'queued') return
+          store.translation.ledger.rejectUnsent(ticket)
+          store.translation.lab.discard(input.session,input.request)
+          if (request.refs.length) this.libraryStore().failedSend(request.requestId)
+          store.discardDiscussionBinding(request.sessionId, request.requestId)
+        })
+      }
       throw error
     }
+    if (request.refs.length) this.libraryStore().acceptedSend(request.requestId)
+    return ack
   }
 
   @Remote('identityGet')
@@ -1329,6 +1369,10 @@ export class AthenaAppApi extends TypertRemoteService {
   /** Read or act on a versioned private summary. Only this UI boundary accepts clicks. */
   @Remote('summaryReview')
   async summaryReview(request: AthenaSummaryReviewRequest): Promise<AthenaSummaryReviewValue> {
+    if(this.work().translation.lab.pinned(request.sessionId)?.isolation===2){
+      if(request.action==='read')return {}
+      throw new Error('对照旁聊不向其他聊天传递内容。')
+    }
     return summaryReview({ ctx: this.ctx, store: this.work(), runtime: this.runtimeBridge(),
       currentMain: () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId }, request)
   }
@@ -1352,7 +1396,7 @@ export class AthenaAppApi extends TypertRemoteService {
     const main = await this.conversationSession()
     if (store.mainFor(session) !== main || store.isDeletedChat(session)) return '无法访问该聊天。'
     // A model-provided search string cannot establish the audience of the current user request.
-    const remembered = mainOnly || process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1'
+    const remembered = mainOnly
       ? [] : (await this.memorySearch({ query, state: 'active', limit: 6 })).items
       .filter(row => row.state === 'active' && (row.category === 'preference' || row.category === 'habit'))
       .map(row => ({ category: row.category, text: row.content.slice(0, 400) }))
@@ -1360,6 +1404,7 @@ export class AthenaAppApi extends TypertRemoteService {
     let partial = false
     for (const id of mainOnly ? [main] : store.conversationIds(main)) {
       if (id === session && !mainOnly) continue
+      if (id !== session && (store.translation.lab.pinned(id) || store.translation.lab.pinned(session))) continue
       signal.throwIfAborted()
       try {
         const source = brandString<SessionId>(id)
@@ -1660,7 +1705,9 @@ export class AthenaAppApi extends TypertRemoteService {
     store.addRequirement(task.task_id, request.text, 'user')
     const running = store.runningForTask(task.task_id)
     if (running !== undefined && running.task_id === task.task_id) {
-      await this.runtimeBridge().steer(task, `补充要求：${request.text}`, running.execution_id)
+      // The rule change has already committed. Supplementary interpretation must never delay steering.
+      const bridge = this.runtimeBridge()
+      await bridge.steer(task, `补充要求：${request.text}`, running.execution_id)
     }
     return store.actionResult(task.task_id)
   }

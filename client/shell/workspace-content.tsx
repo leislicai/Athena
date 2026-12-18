@@ -15,7 +15,7 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 import type { useWorkspacePanes } from './use-workspace-panes.tsx'
 
-type Inputs = Pick<AthenaRootProps, 'renderSlot' | 't' | 'work' | 'library' | 'goals' | 'conversation' | 'modelConnections' | 'assistants' | 'memory'>
+type Inputs = Pick<AthenaRootProps, 'renderSlot' | 't' | 'work' | 'library' | 'goals' | 'conversation' | 'modelConnections' | 'lab' | 'assistants' | 'memory'>
   & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'openLibrarySettings' | 'setSideBySide' | 'workState' | 'goalState' | 'directoryPickerError' | 'libraryMode' | 'libraryState' | 'libraryLinkedFiles' | 'libraryRelationId' | 'libraryLinksCursor' | 'setDirectoryPickerError' | 'settingsTarget' | 'assistantState'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'openTask'>
   & Pick<ReturnType<typeof useMaterialPicker>, 'chooseGoalMaterials'>
@@ -29,7 +29,7 @@ export function renderWorkspaceContent({
   chooseGoalMaterials, goals, startTaskDraft, directoryPickerError, libraryMode, libraryState,
   libraryLinkedFiles, libraryRelationId, libraryLinksCursor, changeLibraryMode,
   selectLibraryRelation, startNewWorkFromArtifact, setDirectoryPickerError, activateLibraryMode,
-  loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, assistants,
+  loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, lab, assistants,
   assistantState, memory, openLibrarySettings, setSideBySide
 }: Inputs) {
   const inspectTask = (taskId: string) => { void work.openTask(taskId, false) }
@@ -216,7 +216,7 @@ export function renderWorkspaceContent({
           }}
         />
       ) : view === 'settings' ? (
-        <SettingsPage memoryPage={<MemoryPage t={t} store={memory} onOpenTask={openTask}/>} onMemory={showMemory} request={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
+        <SettingsPage lab={lab} memoryPage={<MemoryPage t={t} store={memory} onOpenTask={openTask}/>} onMemory={showMemory} request={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
           initialSection={settingsTarget.section} selectedProvider={settingsTarget.provider}
           assistantStore={assistants} assistantState={assistantState}
           libraryStore={library} libraryState={libraryState} pickDirectory={pickDirectory} />

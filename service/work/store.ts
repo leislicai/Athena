@@ -7,7 +7,6 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  * @module @deepseek-ai/dsh-athena-app-api/work/store
  */
 
-import { advanceIntent } from '../translation/dialogue.ts'
 import { TranslationStore } from '../translation/store.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -641,12 +640,15 @@ export class WorkStore {
   personalTasks(sessionId: string): TaskRow[] {
     const main = this.mainFor(sessionId)
     if (this.isDeletedChat(sessionId)) return []
+    if(this.translation.lab.pinned(sessionId))return this.tasks(sessionId)
     return WorkStore.row<TaskRow[]>(this.db.prepare(`SELECT * FROM tasks WHERE session_id = ?
-      OR session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?)
+      OR session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?
+        AND session_id NOT IN (SELECT session FROM tr_experiment))
       ORDER BY updated_at DESC, task_id DESC`).all(main, main))
   }
 
   canDiscuss(sessionId: string, task: TaskRow): boolean {
+    if (sessionId!==task.session_id && (this.translation.lab.pinned(sessionId) || this.translation.lab.pinned(task.session_id)))return false
     return !this.isDeletedChat(sessionId) && this.mainFor(sessionId) === this.mainFor(task.session_id)
   }
 
@@ -1052,18 +1054,14 @@ export class WorkStore {
   }
 
   addRequirement(taskId: string, text: string, source: 'user' | 'result-review'): RequirementRow {
+    if (!this.inTransaction()) return this.atomic(() => this.addRequirement(taskId,text,source))
     const requirementId = randomUUID()
     this.db.prepare('INSERT INTO task_requirements(requirement_id, task_id, text, source, status, created_at) VALUES (?, ?, ?, ?, \'open\', ?)')
       .run(requirementId, taskId, text, source, now())
     const task = this.task(taskId)
-    if (task && source === 'user') {
-      const previous = this.translation.intent(task.session_id, taskId)
-      const requestId = 'requirement/' + requirementId
-      const update = advanceIntent({ text, requestId, ...(previous ? { previous } : {}) })
-      // A note in the work drawer can narrow the scope but cannot release a restriction.
-      if (update && (!previous?.active.noCode || update.frame.active.noCode) && (!previous?.active.noSend || update.frame.active.noSend)) {
-        this.translation.rememberIntent(task.session_id, taskId, requestId, update.frame)
-      }
+    if (task) {
+      this.translation.ledger.admit({session:task.session_id,owner:task.session_id,task:taskId,
+        request:'requirement/'+requirementId,origin:source==='user'?'detail':'review',text})
     }
     this.bumpDetailRevision(taskId)
     this.append('requirement.added', { taskId, payload: { requirementId, source, text } })
@@ -1142,14 +1140,26 @@ export class WorkStore {
     }
   }
 
+  /** A resumed task owns one brief. Pending questions and permissions still belong to the actual chat. */
+  instructionSession(sessionId: string, taskId: string | null): string {
+    if (!taskId) return sessionId
+    const task = this.task(taskId)
+    if (!task || !this.canDiscuss(sessionId,task)) throw new Error('无法核对当前工作的要求。')
+    return this.isDeletedChat(task.session_id) ? sessionId : task.session_id
+  }
+
   /** Capture only delivery-relevant facts. Asking about progress must not invalidate a correct draft. */
   deliveryBasis(sessionId: string, taskId: string): string {
     const task = this.task(taskId)
     const files = this.db.prepare('SELECT selection_revision FROM task_file_input_selections WHERE task_id=?').get(taskId)
+    const owner = this.instructionSession(sessionId, taskId)
+    const frame = this.translation.intent(owner, taskId)
     return createHash('sha256').update(JSON.stringify({
       objective: task?.objective, plan: task?.plan_id, version: task?.plan_version, files,
       requirements: this.requirements(taskId).filter(row => row.status === 'open'),
-      active: this.translation.intent(sessionId, taskId)?.active ?? {},
+      active: frame?.active ?? {},
+      conditions: frame?.conditions,
+      collaboration: { ...this.translation.ledger.state(owner,taskId), asked: undefined, question: undefined, skipQuestions: undefined },
     })).digest('hex')
   }
 
@@ -1407,7 +1417,7 @@ export class WorkStore {
   detail(row: TaskRow): AthenaTaskDetail {
     const currentInstructions = this.translation.currentInstructions(row.session_id, row.task_id).map(({requestId, ...item}) => {
       const origin = this.binding(requestId)
-      return origin?.origin === 'human' && origin.session_id === row.session_id && origin.task_id === row.task_id && origin.user_seq !== null
+      return origin?.origin === 'human' && origin.session_id === row.session_id && (origin.task_id === row.task_id || origin.task_id === null) && origin.user_seq !== null
         ? { ...item, userSeq: origin.user_seq } : item
     })
     const plans = this.plans(row.task_id)
@@ -1539,6 +1549,8 @@ export class WorkStore {
           if (this.runningExecution(session) || this.conversationActions(session, 'queued').length || this.conversationActions(session, 'running').length) {
             throw new Error('athena: chat still has active work')
           }
+          this.translation.lab.clear(session)
+          this.translation.ledger.removeSession(session)
           this.db.prepare('DELETE FROM athena_summary_previews WHERE session_id=?').run(session)
           this.db.prepare('DELETE FROM athena_intent_revisions WHERE session_id=?').run(session)
           this.db.prepare('DELETE FROM athena_report_state WHERE session_id=?').run(session)
@@ -1559,8 +1571,8 @@ export class WorkStore {
 
   private sideChats(session: string): NonNullable<AthenaWorkConversationValue['sideChats']> {
     const main = this.mainFor(session)
-    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
-      chat_id: string; session_id: string; title: string; updated_at: string; archived: number
+    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, exp.config,exp.input_digest, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats LEFT JOIN tr_experiment exp ON exp.session=session_id WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
+      chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;input_digest:string|null
     }[]
     if (chats.length === 0) return []
     const tasks = this.db.prepare('SELECT tasks.* FROM tasks JOIN athena_side_chats c ON c.session_id=tasks.session_id WHERE c.main_session=? ORDER BY tasks.updated_at DESC').all(main) as unknown as TaskRow[]
@@ -1570,7 +1582,7 @@ export class WorkStore {
       rows.push(this.summary(task))
       bySession.set(task.session_id, rows)
     }
-    return chats.map(chat => ({ id: chat.chat_id, ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title, updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
+    return chats.map(chat => ({ id: chat.chat_id, ...(chat.config && chat.input_digest ? {...this.translation.lab.describe(chat.config),labInput:chat.input_digest.slice(0,8)} : {}), ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title, updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
   }
 
   conversation(sessionId: string): AthenaWorkConversationValue {

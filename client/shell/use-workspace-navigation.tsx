@@ -125,7 +125,7 @@ export function useWorkspaceNavigation({
     const side = sides.find(chat => chat.tasks.some(task => task.taskId === taskId))
     return side === undefined ? null : 'side:' + side.id
   }, [sides])
-  const sideTitles = sides.map(chat => ({ id: 'side:' + chat.id, sessionId: chat.sessionId, title: chat.title, archived: !!chat.archived }))
+  const sideTitles = sides.map(chat => ({ id: 'side:' + chat.id, sessionId: chat.sessionId, editTitle:chat.title, title: chat.labGroup ? '[' + (chat.labLegacy?'v1 · ':'') + chat.labGroup + ' · ' + chat.labInput + '] ' + chat.title : chat.title, archived: !!chat.archived }))
   const activeTitle = [...sideTitles, ...titles].find(row => row.id === topic)?.title
   const topicWorkId = topic?.startsWith('side:') ? workState.index?.tasks.find(task =>
     task.taskId === workState.focus?.selectedTaskId)?.taskId ?? workState.index?.discussionTaskIds?.at(-1) ?? null

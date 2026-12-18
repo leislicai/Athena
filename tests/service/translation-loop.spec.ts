@@ -1,0 +1,193 @@
+import UserQuestions from '../../../interaction/user-questions/src/index.ts'
+import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
+import { guidance } from '../../service/translation/guidance.ts'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { expect, it, onTestFinished } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
+import { LibraryStore } from '../../service/library/store.ts'
+import { GoalStore } from '../../service/goal/store.ts'
+import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
+import { WorkStore } from '../../service/work/store.ts'
+import { openWorkDatabase } from '../../service/work/schema.ts'
+
+function prompt(text: string, rpcId = 'q') {
+  return createUserMessage({ source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] })
+}
+
+async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
+  const root = mkdtempSync(join(tmpdir(), 'athena-translation-'))
+  const db = await openWorkDatabase(':memory:')
+  const ctx = new Context()
+  onTestFinished(async () => {
+    await ctx.fiber.dispose()
+    db.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  await ctx.plugin(LlmRuntime)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(UserQuestions)
+  await ctx.plugin(AskUser, {mode:'legacy'})
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const store = new WorkStore(db)
+  const mainId = SessionId('athena-main')
+  const sideId = SessionId('athena-side')
+  store.addSideSession(mainId, 's', sideId)
+  const adapter = new MockAdapter(responses)
+  ctx.llm.registerAdapter(['mock'], adapter)
+  const side = await ctx.agentLoop.create(sideId, { provider: 'mock', model: 'mock' })
+  ctx.provide('workingDirectory' as never, { set: async () => {} } as never)
+  const library = new LibraryStore(db, join(root,'managed'),store)
+  const runtime = new WorkRuntime(ctx, store, new GoalStore(db, store), undefined, new LibraryRuntime(library), undefined, undefined, join(root, 'works'))
+  runtime.install()
+  ctx.tools.guard(exec => exec.agent && runtime.guardIntent(exec.agent.session.id, exec.name, exec.arguments))
+  const send = async (rpcId: string, text: string) => {
+    side.followup(prompt(text, rpcId))
+    await side.whenIdle()
+  }
+  return {ctx,store,mainId,sideId,adapter,send,db,library,root,runtime}
+}
+
+it('round-trips one blocking question through the native loop and keeps chat settings stable',async()=>{
+  const {ctx,store,mainId,sideId,adapter,send}=await setup([
+    toolCallResponse('k','ask_user_question',{questions:[
+      {id:'q',question:'Φ?',options:[{label:'α'},{label:'β'}],multi_select:false}
+    ]}),
+    textResponse('Ψ'),
+  ])
+  const lab=store.translation.lab
+  lab.set('C',true)
+  const ready=Promise.withResolvers<void>()
+  const answer=Promise.withResolvers<{answers:{id:string;selected:string[];custom:string}[]}>()
+  ctx.on('user-questions/request',request=>{
+    expect(request.questions[0]?.id).toBe('q')
+    ready.resolve()
+    return answer.promise
+  })
+  const sending=send('r','Φ')
+  await Promise.race([ready.promise,sending.then(()=>{throw Error('loop finished without awaiting user input')})])
+  expect(adapter.requests).toHaveLength(1)
+  lab.set('A',true)
+  answer.resolve({answers:[{id:'q',selected:[],custom:'Ω'}]})
+  await sending
+  expect(adapter.requests).toHaveLength(2)
+  expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))).toContain(guidance.split('\n')[0]!)
+  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('Ω')
+  expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',question:'Φ?',text:'Ω'})
+  const chat=store.conversation(mainId).sideChats?.[0]
+  expect(chat).toMatchObject({labGroup:'C'})
+  store.addSideSession(mainId,'b','b')
+  lab.capture('b','r2','Φ',[])
+  lab.seal('b','r2','Φ','',[],['mock','mock'])
+  store.nameSideChat('b','Φ')
+  const peer=store.conversation(mainId).sideChats?.find(c=>c.id==='b')
+  expect(peer).toMatchObject({labGroup:'A',labInput:chat?.labInput})
+  expect(lab.get(sideId).guide).toBe(true)
+  store.translation.attachTask(sideId,'t','r')
+  expect(store.translation.ledger.state(sideId,'t').turns?.at(-1)?.text).toBe('Ω')
+})
+
+it('makes only explicitly enabled auxiliary requests with no tools',async()=>{
+  const {store,adapter,send,db,sideId}=await setup([
+    textResponse('α'),textResponse(JSON.stringify({goal:'Φ',action:'direct'})),textResponse('β'),
+    textResponse('γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
+  ])
+  const lab=store.translation.lab
+  await send('x','X')
+  expect(adapter.requests).toHaveLength(1)
+  expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))??'').not.toContain(guidance.split('\n')[0]!)
+  lab.set('D',true)
+  await send('y','Y')
+  lab.set('E',true)
+  await send('z','Z')
+  expect(adapter.requests).toHaveLength(5)
+  expect(adapter.requests[1]?.tools??[]).toHaveLength(0)
+  expect(adapter.requests[4]?.tools??[]).toHaveLength(0)
+  const rows=db.prepare('SELECT request,reader,reviewer FROM tr_run WHERE session=? ORDER BY request').all(sideId)
+  expect(rows).toMatchObject([{request:'x',reader:null,reviewer:null},{request:'y',reader:'proposal',reviewer:null},{request:'z',reader:null,reviewer:'match'}])
+})
+
+it('isolates sources, blocks before execution, and carries an explicit answer to the reviewer',async()=>{
+  const proposal={goal:'Φ',action:'ask',question:'Ψ?',options:[
+    {label:'α',description:'Θ',evidence:'ξ1'},{label:'β',description:'Δ',evidence:'ξ2'}]}
+  const {ctx,store,mainId,sideId,adapter,send,library,root,runtime}=await setup([
+    textResponse(JSON.stringify(proposal)),textResponse('Γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
+  ])
+  const lab=store.translation.lab
+  lab.set('D',true)
+  lab.set('audit',true)
+  const path=join(root,'x.txt')
+  writeFileSync(path,'ξ1 ξ2')
+  const {file,version}=await library.importFile(path)
+  const refs=[{fileId:file.fileId,versionId:version.versionId,purpose:'answer'}]
+  lab.capture(sideId,'q','Φ',refs)
+  library.stageSend({sessionId:sideId,requestId:'q',refs,mode:'queue'})
+  for(const name of ['read','bash','athena_work_report','athena_send_to_main','web_fetch','x'])
+    expect(runtime.guardIntent(sideId,name,{})).toBeTruthy()
+  expect(runtime.guardIntent(mainId,'read',{})).toBeUndefined()
+  const ready=Promise.withResolvers<void>()
+  const answer=Promise.withResolvers<{answers:{id:string;selected:string[]}[]}>()
+  ctx.on('user-questions/request',request=>{
+    expect(request.questions[0]).toMatchObject({id:'clarify',question:'Ψ?',multiSelect:false})
+    ready.resolve()
+    return answer.promise
+  })
+  const sending=send('q','Φ')
+  await Promise.race([ready.promise,sending.then(()=>{throw Error('preflight bypassed')})])
+  expect(adapter.requests).toHaveLength(1)
+  expect(adapter.requests[0]?.tools??[]).toHaveLength(0)
+  answer.resolve({answers:[{id:'clarify',selected:['β']}]})
+  await sending
+  expect(adapter.requests).toHaveLength(3)
+  for(const r of adapter.requests)expect(JSON.stringify(r.messages)).toContain('ξ1 ξ2')
+  for(const r of adapter.requests.slice(1))expect(JSON.stringify(r.messages)).toContain('β')
+  expect(adapter.requests[1]?.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
+  expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',text:'β'})
+  expect(store.conversation(mainId).sideChats?.[0]).toMatchObject({labCount:1,labStyle:'balanced'})
+  expect(()=>lab.preferences.update({action:'rate',sessionId:sideId,requestId:'q',value:'missed'})).toThrow()
+})
+
+it('keeps explicit ratings reversible and isolates the preference snapshot',async()=>{
+  const {store,mainId,sideId}=await setup([])
+  const {ledger,lab}=store.translation
+  const pref=lab.preferences
+  const rate=(requestId:string,value:'missed'|'undo')=>pref.update({action:'rate',sessionId:mainId,requestId,value})
+  for(const request of ['1','2','3']){
+    lab.capture(mainId,request,'Ω',[])
+    ledger.admit({session:mainId,owner:mainId,request,origin:'chat',text:'Ω',task:null})
+    rate(request,'missed')
+  }
+  rate('3','missed')
+  expect(pref.read().votes).toHaveLength(3)
+  expect(pref.read().effective).toBe('more')
+  lab.set('D',true)
+  expect(lab.capture(sideId,'4','Ω',[]).style).toBe('balanced')
+  lab.set('personalize',true)
+  store.addSideSession(mainId,'b','b')
+  expect(lab.capture('b','5','Ω',[]).style).toBe('more')
+  rate('3','undo')
+  expect(pref.read().effective).toBe('balanced')
+  pref.update({action:'set',mode:'fewer'})
+  expect(pref.read().effective).toBe('fewer')
+  expect(lab.capture('b','6','Ω',[]).style).toBe('more')
+  expect(lab.get(sideId).style).toBe('balanced')
+  pref.update({action:'forget'})
+  expect(pref.read()).toEqual({mode:'auto',effective:'balanced',votes:[]})
+})

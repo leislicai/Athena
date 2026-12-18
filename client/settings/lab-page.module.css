@@ -1,0 +1,50 @@
+.list { border: 1px solid var(--athena-chat-line); border-radius: 18px; overflow: hidden; }
+.list .row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 32px;
+  text-align: start; border-radius: 0; padding: 15px 22px; color: var(--athena-text-secondary);
+  background: transparent; line-height: 1.6; font-size: 13px;
+}
+.row + .row { border-top: 1px solid var(--athena-chat-line); }
+.list .row:hover { background: var(--athena-hover); }
+.list .row[aria-disabled=true] { cursor: progress; }
+.copy { display: grid; gap: 5px; min-width: 0; }
+.label { font-size: 15px; font-weight: 550; color: var(--athena-text); }
+.cost { display: block; margin-top: 4px; color: var(--athena-muted); font-size: 12px; }
+.switch {
+  position: relative; flex: none; width: 40px; height: 24px; border-radius: 99px;
+  background: color-mix(in srgb, var(--athena-text) 28%, var(--athena-chat-ground));
+}
+.switch::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 3px rgb(0 0 0 / 16%);
+}
+[aria-checked=true] .switch { background: var(--athena-marker); }
+[aria-checked=true] .switch::after { transform: translateX(16px); }
+.note { font-size: 12px; margin-top: 14px; padding: 0 4px; color: var(--athena-muted); }
+.error { display: flex; gap: 12px; align-items: center; color: var(--athena-danger); margin-bottom: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .switch { transition: background 140ms ease; }
+  .switch::after { transition: transform 140ms ease; }
+}
+@container (max-width: 520px) {
+  .list .row { gap: 15px; padding: 16px; }
+  .label { font-size: 14px; }
+}
+@media (forced-colors: active) {
+  .switch { outline: 1px solid ButtonText; }
+  .switch::after { background: ButtonText; }
+}
+
+.compare {margin-bottom:22px; color:var(--athena-text)}
+.compare header,.pin,.groups button {display:flex;align-items:center;gap:10px}
+.compare header {justify-content:space-between;flex-wrap:wrap}
+.compare h2 {font-size:16px; font-weight:600;margin:0}
+.pin {background:transparent; color:var(--athena-text-secondary); font-size:13px}
+.compare p {color:var(--athena-text-secondary);font-size:13px;line-height:1.55;margin:7px 0}
+.groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr));gap:8px;margin:14px 0}
+.groups button {padding:13px 12px;background:transparent;border-radius:13px;border:1px solid var(--athena-chat-line);font-size:13px;color:inherit;text-align:left;line-height:1.35}
+.groups button:hover {background:var(--athena-hover)}
+.groups button strong {font-size:14px}
+.groups button[aria-pressed=true] {background:color-mix(in srgb,var(--athena-marker) 9%,transparent); border-color:var(--athena-marker)}
+.groups button[aria-pressed=true] strong {color:var(--athena-marker)}
+.pin,.groups button {cursor:pointer}

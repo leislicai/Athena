@@ -14,25 +14,10 @@ export type Review = Draft & Readonly<{
 }>
 export type Stamp = Pick<Review, 'id' | 'revision' | 'token'>
 export const digestBody = (body: string) => createHash('sha256').update(body, 'utf8').digest('hex')
-export function wantsReview(text: string): Scope | undefined {
-  if (text.length > 500 || /[?？“”「」\x60\n]|举例|翻译|解释|如何|怎么|提示词/u.test(text)) return
-  if (!/主聊|主会话/u.test(text) || !/汇总|发|同步|投递/u.test(text)
-    || !/等我确认|确认后再|先.{0,5}(?:给我看|预览|过目|看一下|审阅|审一|看一版)|先出草稿/u.test(text)) return
-  // An attachment selector is opt-in. Any negative or uncertain scope forces text only.
-  return /(?:带上|附上|附带|加上)(?:附件|文件|成果)/u.test(text)
-    && !/不|别|仅|只|文字|正文|纯文|禁止|无须|无需/u.test(text) ? 'summary' : 'text-only'
-}
-export function reviewEdit(text: string): boolean {
-  return text.length <= 500 && !/[?？“”「」\x60\n]/u.test(text)
-    && /^(?:请|帮我|先|把|将|再|这版|这份|这段|稿子|汇总|内容|最后|第一|第二|开头|结尾|末尾|摘要|改|删|补|去掉|精简|缩短|压缩|只发文字|不要附件)/u.test(text)
-    && /改|删|补|去掉|精简|缩短|压缩|只发文字|不要附件/u.test(text)
-}
 export function approvedRevision(text: string): number | undefined {
   const value = /^确认[，,]\s*发(?:送)?第([一二三四五六七八九十]|\d{1,4})版到主聊[。！!]?$/u.exec(text.trim())?.[1]
   return value ? Number(value) || '零一二三四五六七八九十'.indexOf(value) : undefined
 }
-export const wantsStop = (text: string) => /^(?:先别发了?|取消(?:投递|发送)|撤销(?:投递|发送)|不要发了|停止发送)[。！!]?$/u.test(text.trim())
-
 /** One current preview per side. A new revision invalidates every previously issued stamp. */
 export class ReviewBook {
   private readonly db: DatabaseSync
@@ -101,6 +86,15 @@ export class ReviewBook {
   stop(side: string, main: string, stamp: Stamp): Review {
     const old = this.match(side, main, stamp)
     return this.put({ ...old, stopRequested: true, status: old.status === 'draft' ? 'cancelled' : old.status }, old)
+  }
+
+  /** The operation log must prove no dispatch started before an interrupted approval can be retired. */
+  retireUnsent(side:string, main:string, stamp:Stamp) {
+    const old=this.match(side,main,stamp)
+    const row=this.db.prepare('SELECT phase FROM tr_operation WHERE side=? AND destination=? AND request=?')
+      .get(side,main,stamp.id)
+    if (row?.phase!=='cancelled' || old.status!=='pending') throw new Error('需继续核对原投递记录。')
+    return this.put({...old,status:'cancelled',stopRequested:true},old)
   }
 
   reconcile(side: string, main: string, stamp: Stamp, delivered: boolean): Review {

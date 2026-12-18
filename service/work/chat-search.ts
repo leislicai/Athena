@@ -1,16 +1,63 @@
+import { DeliveryCheck, DraftPresentation, SummaryPresentation } from '../../contracts/visibility.ts'
 import type { SessionEvent } from '@athena/platform/session'
 
 const normalize = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase()
 
-/** Only public human prompts, final replies and delivered summaries are searchable. */
-function visibleMessage(event: SessionEvent) {
-  const summary = event.type === 'agent/inbox/spliced'
-    ? event.data.inserted.find(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice') : undefined
-  const content = event.type === 'user/message' && event.data.source.kind === 'user' ? event.data.content
-    : event.type === 'assistant/message' ? event.data.message.content : summary?.content
-  if (!content || content.some(block => block.type === 'tool-call')) return
-  const body = content.flatMap(block => block.type === 'text' ? [block.text] : []).join('').trim().replace(/\s+/gu, ' ')
-  if (body) return { seq: event.seq, role: event.type === 'user/message' && event.data.source.kind === 'user' ? 'user' : 'assistant', body }
+/** Rebuild only released messages. A draft without a final decision stays private on replay. */
+export function* publicMessages(events: readonly SessionEvent[], includeNotices=true) {
+  let receipt = new SummaryPresentation()
+  let draft = new DraftPresentation()
+  let check = new DeliveryCheck()
+  for (const event of events) {
+    const seq = event.seq
+    if (event.type==='turn/start' || event.type==='turn/end') {
+      if (event.type==='turn/end') {
+        const body = receipt.final() ?? check.text
+        if (body) yield {seq,role:'assistant',body}
+      }
+      receipt = new SummaryPresentation()
+      draft = new DraftPresentation()
+      check = new DeliveryCheck()
+    } else if (event.type==='user/message') {
+      const source=event.data.source
+      if (source.kind!=='user') {
+        receipt.context(source)
+        const selected=draft.context(source)
+        if (selected && !receipt.active) yield {seq:selected.seq,role:'assistant',body:selected.text}
+        continue
+      }
+      const request='rpcId' in source ? source.rpcId : undefined
+      receipt.human(request)
+      draft.human(request)
+      check=new DeliveryCheck()
+      const body = event.data.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('').trim()
+      if (body) yield {seq,role:'user',body}
+    } else if (event.type==='tool/call') {
+      receipt.call(event.data.callId,event.data.name)
+      check.call(event.data.callId,event.data.name)
+    } else if (event.type==='tool/result') {
+      const result=event.data.message
+      const ok=result.isError===false && !event.data.error
+      receipt.result(result.toolCallId,ok)
+      check.result(result.toolCallId,ok,event.data.meta)
+    } else if (event.type==='assistant/message') {
+      const blocks=event.data.message.content
+      for (const b of blocks) if (b.type==='tool-call') {
+        receipt.call(b.id,b.name)
+        check.call(b.id,b.name)
+      }
+      if (receipt.active || blocks.some(b=>b.type==='tool-call')) continue
+      const body=blocks.flatMap(b=>b.type==='text'?[b.text]:[]).join('').trim()
+      if (draft.active) draft.candidate(seq,body)
+      else if (body && !check.text) yield {seq,role:'assistant',body}
+    } else if (includeNotices && event.type==='agent/inbox/spliced') {
+      for (const item of event.data.inserted) {
+        if (item.source.kind!=='plugin:athena-side-summary' && item.source.kind!=='plugin:athena-schedule-notice') continue
+        const body=item.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('').trim()
+        if (body) yield {seq,role:'assistant',body}
+      }
+    }
+  }
 }
 
 /**
@@ -21,7 +68,9 @@ function visibleMessage(event: SessionEvent) {
  */
 export function containsChatText(events: readonly SessionEvent[], text: string): boolean {
   const needle = normalize(text)
-  return !!needle && events.some(event => normalize(visibleMessage(event)?.body ?? '').includes(needle))
+  if (!needle) return false
+  for (const line of publicMessages(events)) if (normalize(line.body).includes(needle)) return true
+  return false
 }
 
 /**
@@ -33,7 +82,7 @@ export function containsChatText(events: readonly SessionEvent[], text: string):
 export function chatExcerpts(events: readonly SessionEvent[], query: string): { seq: number; role: string; body: string; truncated: boolean }[] {
   const needle = normalize(query)
   if (!needle || needle.length > 256) return []
-  const lines = events.map(visibleMessage).filter(line => line !== undefined)
+  const lines = [...publicMessages(events)].map(line=>({...line,body:line.body.replace(/\s+/gu,' ')}))
   const hits = new Set<number>()
   for (let i = lines.length - 1; i >= 0 && hits.size < 5; i--) {
     if (normalize(lines[i]!.body).includes(needle)) {

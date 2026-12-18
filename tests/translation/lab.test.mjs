@@ -1,0 +1,44 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openWorkDatabase } from '../../service/work/schema.ts'
+import { TranslationLab } from '../../service/translation/lab.ts'
+
+const off = {parse:false, audit:false, guide:false, continuity:false, compare:false,personalize:false}
+
+test('Lab overrides persist per data set and support independent switches', async t => {
+  const directory=mkdtempSync(join(tmpdir(),'athena-lab-'))
+  const file=join(directory,'first.sqlite')
+  let db=await openWorkDatabase(file)
+  const other=await openWorkDatabase(':memory:')
+  t.after(()=>{ if(db.isOpen) db.close(); other.close(); rmSync(directory,{recursive:true,force:true}) })
+  const a=new TranslationLab(db)
+  assert.deepEqual(a.read(),off)
+  a.set('C',true)
+  a.set('guide',false)
+  db.close()
+  db=await openWorkDatabase(file)
+  const next=new TranslationLab(db)
+  assert.deepEqual(next.read(),{...off,compare:true,continuity:true})
+  assert.deepEqual(new TranslationLab(other).read(),off)
+  for(const key of Object.keys(off)) next.set(key,true)
+  assert.ok(Object.values(next.read()).every(Boolean))
+  for(const key of Object.keys(off)) next.set(key,false)
+  assert.deepEqual(next.read(),off)
+})
+
+test('Lab only writes valid boolean experiments, and never alters a tool or its permissions',async t=>{
+  const db=await openWorkDatabase(':memory:')
+  t.after(()=>db.close())
+  db.prepare("INSERT INTO athena_capability_state VALUES('tool','review',0)").run()
+  const lab=new TranslationLab(db)
+  for(const [key,value] of [['allow',true],['__proto__',true],['constructor',true],['review','1'],['parse',1],['audit',null]]) {
+    assert.throws(()=>lab.set(key,value))
+  }
+  assert.deepEqual(lab.read(),off)
+  lab.set('guide',true)
+  assert.equal(db.prepare("SELECT enabled FROM athena_capability_state WHERE kind='tool' AND capability_id='review'").get().enabled,0)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM athena_capability_state').get().n,2)
+})

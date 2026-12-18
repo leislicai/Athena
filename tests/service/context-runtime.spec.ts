@@ -19,7 +19,6 @@ describe('Athena execution and request context snapshots', () => {
   let library: LibraryStore
   let goals: GoalStore
   let context: ContextRuntime
-  let createContext: (scoped: boolean) => ContextRuntime
   let markCalls: number
   let automaticMemories: AthenaMemoryRow[]
 
@@ -35,34 +34,12 @@ describe('Athena execution and request context snapshots', () => {
     automaticMemories = [memoryRow]
     const memory = { contextRows: () => automaticMemories, availableRows: () => [...automaticMemories, unselectedMemory], markContextRows: () => { markCalls += 1 }, listPage: async () => ({ items: [] }), get: async () => ({}) }
     const llm = { prepareCall: async () => { throw new Error('unexpected summary generation in this test') } } as unknown as LlmRuntime
-    createContext = scoped => new ContextRuntime(llm, work, goals, library, memory, undefined, undefined, scoped)
-    context = createContext(false)
+    context = new ContextRuntime(llm, work, goals, library, memory)
   })
 
   afterEach(() => {
     db?.close()
     if (directory !== undefined) rmSync(directory, { recursive: true, force: true })
-  })
-
-  it('includes the scoped preference only in matching model requests and respects changes and archival', async () => {
-    context = createContext(true)
-    const original = { ...automaticMemories[0]!, content:'以后给领导的项目周报，开头先讲本周阻碍。' }
-    automaticMemories = [original]
-    const query = async (id:string,text:string) => {
-      const binding = work.upsertBinding({requestId:id,sessionId:'session-context',origin:'human'})
-      await context.augmentContext(binding,{kind:'enter',messages:[createUserMessage({source:{kind:'user',rpcId:id},
-        content:[{type:'text',text}]})]},{modelSelection:{provider:'test',model:'test'} as never,signal:new AbortController().signal,turn:1,step:0})
-      return work.contextSnapshotsForRequest(id)[0]!.memories.map(row=>row.content)
-    }
-    const topic = '给领导的项目周报'
-    expect(await query('first',topic)).toEqual([original.content])
-    expect(await query('override','只有这次给评委的项目周报，先讲方法。')).toEqual([])
-    expect(await query('normal','下周'+topic)).toEqual([original.content])
-    const changed = {...original,content:'以后给领导的项目周报，先讲风险。',revision:3}
-    automaticMemories = [changed]
-    expect(await query('edited',topic)).toEqual([changed.content])
-    automaticMemories = [{...changed,state:'archived'}]
-    expect(await query('revoked',topic)).toEqual([])
   })
 
   it('keeps a transactionally frozen execution baseline and records each model request series with its own effective facts', async () => {

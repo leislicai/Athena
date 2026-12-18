@@ -112,6 +112,11 @@ def compile_tree():
                            "team": {"team"}, "contracts": {"contracts", "team"}}
                 if layer in allowed and resolved.parts[0] not in allowed[layer]:
                     raise ValueError(f"Application layer violation {src}: {name}")
+                # The visibility contract is dependency-free. Compile it under each TS project root.
+                if layer == "client" and resolved == Path("contracts/visibility.ts"):
+                    shared = CLIENT / "src" / resolved
+                    output[str(shared)] = (ROOT / resolved).read_bytes()
+                    return match["lead"] + relative(dest, shared) + mark + query
                 return match["lead"] + relative(dest, mapping[resolved]) + mark + query
             source = IMPORT.sub(convert, data.decode())
             # DSH shares one source-only contract file with the Client TypeScript project.

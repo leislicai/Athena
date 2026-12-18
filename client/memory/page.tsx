@@ -1,5 +1,6 @@
 /** Personal memory management page. */
 
+import { QuestionPreferencePanel } from '../conversation/consultation.tsx'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import type { AthenaMemoryRow, AthenaMemoryState } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
@@ -73,6 +74,7 @@ export function MemoryPage({ t, store, onOpenTask, onBack }: Props) {
         {add}
       </header>}
 
+      <QuestionPreferencePanel t={t} />
       {adding && <form className={css.composer} onSubmit={event => { event.preventDefault(); void submit() }}>
         <textarea rows={3} autoFocus disabled={saving} aria-label={t('memory.saveTitle')} value={content}
           onChange={event => setContent(event.target.value)} placeholder={t('prefs.memoryPrompt')} />

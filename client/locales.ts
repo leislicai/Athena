@@ -1,4 +1,5 @@
 import * as identity from './locales/identity.ts'
+import * as lab from './locales/lab.ts'
 import * as preferences from './locales/preferences.ts'
 import * as assistants from './locales/assistants.ts'
 import * as workspace from './locales/workspace.ts'
@@ -20,6 +21,7 @@ export const NS = 'athena'
 export const zh = {
   ...identity.zh,
   ...preferences.zh,
+  ...lab.zh,
   ...assistants.zh,
   ...workspace.zh,
   ...connections.zh,
@@ -38,6 +40,7 @@ export type AthenaKey = keyof typeof zh
 export const en: Record<AthenaKey, string> = {
   ...identity.en,
   ...preferences.en,
+  ...lab.en,
   ...assistants.en,
   ...workspace.en,
   ...connections.en,

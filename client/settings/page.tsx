@@ -6,6 +6,8 @@ import type { LibraryState, LibraryStore } from '../state/library.ts'
 import type { SharedConversation } from '../state/shared-conversation.ts'
 import type { AssistantState, AssistantStore } from '../state/assistants.ts'
 import type { ModelConnectionsStore } from '../state/model-connections.ts'
+import type { LabStore } from '../state/lab.ts'
+import { LabPage } from './lab-page.tsx'
 import { ModelConnectionsPage } from './model-connections-page.tsx'
 import { SkillsPage } from './skills-page.tsx'
 import { ToolsPage } from './tools-page.tsx'
@@ -13,17 +15,19 @@ import { HelpersPage } from './helpers-page.tsx'
 import { WorkingDirectoryPage } from './working-directory-page.tsx'
 import css from './settings-page.module.css'
 
-type Section = 'assistants' | 'skills' | 'tools' | 'models' | 'workingDirectory' | 'memory'
+type Section = 'assistants' | 'skills' | 'tools' | 'models' | 'workingDirectory' | 'memory' | 'lab'
 const sections = [
   ['assistants','settings.assistants','M8 18h8M5 15v-4a7 7 0 1 1 14 0v4M5 10H3v6h3m13-6h2v6h-3M10 21h4'],
   ['skills','capabilities.skills','M12 6C8 3 5 3 2 4v15c4-1 7-1 10 1 3-2 6-2 10-1V4c-3-1-6-1-10 2v14'],
   ['tools','capabilities.tools','M14 6a5 5 0 0 0-1 6L4 20a2 2 0 0 1-2-3l9-8M14 6l3 3 4-4a6 6 0 0 1-6 9l-2-2'],
   ['memory','nav.memory','M5 4h14v17l-7-4-7 4zM9 8h6M9 12h4'],
+  ['lab','lab.title','M9 3h6M10 3v6l-6 10a1.4 1.4 0 0 0 1.2 2h13.6a1.4 1.4 0 0 0 1.2-2L14 9V3M8 13c3-2 5 2 8 0'],
   ['models','settings.models','M9 15l6-6M7 12l-2 2a4 4 0 0 0 6 6l3-3M17 12l2-2a4 4 0 0 0-6-6l-3 3'],
   ['workingDirectory','settings.workingDirectory','M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18'],
 ] as const
 
 interface Props {
+  readonly lab?: LabStore | undefined
   readonly memoryPage?: ReactNode
   readonly onMemory?: () => void
   readonly t: (key: AthenaKey) => string
@@ -44,7 +48,7 @@ interface Props {
 
 /** Keep the settings sections inside the existing single Settings route. */
 export function SettingsPage({
-  t, conversation, modelConnections, initialSection, selectedProvider, request, assistantStore, assistantState,
+  t, conversation, modelConnections, lab, initialSection, selectedProvider, request, assistantStore, assistantState,
   libraryStore, libraryState, pickDirectory, onMemory, memoryPage,
 }: Props) {
   const [section, setSection] = useState<Section>(initialSection ?? 'assistants')
@@ -79,7 +83,7 @@ export function SettingsPage({
     <div className={css.frame}>
     <div className={css.page}>
       <nav className={css.tabs} aria-label={t('settings.title')}>
-        {sections.map(([id,key,path]) => id==='memory' && !memoryPage && !onMemory ? null :
+        {sections.map(([id,key,path]) => (id==='memory' && !memoryPage && !onMemory) || (id==='lab' && !lab) ? null :
           <div key={id}>
             {(id==='assistants'||id==='memory'||id==='models') && <small>{t(id==='assistants'?'prefs.abilities':id==='memory'?'prefs.personal':'prefs.local')}</small>}
             <button type="button" aria-current={section===id?'page':undefined}
@@ -89,6 +93,7 @@ export function SettingsPage({
             </button>
           </div>)}
       </nav>
+      {section==='lab' && lab && <div className={css.content}><LabPage t={t} store={lab}/></div>}
       {section==='memory'&&<div className={css.content}>{memoryPage}</div>}
       <div className={css.content} hidden={section !== 'assistants'}>
         <HelpersPage t={t} store={assistantStore} state={assistantState} models={models} />

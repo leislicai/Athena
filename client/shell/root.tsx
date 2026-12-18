@@ -6,6 +6,8 @@ import { useState, useEffect } from 'react'
 import { signalWorkspaceReady } from '../state/panel-mode.ts'
 import { IdentityProvider } from './identity.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
+import { LabProvider } from '../conversation/consultation.tsx'
+import { QuestionsContext } from '../conversation/question-panel.tsx'
 import { ApprovalCard, ApprovalNotice } from './approval-card.tsx'
 import { QuickBar } from './quick-bar.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -27,7 +29,7 @@ export { type AthenaRootInjected, type AthenaRootProps } from './root-types.tsx'
 
 /** Athena application frame. */
 export function AthenaRoot({
-  scheduleAPI, t, conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, identity, assistants, modelConnections, renderSlot,
+  scheduleAPI, t, conversation, alongside, shortcut, approvals, questions, panel, work, goals, library, memory, identity, assistants, modelConnections, lab, renderSlot,
 }: AthenaRootProps) {
   const [scheduleId,selectSchedule] = useState('')
   useEffect(signalWorkspaceReady, [])
@@ -105,6 +107,8 @@ export function AthenaRoot({
     openQuickMaterials, sideIdFor, setSplitWidth
   })
   return (
+    <LabProvider store={lab}>
+    <QuestionsContext.Provider value={questions}>
     <WorkAssistantContext.Provider value={assistants}>
     <ScheduleContext.Provider value={{...(scheduleAPI ? {api:scheduleAPI}:{}),id:scheduleId,labels:t('topics.search') === '搜索' ? zh : en,
       open:id=>{selectSchedule(id); navigate('schedules')} }}>
@@ -191,7 +195,7 @@ export function AthenaRoot({
             chooseGoalMaterials, goals, startTaskDraft, directoryPickerError, libraryMode, libraryState,
             libraryLinkedFiles, libraryRelationId, libraryLinksCursor, changeLibraryMode,
             selectLibraryRelation, startNewWorkFromArtifact, setDirectoryPickerError, activateLibraryMode,
-            loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, assistants,
+            loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, lab, assistants,
             assistantState, memory, openLibrarySettings, setSideBySide
           })}
           {split ? <>
@@ -247,5 +251,7 @@ export function AthenaRoot({
     </IdentityProvider>
     </ScheduleContext.Provider>
     </WorkAssistantContext.Provider>
+    </QuestionsContext.Provider>
+    </LabProvider>
   )
 }

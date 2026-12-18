@@ -21,9 +21,11 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { NS, en, zh } from '../../../client/locales.ts'
+import { LabStore } from '../../../client/state/lab.ts'
 import { IdentityStore } from '../../../client/state/identity.ts'
 import { AthenaRoot } from '../../../client/shell/root.tsx'
 import { installTokens } from './theme/tokens.ts'
+import { QuestionQueue } from '../../../client/state/questions.ts'
 import { Approvals } from './state/approvals.ts'
 import { PanelModeController } from '../../../client/state/panel-mode.ts'
 import { SharedConversation } from '../../../client/state/shared-conversation.ts'
@@ -73,6 +75,12 @@ export async function apply(ctx: Context): Promise<void> {
       },
     })
     const conversation = createConversation()
+    const lab = new LabStore({
+      get: () => scope.remote.athena.labGet(),
+      set: request => scope.remote.athena.labSet(request),
+      preferences: request => scope.remote.athena.questionPreferenceSet(request),
+    })
+    scope.on('connection/reset', () => lab.reconnect())
     const modelConnections = new ModelConnectionsStore(scope, conversation)
     scope.effect(() => {
       void modelConnections.start()
@@ -250,6 +258,35 @@ export async function apply(ctx: Context): Promise<void> {
     const panel = new PanelModeController()
     panel.start()
     scope.effect(() => () => panel.dispose(), 'athena-client: panel mode')
+    // The DSH blocking tool resumes the same request. No synthetic chat message or permission.
+    const questions=new QuestionQueue()
+    scope.effect(()=>scope.remote.$on('user-questions/request',async function(request,next){
+      const session=scope.sessions.scopeOf(this)
+      const q=request.questions[0]
+      if(session===undefined || request.signal?.aborted || !q || q.intent || request.wait?.timed ||
+        request.questions.length!==1 || q.multiSelect) return next()
+      if(![conversation,alongside.chat,shortcut.chat].some(chat=>chat.getSnapshot().sessionId===session))return next()
+      return await new Promise<Awaited<ReturnType<typeof next>>>((resolve,reject)=>{
+        let settled=false
+        const abort=()=>{
+          if(settled)return
+          settled=true
+          remove()
+          void next().then(resolve,reject)
+        }
+        const remove=questions.add({session,title:q.question,options:q.options??[],
+          ...(q.detail?{detail:q.detail}:{}),
+          submit:value=>{
+            if(settled || request.signal?.aborted)return
+            settled=true
+            request.signal?.removeEventListener('abort',abort)
+            const item='choice' in value ? {id:q.id,selected:[value.choice]} : {id:q.id,selected:[],custom:value.custom.trim()}
+            resolve({answers:[item]})
+          }})
+        request.signal?.addEventListener('abort',abort,{once:true})
+        if(request.signal?.aborted)abort()
+      })
+    }), 'athena-client: answer live questions')
     const approvals = new Approvals({
       sessions: scope.sessions,
       currentSessionId: () => conversation.getSnapshot().sessionId,
@@ -285,7 +322,7 @@ export async function apply(ctx: Context): Promise<void> {
         'schedule.manager': { kind: 'single', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
       },
-      inject: () => ({ conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, identity, assistants, modelConnections,
+      inject: () => ({ conversation, alongside, shortcut, approvals, questions, panel, work, goals, library, memory, identity, assistants, modelConnections, lab,
         scheduleAPI: async (request: import('@athena/contracts').AthenaScheduleRequest) => {
           const result = await scope.remote.athena.scheduleManage(request)
           if (!result.ok) throw new Error('Schedule request failed')

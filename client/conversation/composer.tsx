@@ -1,5 +1,6 @@
 /** Composer: send a prompt and cancel the running turn. */
 
+import { QuestionPanel, usePendingQuestion } from './question-panel.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AthenaKey } from '../locales.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
@@ -102,6 +103,12 @@ type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[
 
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
+  const question=usePendingQuestion(props.state.sessionId)
+  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>void props.conversation.stop()} />
+  return <MessageComposer {...props}/>
+}
+
+function MessageComposer(props: ComposerProps) {
   const { t, conversation, state, focusTick, compact = false, draft = state.draft, onDraftChange, sendBlocked = false, selectedResources = [], resources = [], onAddResources, onRemoveResource, onClearResources = () => undefined, runningResourceNote = '', assistantChoice, assistants, onAssistantChoice } = props
   const input = useRef<HTMLTextAreaElement | null>(null)
   const files = useChatFiles(props)

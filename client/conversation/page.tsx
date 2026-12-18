@@ -1,3 +1,4 @@
+import { ComparisonNote } from './consultation.tsx'
 import { SummaryPreview } from './summary-preview.tsx'
 import { PlanEditor } from './plan-editor.tsx'
 import { ConversationProgress } from './work-receipt.tsx'
@@ -50,6 +51,7 @@ export function ConversationPage({
     setPickerLinks, setPickerLinksCursor, setPickerSelection, draftFiles, library, setPickerOpen,
     work, goals, setDraftFiles, pickerRelationId, pickerLinksCursor
   })
+  const comparison=workState.sideChats?.find(chat=>chat.sessionId===state.sessionId)
   return (
     <section data-chat-page="" className={css.page} data-empty={!hasTranscript && !failed}>
       <div className={css.scroll} ref={scroll} onScroll={event => {
@@ -65,6 +67,7 @@ export function ConversationPage({
         ) : !hasTranscript ? (
           <div className={css.welcome}>
             <h1>{t('conversation.welcomeTitle')}</h1>
+            {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty />}
             <p className={css.welcomeHint}>{t(topicId === null ? 'conversation.welcomeHint' : 'topics.sideHint')}</p>
           </div>
         ) : (
@@ -73,6 +76,7 @@ export function ConversationPage({
               {new Date(startedAt).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',
                 { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
             </time> : null}
+            {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
             {renderTurnRow({
               state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
               resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
@@ -80,7 +84,7 @@ export function ConversationPage({
               copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
               actions, finalTurns, shownOutputs, setEditing
             })}
-            {state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
+            {!comparison?.labGroup && state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
               t={t} sideChatId={state.sideChatId} sessionId={state.sessionId} request={conversation.reviewSummary}
               busy={blocked || state.running || state.sending} latest={state.messages.at(-1)?.id ?? ''} />}
             {tail !== undefined ? <article className={css.assistantMessage} data-streaming="true" aria-busy="true">

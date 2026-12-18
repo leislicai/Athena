@@ -1,4 +1,3 @@
-import { relevantPreferences } from '../translation/preferences.ts'
 import { randomUUID } from 'node:crypto'
 import type { ModelSelection, PreStepDecision } from '@athena/platform/agent'
 import { BlockAssembler, createUserMessage, type GenerateOptions, type LlmRuntime, type UserMessage } from '@athena/platform/llm'
@@ -33,8 +32,7 @@ export class ContextRuntime {
   constructor(private readonly llm: LlmRuntime, private readonly store: WorkStore, private readonly goals: GoalStore,
     private readonly library: LibraryStore, private readonly memory: MemoryService,
     private readonly adoptAssistant?: (executionId: string, sessionId: string, taskId: string, requestId?: string) => AthenaExecutionAssistant | undefined,
-    private readonly assistantForRequest?: (sessionId: string, requestId: string) => AthenaAssistantRequestBindingSnapshot | undefined,
-    private readonly scopedMemory = false) {}
+    private readonly assistantForRequest?: (sessionId: string, requestId: string) => AthenaAssistantRequestBindingSnapshot | undefined) {}
 
   async createExecution(input: { taskId: string; sessionId: string; planId?: string | undefined; planVersion?: number | undefined; anchorUserSeq?: number | undefined; anchorTurnSeq?: number | undefined }, sourceRequestId?: string): Promise<ExecutionRow> {
     const task = this.store.task(input.taskId); if (!task) throw new Error('athena-context: unknown task')
@@ -91,7 +89,7 @@ export class ContextRuntime {
     const task = this.store.task(taskId); if (!task) throw new Error('athena-context: unknown task')
     const current = this.store.memorySelection(taskId)
     const available = this.memory.availableRows().filter(isPersonalDefault)
-    const effective = this.personalDefaults(task.session_id, current, available, '', task.title + ' ' + task.objective)
+    const effective = this.personalDefaults(task.session_id, current, available)
     return { taskId, detailRevision: task.detail_revision, selectionRevision: current.revision, mode: current.mode,
       memoryIds: current.memoryIds, excludedMemoryIds: current.excludedMemoryIds, effective, available }
   }
@@ -173,9 +171,7 @@ export class ContextRuntime {
       if (!captured) throw new Error('athena-context: task changed while capturing request context')
     }
     const baseline = binding.execution_id ? this.store.executionBaseline(binding.execution_id) : undefined
-    const latest = messagesWithoutPriorSnapshots[findLatestHuman(messagesWithoutPriorSnapshots)]
-    const memories = this.personalDefaults(session, memorySelection, undefined, latest ? messageText(latest) : '',
-      task ? task.title + ' ' + task.objective : '')
+    const memories = this.store.translation.lab.pinned(session) ? [] : this.personalDefaults(session, memorySelection)
     const memoryText = formatPersonalDefaults(memories)
     const effective: AthenaContextEffectiveFacts = task && detail !== undefined ? effectiveFacts(task, detail, goal, summaryText) : { requirements: [] }
     const effectiveText = task ? `任务上下文（detail revision ${detailRevision}，summary source revision ${summarySourceRevision}）：\n${formatEffectiveFacts(effective)}` : ''
@@ -213,12 +209,12 @@ export class ContextRuntime {
     return { ...decision, messages }
   }
 
-  private personalDefaults(sessionId: string | undefined, selection?: ReturnType<WorkStore['memorySelection']>, available?: AthenaMemoryRow[], current = '', task = ''): AthenaMemoryRow[] {
+  private personalDefaults(sessionId: string | undefined, selection?: ReturnType<WorkStore['memorySelection']>, available?: AthenaMemoryRow[]): AthenaMemoryRow[] {
     const rows = selection?.mode === 'custom'
       ? (available ?? this.memory.availableRows().filter(isPersonalDefault)).filter(row => selection.memoryIds.includes(row.memoryId ?? ''))
       : this.memory.contextRows(sessionId === undefined ? {} : { id: sessionId })
           .filter(row => isPersonalDefault(row) && !(selection?.excludedMemoryIds.includes(row.memoryId ?? '') ?? false))
-    return this.scopedMemory ? relevantPreferences(rows, current, task) : rows
+    return rows
   }
 
   requestSnapshots(requestId: string): AthenaContextRequestSnapshotValue {
