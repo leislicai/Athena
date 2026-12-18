@@ -6,9 +6,11 @@ type Access = Pick<LibraryStoreAccess, 'fail' | 'invalidateStaleVersionCaches' |
 
 /** Load attached roots then the default managed library view. */
 export async function start(ctx: Access): Promise<void> {
+  const requestId = ++ctx.requestId
   ctx.patch({ loading: true, error: null })
   try {
     const result = await ctx.remote.libraryRootList()
+    if (requestId !== ctx.requestId) return
     if (!result.ok) return ctx.fail('load', result.error.code)
     const roots = result.value.roots
     const root = roots.find(item => item.kind === 'managed') ?? roots[0]
@@ -16,9 +18,9 @@ export async function start(ctx: Access): Promise<void> {
     if (root !== undefined) await ctx.loadLocation(root.rootId, '')
     else await ctx.loadFiles()
   } catch (error: unknown) {
-    ctx.fail('load', error)
+    if (requestId === ctx.requestId) ctx.fail('load', error)
   } finally {
-    ctx.patch({ loading: false })
+    if (requestId === ctx.requestId) ctx.patch({ loading: false })
   }
 }
 
@@ -32,22 +34,22 @@ export async function selectRoot(ctx: Access, rootId: string): Promise<void> {
 export async function loadLocation(ctx: Access, rootId: string, relativePath: string, append = false): Promise<void> {
   const root = ctx.state.roots.find(item => item.rootId === rootId)
   if (root === undefined) return
-  if (append && ctx.state.entryCursor === undefined && ctx.state.fileCursor === undefined) return
   const requestId = ++ctx.requestId
   const entryCursor = append ? ctx.state.entryCursor : undefined
   const fileCursor = append ? ctx.state.fileCursor : undefined
   if (append && entryCursor === undefined && fileCursor === undefined) return
   ctx.patch({ loading: true, error: null, listView: 'all', selectedRootId: rootId, relativePath, ...(append ? {} : { entries: [], entryCursor: undefined, files: [], fileCursor: undefined }) })
   try {
+    const search = ctx.state.query.trim() ? { query: ctx.state.query.trim() } : {}
     const [browse, list] = await Promise.all([
-      root.kind === 'managed'
+      (append && !entryCursor) || (root.kind === 'external' && root.status === 'offline') ? { ok:true as const,value:{items:[],nextCursor:undefined} } : root.kind === 'managed'
         ? ctx.remote.libraryManagedBrowse({
-          relativePath, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
+          relativePath, ...search, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
         })
         : ctx.remote.libraryRootBrowse({
-          rootId, relativePath, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
+          rootId, relativePath, ...search, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
         }),
-      ctx.remote.libraryList({ rootId, relativePath, ...(ctx.state.query === '' ? {} : { query: ctx.state.query }), ...(fileCursor === undefined ? {} : { cursor: fileCursor }), limit: PAGE_SIZE }),
+      append && !fileCursor ? { ok:true as const,value:{items:[],nextCursor:undefined} } : ctx.remote.libraryList({ rootId, relativePath, ...(ctx.state.query === '' ? {} : { query: ctx.state.query }), ...(fileCursor === undefined ? {} : { cursor: fileCursor }), limit: PAGE_SIZE }),
     ])
     if (requestId !== ctx.requestId) return
     if (!browse.ok || !list.ok) {
@@ -73,62 +75,25 @@ export async function loadLocation(ctx: Access, rootId: string, relativePath: st
 
 /** Load the next server page without filtering or reordering locally. */
 export async function loadMore(ctx: Access): Promise<void> {
-  if (ctx.state.listView === 'recent') {
-    if (ctx.state.fileCursor !== undefined) await ctx.loadFiles(true, 'recent')
+  if (ctx.state.listView === 'recent' || ctx.state.selectedRootId === null) {
+    if (ctx.state.fileCursor !== undefined) await ctx.loadFiles(true, ctx.state.listView)
     return
   }
   const rootId = ctx.state.selectedRootId
   if (rootId === null || (ctx.state.fileCursor === undefined && ctx.state.entryCursor === undefined)) return
-  const root = ctx.state.roots.find(item => item.rootId === rootId)
-  if (root === undefined) return
-  const entryCursor = ctx.state.entryCursor
-  const fileCursor = ctx.state.fileCursor
-  const requestId = ++ctx.requestId
-  ctx.patch({ loading: true, error: null })
-  try {
-    const [browse, list] = await Promise.all([
-      root.kind === 'managed'
-        ? ctx.remote.libraryManagedBrowse({
-          relativePath: ctx.state.relativePath, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
-        })
-        : ctx.remote.libraryRootBrowse({
-          rootId, relativePath: ctx.state.relativePath, ...(entryCursor === undefined ? {} : { cursor: entryCursor }), limit: PAGE_SIZE,
-        }),
-      ctx.remote.libraryList({ rootId, relativePath: ctx.state.relativePath, ...(ctx.state.query === '' ? {} : { query: ctx.state.query }), ...(fileCursor === undefined ? {} : { cursor: fileCursor }), limit: PAGE_SIZE }),
-    ])
-    if (requestId !== ctx.requestId) return
-    if (!browse.ok || !list.ok) {
-      ctx.fail('load', !browse.ok ? browse.error.code : !list.ok ? list.error.code : 'unknown')
-      return
-    }
-    const existingEntries = ctx.state.entries
-    const existingFiles = ctx.state.files
-    ctx.invalidateStaleVersionCaches(list.value.items)
-    ctx.patch({
-      entries: [
-        ...existingEntries,
-        ...browse.value.items.filter(item => !existingEntries.some(old => old.relativePath === item.relativePath)),
-      ],
-      files: [...existingFiles, ...list.value.items.filter(item => !existingFiles.some(old => old.fileId === item.fileId))],
-      entryCursor: browse.value.nextCursor,
-      fileCursor: list.value.nextCursor,
-    })
-  } catch (error: unknown) {
-    if (requestId === ctx.requestId) ctx.fail('load', error)
-  } finally {
-    if (requestId === ctx.requestId) ctx.patch({ loading: false })
-  }
+  await ctx.loadLocation(rootId,ctx.state.relativePath,true)
 }
 
 /** Load the Host-ranked recent view without local sorting or root filtering. */
 export async function loadRecent(ctx: Access): Promise<void> {
-  ctx.patch({ listView: 'recent', relativePath: '', entries: [], entryCursor: undefined })
+  ctx.patch({ listView: 'recent', relativePath: '', entries: [], entryCursor: undefined, files: [], fileCursor: undefined })
   await ctx.loadFiles(false, 'recent')
 }
 
 /** Query server-side names only, with a short input debounce. */
 export function setQuery(ctx: Access, query: string): void {
-  ctx.patch({ query })
+  ctx.requestId++
+  ctx.patch({ query, loading: true, entryCursor: undefined, fileCursor: undefined, files: [], entries: [] })
   if (ctx.queryTimer !== undefined) clearTimeout(ctx.queryTimer)
   ctx.queryTimer = setTimeout(() => { void ctx.reloadCurrent() }, 220)
 }

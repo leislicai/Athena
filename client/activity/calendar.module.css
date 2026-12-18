@@ -1,0 +1,25 @@
+.frame {position:relative;--tile:clamp(11px,1.49cqi,14px);--gap:3px;--blue:var(--athena-marker);color:var(--athena-text-secondary);font-size:12px;margin:0 0 13px}
+.bar,.note,.chart {display:flex;align-items:center}
+.bar {justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:9px;font-size:13px}
+.bar strong {font-weight:520;color:var(--athena-text)}
+.note {gap:4px;font-size:11px}
+.chart {align-items:flex-start;gap:6px;font-size:11px;line-height:1}
+.scroll {flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--athena-chat-line) transparent}
+.week,.grid {display:grid;gap:var(--gap);grid-template-rows:16px repeat(7,var(--tile));align-items:center;padding:2px 2px 5px}
+.week {flex:none;padding-inline:0}
+.week::before {content:''}
+.grid {grid-template-columns:repeat(53,minmax(0,1fr));min-width:calc(53 * var(--tile) + 52 * var(--gap));box-sizing:content-box}
+.month {white-space:nowrap;align-self:start}
+.month[data-last=true] {justify-self:end}
+.note i,.grid button {background:color-mix(in srgb,var(--athena-text) 7%,var(--athena-chat-ground));border-radius:3px;position:relative}
+.note i {width:10px;height:10px;display:inline-block}
+.grid button {padding:0;display:block;border:0;height:100%;width:100%;transition:none}
+.frame [data-level="1"] {background:color-mix(in srgb,var(--blue) 30%,var(--athena-chat-ground))}
+.frame [data-level="2"] {background:color-mix(in srgb,var(--blue) 53%,var(--athena-chat-ground))}
+.frame [data-level="3"] {background:color-mix(in srgb,var(--blue) 76%,var(--athena-chat-ground))}
+.frame [data-level="4"] {background:var(--blue)}
+.frame [data-other=true]::after {content:'';position:absolute;inset:32%;border-radius:50%;background:var(--athena-text-secondary)}
+.grid button[aria-current=date] {box-shadow:inset 0 0 0 1px var(--athena-marker)}
+.frame .grid button:is(:hover,:focus-visible,[aria-pressed=true]) {outline:1.5px solid var(--athena-text);outline-offset:1px}
+.tip {position:absolute;pointer-events:none;z-index:5;transform:translateY(calc(-100% - 7px));background:var(--athena-text);color:var(--athena-chat-ground);border-radius:8px;padding:6px 11px;max-width:calc(100% - 22px);text-align:center;box-shadow:0 3px 14px rgb(0 0 0 / .12)}
+@container (max-width:780px){.frame {--tile:13px}}

@@ -6,7 +6,7 @@ import type {
   AthenaLibrarySendWithResourcesRequest, AthenaAssistantRequestSelectionSetRequest,
   AthenaAssistantRequestSelectionValue, AthenaAssistantRequestSelectionClearRequest,
   AthenaAssistantRequestSelectionClearValue, AthenaProjectRequestSelectionSetRequest,
-  AthenaSideChatChange, AthenaProjectRequestSelectionValue
+  AthenaSummaryReviewRequest, AthenaSummaryReviewValue, AthenaSideChatChange, AthenaProjectRequestSelectionValue
 } from '@athena/contracts'
 import type { ModelSelectionProjection } from '@athena/platform/agent/types'
 import type {
@@ -16,6 +16,7 @@ import type {
 
 /** Generated Athena Remote face consumed here. */
 export interface AthenaConversationFace {
+  summaryReview?(request: AthenaSummaryReviewRequest): Promise<RemoteResult<AthenaSummaryReviewValue>>
   sideChatChange(request: AthenaSideChatChange): Promise<RemoteResult<{ changed: boolean }>>
   conversationSearch(request: { query: string }, signal: AbortSignal): Promise<RemoteResult<string[]>>
   /** Read or create the single continuous session on the Host. */
@@ -68,6 +69,10 @@ export interface ConversationMessage {
   readonly intermediate?: true
   readonly settled?: true
   readonly supplemental?: true
+  readonly clarificationOptions?: readonly string[]
+  readonly scheduleNotice?: true
+  readonly scheduleFile?: import('@athena/contracts').AthenaScheduleFile
+  readonly scheduleCards?: readonly {id:string; title:string; scheduledAt:string; timing:string; destination:string}[]
   /** Delivered summary cards are pinned independently of tool and report rows. */
   readonly summaryFiles?: readonly AthenaArtifactValue[]
   readonly stopped?: true
@@ -105,6 +110,8 @@ export interface ConversationState {
   readonly draft: string
   /** In-flight assistant attempts, ordered by first appearance. */
   readonly streaming: readonly StreamingText[]
+  /** Live reasoning activity only. No private reasoning content. */
+  readonly thinking?: boolean
   /** Client projection: last used and next selection. */
   readonly modelSelection: ModelSelectionProjection | null
   /** Last selection attempt failed. */

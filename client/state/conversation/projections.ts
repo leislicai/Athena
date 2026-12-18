@@ -30,7 +30,7 @@ export function activityOf(entries: readonly SessionEventLikeEntry[]): Conversat
     const entry = entries[index]
     if (entry?.type !== 'event') continue
     const { type, time } = entry.event
-    if (entry.event.type === 'agent/inbox/spliced' && entry.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary')) {
+    if (entry.event.type === 'agent/inbox/spliced' && entry.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice')) {
       return { at: new Date(time).toISOString(), kind: 'assistant-message' }
     }
     if (entry.event.type === 'user/message' && entry.event.data.source.kind !== 'user') continue

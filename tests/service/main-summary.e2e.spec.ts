@@ -18,7 +18,7 @@ import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
 import { WorkStore } from '../../service/work/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { chatExcerpts, containsChatText } from '../../service/work/chat-search.ts'
-import { installMainSummary, mainSummaryIntent } from '../../adapters/dsh/host/work/main-summary.ts'
+import { installMainSummary, mainSummaryIntent, mainSummaryPrompt } from '../../adapters/dsh/host/work/main-summary.ts'
 
 function prompt(text: string, rpcId = 'q') {
   return createUserMessage({ source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] })
@@ -52,6 +52,54 @@ it.each([
 it.each(['汇总到主聊，只要文字', '汇总到主聊，不要附件', '请汇总到主聊，不附文件'])('respects no-file requests: %s', text => {
   expect(mainSummaryIntent(prompt(text))).toBe('text-only')
 })
+
+it.each([
+  '汇总到主聊，纯文字就好。',
+  '只发文字，把结论汇总到主聊。',
+  '把结论汇总到主聊。只发文字。',
+  '把刚才的结论发到主聊，附件就不用了。',
+  '只把结论同步到主聊，不要带附件。',
+  '汇总到主聊，只发文字就行',
+  '汇总到主聊，只发文字就好',
+  '汇总到主聊，只发文字即可',
+  '汇总到主聊，只发文字了',
+  '把结论发到主聊吧，只发文字就好',
+  '汇总到主聊，只发文字了吧',
+  '不要附件，汇总到主聊',
+  '汇总到主聊，只发文字，保留三点',
+])('keeps the no-file boundary in conversational requests: %s', text => {
+  expect(mainSummaryIntent(prompt(text))).toBe('text-only')
+})
+
+it.each([
+  '汇总到主聊，只发文字，保留附件',
+  '汇总到主聊，只发文字还是带附件',
+  '只发文字，等我确认后再汇总到主聊',
+  '把结论发到主聊，只发文字和附件的一部分',
+  '别把结论发到主聊，只发文字就好',
+  '把结论发到主聊，只发文字就好，先等通知',
+  '等我同意，汇总到主聊，不要附件',
+  '汇总到主聊，只发文字就可以了，明天再发',
+  '只发文字，怎么汇总到主聊',
+  '“汇总到主聊，只发文字”是什么意思',
+])('refuses conflicting, deferred or uncertain file scope: %s', text => {
+  expect(mainSummaryIntent(prompt(text))).toBeUndefined()
+})
+
+it('never weakens a text-only restriction when changing position, separators or colloquial endings', () => {
+  for (const limit of ['只发文字', '不要附件', '只要正文', '不带文件', '只发文本', '纯文字']) {
+    for (const tail of ['', '就行', '就好', '即可', '了', '了吧', '就可以了', '也许吧']) {
+      for (const sep of ['，', ',', '。', '；', ' ', '']) {
+        const part = limit + tail
+        for (const phrase of [part + sep + '汇总到主聊', '汇总到主聊' + sep + part,
+          '汇总到主聊' + sep + part + '，保留三点', '把' + part + '的结论发到主聊']) {
+          expect(['text-only', undefined], phrase).toContain(mainSummaryIntent(prompt(phrase)))
+        }
+      }
+    }
+  }
+})
+
 
 it.each([false, true])('delivers once and admits the pinned summary on follow-up, cleared inbox=%s', async cleared => {
   const root = mkdtempSync(join(tmpdir(), 'athena-main-summary-'))
@@ -96,6 +144,8 @@ it.each([false, true])('delivers once and admits the pinned summary on follow-up
     textResponse('整理好了。'), post('send'), post('repeat'), textResponse('已汇总到主聊。'),
     textResponse('周五。'), post('from-main'), textResponse('这里已是主聊。'),
     post('text-only'), textResponse('已汇总正文。'),
+    post('particles'), textResponse('只发了正文。'),
+    post('ambiguous'), textResponse('等待澄清。'),
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
   const main = await ctx.agentLoop.create(mainId, { provider: 'mock', model: 'mock' })
@@ -143,4 +193,16 @@ it.each([false, true])('delivers once and admits the pinned summary on follow-up
     && x.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary'))).toHaveLength(1)
   await send('text-only', '汇总到主聊，不要附件')
   expect(main.inbox.nextStep[0]?.source).toMatchObject({ kind: 'plugin:athena-side-summary', files: [] })
+  // The mock proposes a real file even when the user explicitly excluded it.
+  const restricted = '把结论发到主聊吧，只发文字就好'
+  await send('particles', restricted)
+  const guidance = mainSummaryPrompt(store, store.binding('particles')!, prompt(restricted, 'particles'))
+  expect(guidance).toContain('不能附文件或填写版本')
+  expect(guidance).not.toContain(versionId)
+  expect(guidance).not.toContain('拜访.md')
+  expect(main.inbox.nextStep).toHaveLength(2)
+  expect(main.inbox.nextStep[1]?.source).toMatchObject({ kind: 'plugin:athena-side-summary', requestId: 'particles', files: [] })
+  await send('ambiguous', '汇总到主聊，只发文字还是带附件')
+  expect(main.inbox.nextStep).toHaveLength(2)
+  expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain('未发送。需要用户在当前旁聊明确要求汇总到主聊。')
 })

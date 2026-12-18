@@ -13,6 +13,12 @@ import type { ModelSelection } from '@athena/platform/api-session-controller/typ
 
 declare module '@athena/platform/llm' {
   interface MessageSourceMap {
+    'plugin:athena-schedule-context': { readonly kind: 'plugin:athena-schedule-context' }
+    'plugin:athena-schedule-notice': {
+      readonly file?: AthenaScheduleFile
+      readonly kind: 'plugin:athena-schedule-notice'
+      readonly deliveryId: string
+    }
     'plugin:athena-side-summary': {
       readonly kind: 'plugin:athena-side-summary'
       readonly side: string
@@ -173,6 +179,12 @@ export interface AthenaGoalUpdateRequest {
   readonly title?: string
   readonly expectedOutcome?: string | null
   readonly completionCondition?: string | null
+}
+/** Delete only the goal the user reviewed, retaining all work and original files. */
+export interface AthenaGoalDeleteRequest {
+  readonly goalId: string
+  readonly expectedRevision: number
+  readonly expectedLinkedTaskCount: number
 }
 /** Link one task to one goal; a task cannot move between goals. */
 export interface AthenaGoalLinkTaskRequest { readonly goalId: string; readonly taskId: string }
@@ -427,9 +439,17 @@ export interface AthenaTaskSummary {
   readonly summaryStatus: 'current' | 'stale' | 'updating' | 'unavailable'
 }
 
+/** Work page filters apply before pagination. Omitted fields leave library queries unchanged. */
+export interface AthenaTaskFilters {
+  readonly history?: boolean
+  readonly relation?: 'linked' | 'independent'
+  readonly search?: string
+}
+
 /** Scope-aware paged task query. */
 export interface AthenaTaskQueryRequest {
   readonly scope: 'recent' | 'all' | 'pinned' | 'goal' | 'goal-link'
+  readonly filters?: AthenaTaskFilters
   readonly goalId?: string
   readonly limit?: number
   readonly cursor?: string
@@ -441,20 +461,44 @@ export type AthenaActivityType = 'task.started' | 'plan.proposed' | 'plan.revise
   | 'step.updated' | 'requirement.added' | 'requirement.met' | 'execution.reported'
   | 'task.awaiting_confirm' | 'task.confirmed' | 'task.changes_requested' | 'task.cancelled'
   | 'task.pinned' | 'task.unpinned'
-  | 'goal.created' | 'goal.updated' | 'goal.task_linked' | 'goal.achieved'
+  | 'goal.created' | 'goal.updated' | 'goal.task_linked' | 'goal.task_unlinked' | 'goal.deleted' | 'goal.achieved'
   | 'goal.suggestion_generation.started' | 'goal.suggestion_generation.ready' | 'goal.suggestion_generation.failed' | 'goal.suggestion.accepted'
+export interface AthenaResultFile {
+  readonly fileId: string
+  readonly versionId: string
+  readonly name: string
+}
+export interface AthenaResultsSeenRequest { readonly throughSeq: number }
+
 export interface AthenaActivityItem {
+  readonly files?: readonly AthenaResultFile[]
   readonly seq: number
   readonly at: string
   readonly type: AthenaActivityType
+  readonly taskTitle?: string
   readonly taskId?: string
   readonly goalId?: string
   readonly executionId?: string
   readonly planId?: string
   readonly summary: string
 }
-export interface AthenaActivityListRequest { readonly beforeSeq?: number; readonly afterSeq?: number; readonly limit?: number }
+export interface AthenaActivityDay {
+  readonly day: string
+  readonly works: number
+  readonly events: number
+}
+export interface AthenaActivityListRequest {
+  /** Separate local-calendar reads never advance either global feed cursor. */
+  readonly calendar?: boolean
+  readonly day?: string
+  readonly beforeSeq?: number
+  readonly afterSeq?: number
+  readonly limit?: number
+  /** Apply the delivery filter before paging. Omission retains the full timeline. */
+  readonly resultsOnly?: boolean
+}
 export interface AthenaActivityListValue {
+  readonly calendar?: readonly AthenaActivityDay[]
   readonly items: readonly AthenaActivityItem[]
   readonly nextBeforeSeq?: number
   readonly nextAfterSeq?: number
@@ -469,6 +513,13 @@ export interface AthenaTaskResumeRequest { readonly taskId: string }
 
 /** One explicitly attached source directory. */
 export interface AthenaLibraryRootValue {
+  readonly sidebarHidden?: boolean
+  readonly customLabel?: boolean
+  readonly lastCheckedAt?: string
+  readonly unavailableReason?: 'permission' | 'missing' | 'redirected'
+  readonly savedFiles?: number
+  readonly savedBytes?: number
+  readonly totalVersionBytes?: number
   readonly rootId: string
   readonly kind: 'managed' | 'external'
   readonly displayName: string
@@ -511,7 +562,16 @@ export interface AthenaLibraryFileValue {
   readonly relativePath?: string
   /** Availability of the original source path; cached versions remain readable while missing. */
   readonly sourceStatus: 'online' | 'missing'
-  /** Latest durable message reference or frozen execution use; previews do not count. */
+  readonly pinnedAt?: string
+  readonly removedAt?: string
+  readonly sourceChange?: 'changed' | 'missing'
+  readonly origin?: 'imported' | 'external' | 'work' | 'schedule' | 'chat'
+  readonly workId?: string
+  readonly workTitle?: string
+  readonly workStatus?: string
+  readonly createdAt?: string
+  readonly bytes?: number
+  /** Latest explicit open, durable message reference or frozen execution use. */
   readonly lastUsedAt?: string
   readonly updatedAt: string
 }
@@ -584,11 +644,20 @@ export interface AthenaExecutionFileInputValue {
 /** Read attached roots. */
 export interface AthenaLibraryRootsValue { readonly roots: readonly AthenaLibraryRootValue[] }
 /** Attach one picker-selected root. */
-export interface AthenaLibraryRootAttachRequest { readonly sourcePath: string; readonly displayName?: string }
+export interface AthenaLibraryRootAttachRequest { readonly reconnectId?: string; readonly sourcePath: string; readonly displayName?: string }
+/** Change an external folder label and optionally verify a replacement chosen by the user. */
+export interface AthenaLibraryRootUpdateRequest { readonly rootId: string; readonly displayName: string; readonly sourcePath?: string }
+export interface AthenaLibraryManagedEditRequest {
+  readonly action: 'label' | 'reset' | 'hide' | 'show' | 'create' | 'rename' | 'deleteEmpty' | 'moveFile'
+  readonly relativePath?: string
+  readonly name?: string
+  readonly fileId?: string
+}
 /** Detach an attached root without removing its files or cached versions. */
 export interface AthenaLibraryRootDetachRequest { readonly rootId: string }
 /** Browse one direct directory level within an attached root. */
 export interface AthenaLibraryRootBrowseRequest {
+  readonly query?: string
   readonly rootId: string
   readonly relativePath?: string
   readonly cursor?: string
@@ -598,6 +667,7 @@ export interface AthenaLibraryRootBrowseRequest {
 export interface AthenaLibraryRootRegisterFileRequest { readonly rootId: string; readonly relativePath: string }
 /** Browse one direct level in the managed Documents/Athena tree. */
 export interface AthenaLibraryManagedBrowseRequest {
+  readonly query?: string
   readonly relativePath?: string
   readonly cursor?: string
   readonly limit?: number
@@ -658,10 +728,13 @@ declare module '@athena/platform/typert-protocol' {
 /** Explicitly refresh one file or one direct directory level. */
 export interface AthenaLibraryRefreshRequest { readonly rootId: string; readonly relativePath?: string }
 /** Import one picker-selected file into Athena's managed library. */
-export interface AthenaLibraryFilePickImportRequest { readonly sourcePath: string; readonly displayName?: string }
+export interface AthenaLibraryFilePickImportRequest { readonly destination?: string; readonly origin?: 'chat'; readonly sourcePath: string; readonly displayName?: string }
 /** Search registered file names and filter one attached root or relative directory. */
 export interface AthenaLibraryListRequest {
-  readonly view?: 'all' | 'recent'
+  readonly view?: 'all' | 'recent' | 'pinned' | 'results' | 'removed'
+  readonly sort?: 'updated' | 'created' | 'name' | 'used'
+  readonly origin?: 'imported' | 'external' | 'work' | 'schedule' | 'chat'
+  readonly format?: 'document' | 'sheet' | 'slides' | 'pdf' | 'image' | 'text' | 'other'
   readonly query?: string
   readonly rootId?: string
   readonly relativePath?: string
@@ -670,7 +743,12 @@ export interface AthenaLibraryListRequest {
   readonly limit?: number
 }
 /** Read one file entity and its immutable version history. */
-export interface AthenaLibraryFileGetRequest { readonly fileId: string }
+export interface AthenaLibraryFileGetRequest { readonly fileId: string; readonly opened?: boolean }
+/** An explicit change to personal organization. Never modifies a file or its references. */
+export interface AthenaLibraryOrganizeRequest {
+  readonly fileIds: readonly string[]
+  readonly action: 'pin' | 'unpin' | 'remove' | 'restore'
+}
 /** Read one exact UTF-8 file version in bounded line pages. */
 export interface AthenaLibraryFileReadRequest {
   readonly fileId: string
@@ -906,6 +984,13 @@ export interface AthenaLibrarySendWithResourcesRequest {
 
 /** Full task detail including history. */
 export interface AthenaTaskDetail extends AthenaTaskSummary {
+  /** Current requirements from this task's conversation. No authority is implied. */
+  readonly currentInstructions?: readonly {
+    readonly key: string
+    readonly quote: string
+    readonly previous?: string
+    readonly userSeq?: number
+  }[]
   readonly objective: string
   readonly requirements: readonly {
     readonly requirementId: string
@@ -1017,7 +1102,7 @@ export type AthenaWorkEventType =
   | 'execution.interrupted' | 'step.updated' | 'requirement.added' | 'requirement.met'
   | 'task.awaiting_confirm' | 'task.confirmed' | 'task.changes_requested'
   | 'task.cancelled' | 'execution.paused' | 'execution.resumed' | 'task.pinned' | 'task.unpinned'
-  | 'goal.created' | 'goal.updated' | 'goal.task_linked' | 'goal.achieved'
+  | 'goal.created' | 'goal.updated' | 'goal.task_linked' | 'goal.task_unlinked' | 'goal.deleted' | 'goal.achieved'
   | 'goal.suggestion_generation.started' | 'goal.suggestion_generation.ready' | 'goal.suggestion_generation.failed' | 'goal.suggestion.accepted'
   | 'task.detail-changed' | 'task.summary-status' | 'memory/proposal' | 'memory/changed' | 'context/snapshot-created'
   | 'workspace.ready' | 'artifact.registered' | 'artifact.message-linked' | 'library.extraction.ready'
@@ -1092,6 +1177,7 @@ export type AthenaWorkStreamFrame =
 
 /** Today's four groups. */
 export interface AthenaWorkTodayValue {
+  readonly unreadResultSeq?: number
   readonly groups: {
     readonly needsYou: readonly AthenaTaskSummary[]
     readonly active: readonly AthenaTaskSummary[]
@@ -1185,7 +1271,7 @@ export interface AthenaMemoryListValue {
 export interface AthenaMemoryGetRequest { readonly memoryRequestId?: string; readonly memoryId?: string }
 export interface AthenaMemorySaveRequest {
   readonly content: string
-  readonly category: AthenaMemoryCategory
+  readonly category?: AthenaMemoryCategory
   readonly sourceTaskId?: string
 }
 export interface AthenaMemoryDecisionRequest { readonly memoryRequestId: string; readonly expectedRevision: number }
@@ -1497,8 +1583,9 @@ export interface AthenaAssistantRequestSelectionClearValue { readonly cleared: b
 export interface AthenaTaskAssistantSelectionSetRequest {
   readonly taskId: string
   readonly expectedSelectionRevision: number
-  readonly assistantId: string
-  readonly versionId: string
+  /** Both null restores automatic routing without resetting the revision. */
+  readonly assistantId: string | null
+  readonly versionId: string | null
 }
 export interface AthenaTaskAssistantSelectionGetRequest { readonly taskId: string }
 export interface AthenaTaskAssistantSelectionValue {
@@ -1542,7 +1629,7 @@ export interface AthenaWorkEventsRequest {
 
 /** Why a model provider cannot serve requests. */
 export type AthenaModelConnectionReason =
-  | 'missing-key' | 'invalid-key' | 'quota' | 'rate-limited' | 'unreachable' | 'unavailable' | 'service-error'
+  | 'missing-key' | 'invalid-key' | 'quota' | 'rate-limited' | 'unreachable' | 'unavailable' | 'not-found' | 'service-error'
 
 /** Last known state of one provider route in this Host run. */
 export interface AthenaModelConnectionStatus {
@@ -1718,3 +1805,87 @@ export interface AthenaToolPluginInstallRequest { readonly spec: string }
 /** Personal presentation and usage notes for an existing atomic operation. */
 export interface AthenaPersonalToolConfig { readonly toolName: string; readonly name: string; readonly description: string }
 export interface AthenaPersonalToolRemoveRequest { readonly toolName: string }
+
+/** A schedule's execution scope and user-visible delivery are independent. */
+export interface AthenaScheduleRequest {
+  readonly action: 'list' | 'create' | 'update' | 'pause' | 'resume' | 'delete' | 'run' | 'history'
+  readonly id?: string
+  readonly updatedAt?: string
+  readonly title?: string
+  readonly prompt?: string
+  readonly afterSeconds?: number
+  readonly at?: string
+  readonly daily?: string
+  readonly rrule?: string
+  readonly mode?: 'reminder' | 'report' | 'monitor' | 'work'
+  readonly destination?: 'main' | 'origin' | 'silent'
+  readonly format?: 'text' | 'md' | 'docx' | 'xlsx'
+  readonly scope?: 'independent' | 'work' | 'chat' | 'goal' | 'task' | 'file'
+  readonly reference?: string
+}
+export interface AthenaScheduleFile {
+  readonly name: string
+  readonly fileId: string
+  readonly versionId: string
+}
+export interface AthenaScheduleItem {
+  readonly id: string
+  readonly title: string
+  readonly prompt: string
+  readonly status: string
+  readonly scheduledAt: string
+  readonly updatedAt?: string
+  readonly timing: string
+  readonly rule?: string
+  readonly mode: string
+  readonly format: string
+  readonly destination: string
+  readonly scope: string
+  readonly reference?: string
+  readonly origin: string
+}
+export interface AthenaScheduleRun {
+  readonly id: string
+  readonly time: string
+  readonly status: string
+  readonly body: string
+  readonly file?: AthenaScheduleFile
+}
+export interface AthenaScheduleValue {
+  readonly items: readonly AthenaScheduleItem[]
+  readonly runs: readonly AthenaScheduleRun[]
+}
+
+/** One personal presentation per Athena data set. Empty avatar means the built-in mark. */
+export interface AthenaIdentity {
+  readonly name: string
+  readonly avatar: string
+  readonly style: string
+  readonly revision: number
+}
+
+/** Preview commands are UI-only. The model has no access to the revision token. */
+export interface AthenaSummaryReviewRequest {
+  sideChatId: string
+  sessionId: string
+  action: 'read' | 'save' | 'send' | 'cancel' | 'check'
+  id?: string
+  revision?: number
+  token?: string
+  body?: string
+  versionIds?: string[]
+}
+export interface AthenaSummaryReviewValue {
+  preview?: {
+    id: string
+    revision: number
+    token: string
+    body: string
+    versionIds: string[]
+    files: { id: string; name: string; version: number }[]
+    textOnly: boolean
+    expires: number
+    status: 'draft' | 'cancelled' | 'pending' | 'unknown' | 'delivered'
+    stopRequested: boolean
+  }
+}

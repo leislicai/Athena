@@ -28,7 +28,7 @@ function fixture(): GoalsPageProps {
     overview:{action:'review',nextTask:task,acceptedFiles:[],selection:'v'},analysis,linkedTasks:[task],taskChoices:[],
     suggestions:[proposal,{...proposal,suggestionId:'old',title:'已采纳建议',status:'accepted',taskId:'a'}],
     generations:[],loading:false,busy:false,error:false,onSelectGoal:vi.fn(),onCreateGoal:vi.fn(),onUpdateGoal:vi.fn(),
-    onLinkTask:vi.fn(),onLoadMoreLinkedTasks:vi.fn(),onLoadMoreTaskChoices:vi.fn(),onSuggest:vi.fn(),onAccept:vi.fn(),
+    onDeleteGoal:vi.fn(async () => true),onUnlinkTask:vi.fn(async () => true),onLinkTask:vi.fn(),onLoadMoreLinkedTasks:vi.fn(),onLoadMoreTaskChoices:vi.fn(),onSuggest:vi.fn(),onAccept:vi.fn(),
     onConfirmAchieved:vi.fn(),onOpenTask:vi.fn(),onStartDraft:vi.fn(),onRetry:vi.fn() }
 }
 afterEach(cleanup)
@@ -117,4 +117,46 @@ it('requires an explicit selection for an uncertain match even outside the picke
   fireEvent.click(panel.getByText('第二项内容'))
   fireEvent.click(accept)
   expect(props.onAccept).toHaveBeenCalledWith({suggestionId:'s', expectedRevision:2, decisionToken:'snapshot', linkTaskId:'second'})
+})
+
+it('keeps status, subtitle and contextual actions separate in linked work cards', () => {
+  const props = fixture()
+  render(<GoalsPage {...props} linkedTasks={[
+    { ...task, nextText: '阶段清单.md · v1' },
+    { ...task, taskId: 'b', title: '准备下一阶段', status: 'awaiting_start', nextText: '等待你开始', resultCount: 0 },
+  ]} />)
+  const review = within(screen.getByRole('article', { name: task.title }))
+  const pending = within(screen.getByRole('article', { name: '准备下一阶段' }))
+  expect(review.getByText('等待确认成果').dataset.status).toBe('awaiting_confirm')
+  expect(review.getByText('阶段清单.md · v1')).toBeTruthy()
+  expect(pending.getByText('等待你开始').dataset.status).toBe('awaiting_start')
+  fireEvent.click(review.getByText(t('work.primary.result')))
+  expect(props.onOpenTask).toHaveBeenCalledWith('a')
+  expect(props.onConfirmAchieved).not.toHaveBeenCalled()
+})
+
+it('requires explicit confirmation and keeps deletion separate from unlinking work', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  try {
+    const props = fixture()
+    render(<GoalsPage {...props} />)
+    const open = async (name: string | RegExp, item: string) => {
+      fireEvent.click(screen.getByRole('button', { name }))
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+      return within(screen.getByRole('alertdialog'))
+    }
+    const prompt = await open(t('goal.more'), t('goal.delete'))
+    expect(prompt.getByText(/1 项工作会保留/)).toBeTruthy()
+    fireEvent.click(prompt.getByText(t('work.editor.cancel')))
+    expect(props.onDeleteGoal).not.toHaveBeenCalled()
+    const detach = await open(/更多工作操作/, t('goal.unlink'))
+    fireEvent.click(detach.getByRole('button', { name: t('goal.unlink') }))
+    expect(props.onUnlinkTask).toHaveBeenCalledWith({ goalId: 'id', taskId: 'a' })
+    expect(props.onDeleteGoal).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    const deletion = await open(t('goal.more'), t('goal.delete'))
+    fireEvent.click(deletion.getByRole('button', { name: t('goal.delete') }))
+    expect(props.onDeleteGoal).toHaveBeenCalledWith({ goalId: 'id', expectedRevision: 2, expectedLinkedTaskCount: 1 })
+    await vi.waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  } finally { vi.unstubAllGlobals() }
 })

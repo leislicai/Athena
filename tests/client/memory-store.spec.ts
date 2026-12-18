@@ -121,3 +121,12 @@ describe('Athena memory proposal cache', () => {
     store.dispose()
   })
 })
+
+it('reveals a newly added memory after saving from a filtered archive', async () => {
+  const store = new MemoryStore(remoteFace())
+  await store.selectState('archived')
+  store.setQuery('旧内容')
+  expect(await store.save({ content: '交付前先检查版式' })).toBe(true)
+  expect(store.getSnapshot()).toMatchObject({ state: 'active', query: '', notice: 'saved' })
+  store.dispose()
+})

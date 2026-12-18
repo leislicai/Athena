@@ -18,12 +18,13 @@ export function renderDrawerPicker({
     <ResourcePicker
       open={pickerOpen}
       libraryLabel={t('library.title')}
-      title={t('library.pickerTitle')}
+      title={t('library.toWork')}
       closeLabel={t('library.pickerClose')}
       confirmLabel={t('library.pickerConfirm')}
       searchLabel={t('library.pickerSearch')}
       emptyLabel={t('library.pickerEmpty')}
-      sourceErrorLabel={t('library.pickerSourceError')}
+      previewOnlyLabel={t('library.previewOnly')}
+      saveNotice={t('library.attachHint')} sourceErrorLabel={t('library.pickerSourceError')}
       versionLabel={t('library.version')}
       locationLabel={t('library.location')}
       originLabel={t('library.origin')}
@@ -31,7 +32,7 @@ export function renderDrawerPicker({
       removeLabel={t('library.pickerRemove')}
       selectedLabel={t('library.pickerSelected')}
       loadMoreLabel={t('library.loadMore')}
-      scopes={[{ id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
+      scopes={[{ id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
       scope={pickerScope}
       roots={libraryState.roots.map(root => ({ rootId: root.rootId, name: root.displayName, displayPath: root.displayPath }))}
       {...libraryState.selectedRootId === null ? {} : { selectedRootId: libraryState.selectedRootId }}
@@ -39,7 +40,7 @@ export function renderDrawerPicker({
       directories={libraryState.entries.filter(entry => entry.kind === 'directory').map(entry => ({ name: entry.name, relativePath: entry.relativePath }))}
       sourceFiles={pickerScope === 'folders' ? folderSourcesOf(libraryState) : []}
       relations={[]}
-      searchEnabled={pickerScope === 'folders' || pickerScope === 'recent'}
+      searchEnabled={pickerScope === 'all' || pickerScope === 'folders' || pickerScope === 'recent'}
       hasMore={pickerScope === 'folders'
         ? libraryState.entryCursor !== undefined || libraryState.fileCursor !== undefined
         : libraryState.fileCursor !== undefined}
@@ -49,8 +50,9 @@ export function renderDrawerPicker({
       selection={pickerSelection}
       onScopeChange={(scope) => {
         setPickerScope(scope)
-        if (scope === 'recent') void library.loadRecent()
-        if (scope === 'folders' && libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+        if (scope === 'all') void library.loadAll()
+        else if (scope === 'recent') void library.loadRecent()
+        else if (scope === 'folders') void library.openFolders()
       }}
       onRootChange={(rootId) => { void library.selectRoot(rootId) }}
       onRelationChange={() => undefined}

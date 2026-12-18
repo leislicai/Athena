@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
+import { pickerFilesFor } from './picker-files.ts'
+import { useMemo, useRef } from 'react'
 import type { AthenaResourceLinkValue } from '@athena/contracts'
-import { isLibraryVersionSelectable, type LibraryDraftResource } from '../state/library.ts'
+import { type LibraryDraftResource } from '../state/library.ts'
 import { type ResourcePickerFileView, type ResourcePickerScope, type ResourcePickerSelection } from './resource-picker.tsx'
 import { type ConversationPageProps } from './page-types.tsx'
 import type { useChatState } from './use-chat-state.tsx'
@@ -14,25 +15,14 @@ export function useChatResources({
   setPickerLinks, setPickerLinksCursor, setPickerSelection, draftFiles, library, setPickerOpen,
   work, goals, setDraftFiles, pickerRelationId, pickerLinksCursor
 }: Inputs) {
+  const linkRequest = useRef(0)
   const pickerRelations = pickerScope === 'work'
     ? (workState.taskList ?? []).map(task => ({ id: task.taskId, title: task.title }))
     : pickerScope === 'goal' ? (goalState.goals ?? []).map(goal => ({ id: goal.goalId, title: goal.title })) : []
 
   const pickerFiles = useMemo<readonly ResourcePickerFileView[]>(() => {
-    if (pickerScope === 'folders' || pickerScope === 'recent') {
-      return libraryState.files.map((file) => {
-        const versions = libraryState.versionsByFileId[file.fileId]
-        return {
-          fileId: file.fileId,
-          fileName: file.name,
-          displayPath: file.displayPath,
-          ...(file.sourcePath === undefined ? {} : { originPath: file.sourcePath }),
-          versions: versions === undefined
-            ? [{ versionId: file.currentVersionId, versionNumber: file.currentVersionNumber, readable: file.kind === 'text' || file.supported === true }]
-            : versions.map(version => ({ versionId: version.versionId, versionNumber: version.versionNumber,
-              readable: isLibraryVersionSelectable(file, version), ...(version.extractionId === undefined ? {} : { sourceExtractionId: version.extractionId }) })),
-        }
-      })
+    if (pickerScope === 'all' || pickerScope === 'folders' || pickerScope === 'recent') {
+      return pickerFilesFor(libraryState)
     }
     const grouped = new Map<string, { fileId: string; fileName: string; versions: Map<string, { versionId: string; versionNumber: number; readable: boolean; sourceExtractionId?: string; blockIds?: readonly string[]; excerpt?: string; excerptSha256?: string; location?: NonNullable<AthenaResourceLinkValue['location']> }> }>()
     for (const link of pickerLinks) {
@@ -52,6 +42,7 @@ export function useChatResources({
 
   const openPicker = (): void => {
     setPickerScope('folders')
+    linkRequest.current++
     setPickerRelationId(undefined)
     setPickerLinks([])
     setPickerLinksCursor(undefined)
@@ -60,25 +51,31 @@ export function useChatResources({
       ...(item.ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: item.ref.sourceExtractionId }),
       ...(item.ref.blockIds === undefined ? {} : { blockIds: item.ref.blockIds }), ...(item.ref.excerpt === undefined ? {} : { excerpt: item.ref.excerpt }),
       ...(item.ref.excerptSha256 === undefined ? {} : { excerptSha256: item.ref.excerptSha256 }), ...(item.ref.location === undefined ? {} : { location: item.ref.location }) })))
-    if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+    void library.openFolders()
     setPickerOpen(true)
   }
 
   const setPickerMode = (next: ResourcePickerScope): void => {
     setPickerScope(next)
+    linkRequest.current++
     setPickerRelationId(undefined)
     setPickerLinks([])
     setPickerLinksCursor(undefined)
     if (next === 'work') void work.loadTaskList('all')
     if (next === 'goal') void goals.refresh()
+    if (next === 'all') void library.loadAll()
     if (next === 'recent') void library.loadRecent()
-    if (next === 'folders' && libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+    if (next === 'folders') void library.openFolders()
   }
 
   const selectPickerRelation = (targetId: string): void => {
+    const request = ++linkRequest.current
+    setPickerLinks([])
+    setPickerLinksCursor(undefined)
     setPickerRelationId(targetId)
     const targetKind = pickerScope === 'work' ? 'task' : 'goal'
     void library.links({ targetKind, targetId }).then((page) => {
+      if (request !== linkRequest.current) return
       setPickerLinks(page?.items ?? [])
       setPickerLinksCursor(page?.nextCursor)
     })
@@ -127,14 +124,15 @@ export function useChatResources({
   }
 
   const loadPickerMore = (): void => {
-    if (pickerScope === 'folders' || pickerScope === 'recent') {
+    if (pickerScope === 'all' || pickerScope === 'folders' || pickerScope === 'recent') {
       void library.loadMore()
       return
     }
     if (pickerRelationId === undefined || pickerLinksCursor === undefined) return
     const targetKind = pickerScope === 'work' ? 'task' : 'goal'
+    const request = ++linkRequest.current
     void library.links({ targetKind, targetId: pickerRelationId, cursor: pickerLinksCursor }).then((page) => {
-      if (page === null) return
+      if (request !== linkRequest.current || page === null) return
       setPickerLinks(previous => [...previous, ...page.items.filter(link => !previous.some(old => old.linkId === link.linkId))])
       setPickerLinksCursor(page.nextCursor)
     })

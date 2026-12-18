@@ -10,7 +10,7 @@
  * Run from the repository root: node --import tsx/esm <athena>/scripts/regenerate-athenaclaude.mts
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -37,6 +37,17 @@ function writeNew(path: string, text: string): boolean {
     if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false
     throw error
   }
+}
+
+// The legacy data set is separate. Never recreate its search entry over the current Athena installation.
+if (existsSync(join(homedir(), 'Applications', 'Athena.app')) ||
+    (existsSync(TARGET) && !readFileIdentity(TARGET))) {
+  throw new Error('Athena development is managed by scripts/更新Athena开发版.command. The legacy data set was left intact.')
+}
+
+function readFileIdentity(bundle: string): boolean {
+  return execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(bundle,'Contents','Info.plist')],
+    {encoding:'utf8'}).trim() === IDENTITY.CFBundleIdentifier
 }
 
 const electron = createRequire(join(DESKTOP, 'package.json'))('electron') as string

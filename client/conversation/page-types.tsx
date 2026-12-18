@@ -55,7 +55,6 @@ export function MemoryProposalActions({ t, row, store }: { t: (key: AthenaKey) =
   const busy = store.getSnapshot().busyId !== null
   if (row.state !== 'pending') return null
   return <div className={css.memoryProposal}>
-    <span className={css.memoryCategory}>{t(`memory.category.${row.category}`)}</span>
     {editing ? <textarea value={content} aria-label={t('memory.editContent')} onChange={event => setContent(event.target.value)} /> : <p>{row.content}</p>}
     <div className={css.memoryProposalActions}>
       {editing ? <>

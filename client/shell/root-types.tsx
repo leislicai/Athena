@@ -7,6 +7,7 @@ import { SharedConversation } from '../state/shared-conversation.ts'
 import { WorkStore } from '../state/work.ts'
 import { GoalStore } from '../state/goals.ts'
 import { LibraryStore } from '../state/library.ts'
+import type { IdentityStore } from '../state/identity.ts'
 import { MemoryStore } from '../state/memory.ts'
 import type { ModelConnectionsStore } from '../state/model-connections.ts'
 import { AssistantStore } from '../state/assistants.ts'
@@ -16,6 +17,7 @@ import type {} from '@athena/platform/client-ui-settings/client'
 
 /** Business face injected by the client plugin entry. */
 export interface AthenaRootInjected {
+  scheduleAPI?: import('../schedules/context.tsx').ScheduleAPI
   /** The one continuous conversation owned by the Host. */
   conversation: SharedConversation
   alongside: ConversationPane
@@ -32,6 +34,7 @@ export interface AthenaRootInjected {
   library: LibraryStore
   /** Personal memory facts and management actions. */
   memory: MemoryStore
+  identity: IdentityStore
   /** Host-backed assistant configuration and selection facts. */
   assistants: AssistantStore
   modelConnections: ModelConnectionsStore

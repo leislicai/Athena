@@ -1,6 +1,6 @@
 import { normalizeAnalysis } from './analysis.ts'
 /** Assemble goal materials and keep one readable planning document per goal. */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AthenaGoalAnalysis, AthenaGoalAnalysisInput, AthenaResourceLinkValue } from '../../contracts/types.ts'
 import type { LibraryStore } from '../library/store.ts'
@@ -82,6 +82,14 @@ export class GoalPlanning {
     writeFileSync(`${file}.tmp`, text, { mode: 0o600 })
     renameSync(`${file}.tmp`, file)
     return analysis
+  }
+
+  /** Remove only the generated document after the goal transaction commits. */
+  removeAnalysis(goalId: string): void {
+    if (!/^[a-f0-9-]{36}$/i.test(goalId)) return
+    const file = this.file(goalId)
+    if (!existsSync(file) || realpathSync(file) !== join(realpathSync(this.root()), '.athena', 'goals', goalId, 'planning.md')) return
+    if (readFileSync(file, 'utf8').startsWith('<!-- athena-analysis ')) unlinkSync(file)
   }
 
   private file(goalId: string): string { return join(this.root(), '.athena', 'goals', goalId, 'planning.md') }

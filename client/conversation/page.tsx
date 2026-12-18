@@ -1,3 +1,4 @@
+import { SummaryPreview } from './summary-preview.tsx'
 import { PlanEditor } from './plan-editor.tsx'
 import { ConversationProgress } from './work-receipt.tsx'
 import { ReplyContent } from './reply-content.tsx'
@@ -79,10 +80,13 @@ export function ConversationPage({
               copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
               actions, finalTurns, shownOutputs, setEditing
             })}
+            {state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
+              t={t} sideChatId={state.sideChatId} sessionId={state.sessionId} request={conversation.reviewSummary}
+              busy={blocked || state.running || state.sending} latest={state.messages.at(-1)?.id ?? ''} />}
             {tail !== undefined ? <article className={css.assistantMessage} data-streaming="true" aria-busy="true">
               <span className={css.role}>{t('role.assistant')}</span>
               <ReplyContent t={t} text={tail.text} streaming />
-            </article> : showWorking && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress t={t} writing={false}
+            </article> : showWorking && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
               pending={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pending}
               pendingFile={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pendingFile}
               title={currentWork === undefined ? undefined : cards.tasks.get(currentWork.taskId)?.title} /> : null}
@@ -91,7 +95,10 @@ export function ConversationPage({
       </div>
       {renderChatComposer({
         above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
-        memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
+        assistantTaskId: topicId === null && !companion
+          ? workState.focus?.selectedTaskId ?? (workState.index?.discussionTaskIds?.length === 1 ? workState.index.discussionTaskIds[0] ?? null : null)
+          : topicWorkId ?? null,
+        library, memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
         onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
         onAssistantChoice
       })}

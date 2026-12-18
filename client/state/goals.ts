@@ -9,6 +9,7 @@ import type {
   AthenaGoalAcceptSuggestionRequest,
   AthenaGoalAcceptResult,
   AthenaGoalConfirmAchievedRequest,
+  AthenaGoalDeleteRequest,
   AthenaGoalCreateRequest,
   AthenaGoalListValue,
   AthenaGoalLinkTaskRequest,
@@ -33,6 +34,8 @@ export interface GoalRemoteFace {
   goalList(): Promise<RemoteResult<AthenaGoalListValue>>
   goalCreate(request: AthenaGoalCreateRequest): Promise<RemoteResult<AthenaGoalValue>>
   goalUpdate(request: AthenaGoalUpdateRequest): Promise<RemoteResult<AthenaGoalValue>>
+  goalDelete(request: AthenaGoalDeleteRequest): Promise<RemoteResult<{ goalId: string }>>
+  goalUnlinkTask(request: AthenaGoalLinkTaskRequest): Promise<RemoteResult<AthenaGoalValue>>
   goalLinkTask(request: AthenaGoalLinkTaskRequest): Promise<RemoteResult<AthenaGoalLinkTaskValue>>
   goalConfirmAchieved(request: AthenaGoalConfirmAchievedRequest): Promise<RemoteResult<AthenaGoalValue>>
   goalSuggestWork(request: AthenaGoalSuggestWorkRequest): Promise<RemoteResult<AthenaGoalSuggestWorkValue>>
@@ -162,11 +165,14 @@ export class GoalStore implements GoalStoreFace {
         this.patch({ error: true, loading: false })
         return
       }
-      const selectedGoalId = this.state.selectedGoalId
-        ?? result.value.goals.find(goal => goal.status === 'active')?.goalId
-        ?? result.value.goals[0]?.goalId
-        ?? null
-      this.patch({ goals: result.value.goals, selectedGoalId, error: false, loading: false })
+      const goals = result.value.goals
+      const selectedGoalId = goals.find(goal => goal.goalId === this.state.selectedGoalId)?.goalId
+        ?? goals.find(goal => goal.status === 'active')?.goalId ?? goals[0]?.goalId ?? null
+      if (selectedGoalId !== this.state.selectedGoalId) {
+        ++this.taskRequestId
+        ++this.detailRequest
+        this.patch({ ...INITIAL_STATE, goals, selectedGoalId, busy: this.state.busy, loading: selectedGoalId !== null })
+      } else this.patch({ goals, error: false, loading: false })
       if (selectedGoalId !== null) await this.refreshSelected(selectedGoalId)
     } catch (error: unknown) {
       if (this.disposed || read !== this.listRequest) return
@@ -185,11 +191,12 @@ export class GoalStore implements GoalStoreFace {
   /** Load another page of work already linked to the selected goal. */
   async loadMoreLinkedTasks(): Promise<void> {
     const goalId = this.state.selectedGoalId
+    const read = this.detailRequest
     const cursor = this.state.linkedTaskCursor
     if (goalId === null || cursor === undefined) return
     try {
       const result = await this.remote.taskQuery({ scope: 'goal', goalId, cursor })
-      if (this.disposed || this.state.selectedGoalId !== goalId) return
+      if (this.disposed || read !== this.detailRequest || this.state.selectedGoalId !== goalId) return
       if (!result.ok) {
         console.warn('[athena-client] goal taskQuery rejected', result.error.code)
         this.patch({ error: true })
@@ -197,7 +204,7 @@ export class GoalStore implements GoalStoreFace {
       }
       this.patch({ linkedTasks: this.mergeTasks(this.state.linkedTasks, result.value.items), linkedTaskCursor: result.value.nextCursor })
     } catch (error: unknown) {
-      if (this.disposed || this.state.selectedGoalId !== goalId) return
+      if (this.disposed || read !== this.detailRequest || this.state.selectedGoalId !== goalId) return
       console.warn('[athena-client] goal taskQuery failed', error)
       this.patch({ error: true })
     }
@@ -255,6 +262,41 @@ export class GoalStore implements GoalStoreFace {
       await this.refresh()
       return true
     })
+  }
+
+  /** A goal may disappear via another window while the confirmation is open. */
+  async deleteGoal(request: AthenaGoalDeleteRequest): Promise<boolean> {
+    if (request.goalId !== this.state.selectedGoalId) return false
+    let deleted = false
+    await this.mutate(async () => {
+      const result = await this.remote.goalDelete(request)
+      deleted = result.ok && result.value.goalId === request.goalId
+      if (deleted) {
+        ++this.listRequest
+        const goals = this.state.goals?.filter(g => g.goalId !== request.goalId) ?? []
+        if (this.state.selectedGoalId === request.goalId) {
+          ++this.taskRequestId
+          ++this.detailRequest
+          this.patch({ ...INITIAL_STATE, busy: true, goals, loading: true })
+        } else this.patch({ goals })
+      }
+      await this.refresh()
+      return deleted
+    })
+    return deleted
+  }
+
+  /** Leave detached work available in the global work list. */
+  async unlinkTask(request: AthenaGoalLinkTaskRequest): Promise<boolean> {
+    if (request.goalId !== this.state.selectedGoalId) return false
+    let unlinked = false
+    await this.mutate(async () => {
+      const result = await this.remote.goalUnlinkTask(request)
+      unlinked = result.ok
+      await this.refresh()
+      return unlinked
+    })
+    return unlinked
   }
 
   /** Start suggestion generation in the shared taskless goal context. */

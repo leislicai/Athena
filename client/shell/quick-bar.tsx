@@ -2,7 +2,7 @@
 
 import type { AthenaKey } from '../locales.ts'
 import { AppearanceToggle } from '../theme/toggle.tsx'
-import { BrandMark } from './brand.tsx'
+import { EditableAvatar, useIdentity } from './identity.tsx'
 import { StatusChip } from './status-chip.tsx'
 import { connectionIndicator, type ModelConnectionsState } from '../state/model-connections.ts'
 import css from './quick.module.css'
@@ -20,13 +20,14 @@ export interface QuickBarProps {
 
 /** Compact header for the quick presentation. */
 export function QuickBar({ t, models, onModelSettings, onExpand, onHide }: QuickBarProps) {
+  const identity = useIdentity()
   const indicator = connectionIndicator({ currentState: models.currentState, loading: models.status === 'loading' || models.status === 'idle' })
   return (
     <header className={css.bar}>
       <div className={css.barTop}>
         <div className={css.brand}>
-          <BrandMark />
-          <span>{t('brand.name')}</span>
+          <EditableAvatar t={t} />
+          <span>{identity.name}</span>
           <AppearanceToggle t={t} />
         </div>
         <div className={css.windowActions}>

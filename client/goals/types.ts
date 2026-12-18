@@ -5,6 +5,7 @@ import type {
   AthenaResourceLinkValue,
   AthenaGoalAcceptSuggestionRequest,
   AthenaGoalConfirmAchievedRequest,
+  AthenaGoalDeleteRequest,
   AthenaGoalCreateRequest,
   AthenaGoalLinkTaskRequest,
   AthenaGoalSuggestionGenerationValue,
@@ -38,6 +39,8 @@ export interface GoalsPageProps {
   readonly onSelectGoal: (goalId: string) => void
   readonly onCreateGoal: (request: AthenaGoalCreateRequest) => void
   readonly onUpdateGoal: (request: AthenaGoalUpdateRequest) => void
+  readonly onDeleteGoal: (request: AthenaGoalDeleteRequest) => Promise<boolean>
+  readonly onUnlinkTask: (request: AthenaGoalLinkTaskRequest) => Promise<boolean>
   readonly onLinkTask: (request: AthenaGoalLinkTaskRequest) => void
   readonly onLoadMoreLinkedTasks: () => void
   readonly onLoadMoreTaskChoices: () => void

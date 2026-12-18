@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { AthenaTaskSummary } from '@athena/contracts'
 import { type AthenaKey, zh } from '../../client/locales.ts'
-import { TodayPage } from '../../client/today/page.tsx'
-import { WorkListPage } from '../../client/work-list/page.tsx'
+import { WorkPage, type WorkPageProps } from '../../client/work-list/page.tsx'
+import { renderWorkspaceContent } from '../../client/shell/workspace-content.tsx'
 import { GoalsPage } from '../../client/goals/page.tsx'
 import { ActivityPage } from '../../client/activity/page.tsx'
 import { SkillsPage } from '../../client/settings/skills-page.tsx'
@@ -21,38 +21,163 @@ const task: AthenaTaskSummary = {
 }
 afterEach(cleanup)
 
-it('keeps the latest status once in Today and filters without opening work', () => {
-  const onOpen = vi.fn()
-  render(<TodayPage t={t} error={false} groups={{ needsYou: [task], active: [], needsMaterials: [], needsResume: [] }}
-    onOpen={onOpen} onRetry={vi.fn()} />)
+function renderWork(overrides: Partial<WorkPageProps> = {}) {
+  const props: WorkPageProps = {
+    t, initial: 'today', goals: [], onGoal: vi.fn(), error: false, groups: { needsYou: [task], active: [], needsMaterials: [], needsResume: [] },
+    onOpen: vi.fn(), onRetry: vi.fn(), onSetPinned: vi.fn(), read: vi.fn(async () => ({ items: [task] })), ...overrides,
+  }
+  return { ...render(<WorkPage {...props} />), props }
+}
+
+it('opens the pending queue first, independently toggles pinned and keeps the review action', () => {
+  const { props } = renderWork()
+  expect(screen.getByRole('button', { name: t('nav.today'), pressed: true })).toBeTruthy()
   expect(screen.getAllByText(task.nextText)).toHaveLength(1)
   expect(screen.queryByText(task.summaryText)).toBeNull()
+  expect(props.read).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: t('work.list.pinned') }))
   expect(screen.getByText(t('work.today.noMatch'))).toBeTruthy()
-  expect(onOpen).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: t('work.today.all') }))
+  expect(props.onOpen).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.clear') }))
   fireEvent.click(screen.getByRole('button', { name: t('work.primary.result') }))
-  expect(onOpen).toHaveBeenCalledWith(task.taskId)
+  expect(props.onOpen).toHaveBeenCalledWith(task.taskId)
 })
 
-it('keeps pin, scope and open as independent controls in the shared work row', () => {
-  const onSetPinned = vi.fn(), onOpen = vi.fn(), onScopeChange = vi.fn()
-  render(<WorkListPage t={t} scope="all" tasks={[task]} error={false} loading={false}
-    onOpen={onOpen} onSetPinned={onSetPinned} onScopeChange={onScopeChange} onLoadMore={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: t('work.list.pin'), pressed: false }))
-  expect(onSetPinned).toHaveBeenCalledWith(task.taskId, true)
-  fireEvent.click(screen.getByRole('tab', { name: t('work.list.pinned') }))
-  expect(onScopeChange).toHaveBeenCalledWith('pinned')
-  expect(onOpen).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: t('work.open') }))
-  expect(onOpen).toHaveBeenCalledExactlyOnceWith(task.taskId)
+it('opens pinned through the all view and keeps pin and detail independent', async () => {
+  const { props } = renderWork({ initial: 'pinned', read: vi.fn(async () => ({ items: [{ ...task, pinned: true }] })) })
+  await screen.findByText(task.title)
+  expect(props.read).toHaveBeenCalledWith(expect.objectContaining({ scope: 'pinned' }))
+  expect(screen.getByRole('button', { name: t('work.list.all'), pressed: true })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.unpin'), pressed: true }))
+  expect(props.onSetPinned).toHaveBeenCalledWith(task.taskId, false)
+  expect(props.onOpen).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: t('work.primary.result') }))
+  expect(props.onOpen).toHaveBeenCalledExactlyOnceWith(task.taskId)
+})
+
+it('retains search and relation across views and ignores an obsolete page', async () => {
+  let finish!: (result: { items: AthenaTaskSummary[] }) => void
+  const stale = new Promise<{ items: AthenaTaskSummary[] }>(resolve => { finish = resolve })
+  const read = vi.fn<WorkPageProps['read']>().mockReturnValueOnce(stale).mockResolvedValue({ items: [] })
+  renderWork({ read })
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '排版' } })
+  fireEvent.change(screen.getByLabelText(t('work.list.relation')), { target: { value: 'linked' } })
+  expect(screen.getByText(t('work.today.noMatch'))).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.all') }))
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.history') }))
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(expect.objectContaining({
+    scope: 'all', filters: { search: '排版', history: true, relation: 'linked' },
+  })))
+  finish({ items: [task] })
+  await screen.findByText(t('work.today.noMatch'))
+  expect(screen.queryByText(task.title)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.clear') }))
+  await screen.findByText(t('work.list.emptyHistory'))
+  fireEvent.click(screen.getByRole('button', { name: t('nav.today') }))
+  expect(screen.getByText(task.title)).toBeTruthy()
+})
+
+it('keeps the first history page on errors and retries the same cursor', async () => {
+  const read = vi.fn<WorkPageProps['read']>().mockResolvedValueOnce({ items: [task], nextCursor: 'second' })
+    .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [{ ...task, taskId: 'b', title: '第二项' }] })
+  renderWork({ read })
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.history') }))
+  fireEvent.click(await screen.findByRole('button', { name: t('work.list.more') }))
+  expect(await screen.findByRole('alert')).toBeTruthy()
+  expect(screen.getByText(task.title)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t('action.retry') }))
+  await screen.findByText('第二项')
+  expect(read.mock.calls[1]).toEqual(read.mock.calls[2])
+  expect(read.mock.calls[2]?.[0].cursor).toBe('second')
+})
+
+it('browses work in place without switching the current discussion or selecting its task', () => {
+  const openTask = vi.fn(), select = vi.fn(), setView = vi.fn()
+  const props = {
+    t, view: 'work', goalState: { goals: [] }, workEntry: { scope: 'today', request: 1 }, work: { openTask },
+    workState: { today: { needsYou: [task], active: [], needsMaterials: [], needsResume: [] }, todayError: false },
+    openTask: select, setView,
+  }
+  render(renderWorkspaceContent(props as unknown as Parameters<typeof renderWorkspaceContent>[0]))
+  fireEvent.click(screen.getByRole('button', { name: t('work.primary.result') }))
+  expect(openTask).toHaveBeenCalledExactlyOnceWith(task.taskId, false)
+  expect(select).not.toHaveBeenCalled()
+  expect(setView).not.toHaveBeenCalled()
+})
+
+it('retains loaded history depth on refresh, removing rows that no longer match', async () => {
+  const a = { ...task, status: 'confirmed' as const }
+  const b = { ...a, taskId: 'b', title: '第二项' }
+  const c = { ...a, taskId: 'c', title: '新记录' }
+  const read = vi.fn<WorkPageProps['read']>()
+    .mockResolvedValueOnce({ items: [a], nextCursor: 'old' }).mockResolvedValueOnce({ items: [b] })
+    .mockResolvedValueOnce({ items: [c], nextCursor: 'fresh' }).mockResolvedValueOnce({ items: [b] })
+  const { props, rerender } = renderWork({ read })
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.history') }))
+  fireEvent.click(await screen.findByRole('button', { name: t('work.list.more') }))
+  await screen.findByText(b.title)
+  rerender(<WorkPage {...props} groups={{ needsYou: [], active: [], needsMaterials: [], needsResume: [] }} />)
+  await screen.findByText(c.title)
+  expect(screen.queryByText(a.title)).toBeNull()
+  expect(screen.getByText(b.title)).toBeTruthy()
+  expect(read.mock.calls[3]?.[0].cursor).toBe('fresh')
+})
+
+it('opens the exact linked goal without invoking the work drawer and restores the same page on return', async () => {
+  const archived = { ...task, status: 'cancelled' as const, title: '排版记录' }
+  const read = vi.fn<WorkPageProps['read']>().mockResolvedValue({ items: [archived], nextCursor: 'more' })
+  const { props, rerender } = renderWork({
+    read, goals: [{ goalId: 'a', title: '春季影展' }, { goalId: 'b', title: '春季影展' }],
+  })
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '排版' } })
+  fireEvent.click(screen.getByRole('button', { name: t('work.list.history') }))
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(expect.objectContaining({
+    filters: { history: true, search: '排版' },
+  })))
+  read.mockResolvedValueOnce({ items: [{ ...archived, taskId: 'second', goalId: 'b', title: '排版第二页' }] })
+  fireEvent.click(await screen.findByRole('button', { name: t('work.list.more') }))
+  const link = await screen.findByRole('button', { name: '长期目标 · 春季影展' })
+  const list = screen.getByRole('region', { name: t('nav.work') })
+  list.scrollTop = 615
+  fireEvent.click(link)
+  expect(props.onGoal).toHaveBeenCalledExactlyOnceWith('b')
+  expect(props.onOpen).not.toHaveBeenCalled()
+  expect(props.onSetPinned).not.toHaveBeenCalled()
+  const calls = read.mock.calls.length
+  rerender(<WorkPage {...props} hidden />)
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  list.scrollTop = 0
+  rerender(<WorkPage {...props} />)
+  expect(screen.getByRole('button', { name: t('work.list.history'), pressed: true })).toBeTruthy()
+  expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('排版')
+  expect(list.scrollTop).toBe(615)
+  expect(document.activeElement).toBe(link)
+  expect(read.mock.calls).toHaveLength(calls)
+})
+
+it('updates goal links in place and removes a stale destination when the work becomes independent', () => {
+  const linked = { ...task, goalId: 'b' }
+  const groups = { active: [], needsYou: [linked], needsResume: [], needsMaterials: [] }
+  const { props, rerender } = renderWork({ groups, goals: null })
+  expect(within(screen.getByRole('article')).getByText(t('work.list.linked'))).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /长期目标/ })).toBeNull()
+  const ready = { ...props, goals: [{ goalId: 'b', title: '目标 B' }] }
+  rerender(<WorkPage {...ready} />)
+  fireEvent.click(screen.getByRole('button', { name: '长期目标 · 目标 B' }))
+  rerender(<WorkPage {...ready} hidden />)
+  rerender(<WorkPage {...props} groups={{ ...groups, needsYou: [task] }} goals={[]} />)
+  expect(screen.queryByRole('button', { name: /目标 B/ })).toBeNull()
+  expect(within(screen.getByRole('article')).getByText(t('work.list.independent'))).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: t('nav.today') }))
+  fireEvent.click(screen.getByRole('button', { name: t('work.primary.result') }))
+  expect(props.onOpen).toHaveBeenCalledWith(task.taskId)
 })
 
 it('keeps a single create entry on empty goals and restores focus on Escape', () => {
   const create = vi.fn(), noop = vi.fn()
   render(<GoalsPage t={t} goals={[]} selectedGoalId={null} linkedTasks={[]} taskChoices={[]} suggestions={[]}
     generations={[]} loading={false} busy={false} error={false} onSelectGoal={noop} onCreateGoal={create}
-    onUpdateGoal={noop} onLinkTask={noop} onLoadMoreLinkedTasks={noop} onLoadMoreTaskChoices={noop}
+    onUpdateGoal={noop} onDeleteGoal={async () => true} onUnlinkTask={async () => true} onLinkTask={noop} onLoadMoreLinkedTasks={noop} onLoadMoreTaskChoices={noop}
     onSuggest={noop} onAccept={noop} onConfirmAchieved={noop} onOpenTask={noop} onStartDraft={noop} onRetry={noop} />)
   const trigger = screen.getByRole('button', { name: t('goal.create') })
   trigger.focus()
@@ -67,16 +192,15 @@ it('keeps a single create entry on empty goals and restores focus on Escape', ()
   expect(create).not.toHaveBeenCalled()
 })
 
-it('separates the schedule shortcut from activity and keeps events grouped by work', () => {
-  const onOpenTask = vi.fn(), onSchedules = vi.fn()
+it('keeps the schedule shortcut out of activity and keeps events grouped by work', () => {
+  const onOpenTask = vi.fn()
   render(<ActivityPage t={t} tasks={[task]} loading={false} error={false} onLoadOlder={vi.fn()}
-    onOpenTask={onOpenTask} onSchedules={onSchedules} items={[
+    onOpenTask={onOpenTask} items={[
       { seq: 1, taskId: task.taskId, at, type: 'task.started', summary: '开始' },
       { seq: 2, taskId: task.taskId, at, type: 'task.awaiting_confirm', summary: '完成' },
     ]} />)
   expect(screen.getAllByRole('heading', { name: task.title })).toHaveLength(1)
-  fireEvent.click(screen.getByRole('button', { name: t('nav.schedules') }))
-  expect(onSchedules).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name: t('nav.schedules') })).toBeNull()
   expect(onOpenTask).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: t('work.open') }))
   expect(onOpenTask).toHaveBeenCalledWith(task.taskId)
@@ -89,12 +213,11 @@ it('distinguishes an incomplete directory with available skills from an empty fa
   const view = render(<SkillsPage t={t} store={store} state={state} />)
   expect(screen.getByRole('alert').textContent).toContain(t('capabilities.error'))
   view.rerender(<SkillsPage t={t} store={store} state={{ ...state, capabilities: { skills: [skill], tools: [] } }} />)
-  const instructions = await screen.findByRole('textbox', { name: t('capabilities.content') })
-  expect(instructions).toHaveProperty('value', '样式')
+  expect(await screen.findByText('样式')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(screen.getByRole('status').textContent).toContain(t('capabilities.skillsPartial'))
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '无匹配内容' } })
-  expect(screen.queryByRole('textbox', { name: t('capabilities.content') })).toBeNull()
+  expect(screen.queryByText('样式')).toBeNull()
   expect(screen.getByText(t('capabilities.chooseSkill'))).toBeTruthy()
   store.dispose()
 })

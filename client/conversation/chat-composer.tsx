@@ -7,8 +7,8 @@ import type { useTranscript } from './use-transcript.tsx'
 import type { useTurnCards } from './use-turn-cards.tsx'
 import type { useChatResources } from './use-chat-resources.tsx'
 
-type Inputs = { companion: ConversationPageProps['companion'] }
-  & Pick<ConversationPageProps, 't' | 'onRetry' | 'state' | 'conversation' | 'topicWorkId' | 'topicId' | 'onRequest' | 'focusTick' | 'blocked' | 'assistantChoice' | 'assistants' | 'onAssistantChoice'>
+type Inputs = { assistantTaskId: string | null; companion: ConversationPageProps['companion'] }
+  & Pick<ConversationPageProps, 't' | 'library' | 'onRetry' | 'state' | 'conversation' | 'topicWorkId' | 'topicId' | 'onRequest' | 'focusTick' | 'blocked' | 'assistantChoice' | 'assistants' | 'onAssistantChoice'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'above' | 'stick' | 'setAbove' | 'scroll'>
   & Pick<ReturnType<typeof useChatState>, 'memoryState' | 'libraryState' | 'setDraft' | 'draftFiles' | 'setDraftFiles'>
   & Pick<ReturnType<typeof useTranscript>, 'hasTranscript' | 'quote'>
@@ -18,7 +18,7 @@ type Inputs = { companion: ConversationPageProps['companion'] }
 /** chat composer. */
 export function renderChatComposer({
   above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
-  memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
+  assistantTaskId, library, memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
   onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
   onAssistantChoice
 }: Inputs) {
@@ -58,6 +58,9 @@ export function renderChatComposer({
           fileName: item.fileName, versionNumber: item.versionNumber,
           ...(item.ref.excerpt === undefined ? {} : { excerpt: item.ref.excerpt }),
         }))}
+        assistantTaskId={assistantTaskId}
+        library={library}
+        onAttach={item => setDraftFiles([...draftFiles.filter(file => file.ref.fileId !== item.ref.fileId), item])}
         onAddResources={openPicker}
         onRemoveResource={fileId => setDraftFiles(draftFiles.filter(item => item.ref.fileId !== fileId))}
         onClearResources={() => setDraftFiles([])}

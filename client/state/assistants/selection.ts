@@ -23,14 +23,14 @@ export async function loadTaskSelection(ctx: Access, taskId: string, options: { 
 }
 
 /** Set a task's next-execution choice with revision protection. */
-export async function setTaskSelection(ctx: Access, taskId: string, choice: AssistantChoice): Promise<boolean> {
+export async function setTaskSelection(ctx: Access, taskId: string, choice: AssistantChoice | null): Promise<boolean> {
   const current = await ctx.remote.taskAssistantSelectionGet({ taskId })
   if (!current.ok) { ctx.patch({ error: 'load' }); return false }
   const result = await ctx.mutate(() => ctx.remote.taskAssistantSelectionSet({
     taskId,
     expectedSelectionRevision: current.value.selectionRevision,
-    assistantId: choice.assistantId,
-    versionId: choice.versionId,
+    assistantId: choice?.assistantId ?? null,
+    versionId: choice?.versionId ?? null,
   }), 'changed')
   if (result === null) {
     await ctx.loadTaskSelection(taskId)

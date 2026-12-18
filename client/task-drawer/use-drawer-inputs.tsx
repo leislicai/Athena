@@ -1,6 +1,6 @@
+import { pickerFilesFor } from '../conversation/picker-files.ts'
 import { useEffect, useRef, useState } from 'react'
-import { type ResourcePickerFileView, type ResourcePickerScope, type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
-import { isLibraryVersionSelectable } from '../state/library.ts'
+import { type ResourcePickerScope, type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
 import { type TaskDrawerProps } from './drawer-types.tsx'
 import type { useDrawerState } from './use-drawer-state.tsx'
 
@@ -84,21 +84,7 @@ export function useDrawerInputs({
       ...(ref.location === undefined ? {} : { location: ref.location }) })))
   }, [libraryState.pendingInputs])
 
-  const pickerFiles: readonly ResourcePickerFileView[] = libraryState.files.map((file) => {
-    const versions = libraryState.versionsByFileId[file.fileId]
-    return {
-      fileId: file.fileId, fileName: file.name, displayPath: file.displayPath,
-      ...(file.sourcePath === undefined ? {} : { originPath: file.sourcePath }),
-      versions: versions === undefined
-        ? [{ versionId: file.currentVersionId, versionNumber: file.currentVersionNumber,
-          readable: file.kind === 'text' || file.supported === true }]
-        : versions.map(version => ({
-          versionId: version.versionId, versionNumber: version.versionNumber,
-          readable: isLibraryVersionSelectable(file, version),
-          ...(version.extractionId === undefined ? {} : { sourceExtractionId: version.extractionId }),
-        })),
-    }
-  })
+  const pickerFiles = pickerFilesFor(libraryState)
   return {
     setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
     setPickerSelection

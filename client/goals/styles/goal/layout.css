@@ -37,11 +37,11 @@
 .item[aria-current=true] { background: var(--athena-choice); color: var(--athena-choice-ink); }
 .item[aria-current=true] small { color: var(--accent); }
 .body { padding: 0 5px 36px 0; }
-.workspace { display: grid; grid-template-columns: minmax(0,1fr) clamp(258px,24cqi,435px); gap: 24px var(--gap); }
+.workspace { display: grid; grid-template-columns: minmax(0,1fr) clamp(274px,25cqi,435px); gap: 24px var(--gap); }
 .header { grid-column: 1 / -1; display: grid; gap: 6px; }
 .header h2 { font-size: clamp(21px,1.8cqi,30px); letter-spacing: -.02em; max-width: 100%; min-width: 0; flex: 0 1 auto; }
 .header > div:first-child { flex-wrap: nowrap; gap: 15px; }
-.header > div:first-child button { margin-inline-start: auto; flex:none; }
+.headerActions { margin-inline-start:auto; flex:none; display:flex; align-items:center; gap:6px; }
 .status { color: var(--athena-choice-ink); background:var(--athena-choice); font-size:13px; padding:3px 11px; border-radius:20px; flex:none; }
 .status[data-status=achieved] {
   color:color-mix(in srgb,#188462 70%,var(--athena-text));
@@ -60,7 +60,7 @@
   .page.page { grid-template-columns: 214px minmax(0,1fr); padding-inline: 14px; --gap: 18px; }
   .index h1 { font-size:19px; }
   .index > div:first-child button { padding-inline:9px; }
-  .workspace { grid-template-columns: minmax(0,1fr) 238px; }
+  .workspace { grid-template-columns: minmax(0,1fr) 258px; }
 }
 .switcher { display:none; }
 @container (max-width: 990px) {

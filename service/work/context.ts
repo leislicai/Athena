@@ -1,3 +1,4 @@
+import { relevantPreferences } from '../translation/preferences.ts'
 import { randomUUID } from 'node:crypto'
 import type { ModelSelection, PreStepDecision } from '@athena/platform/agent'
 import { BlockAssembler, createUserMessage, type GenerateOptions, type LlmRuntime, type UserMessage } from '@athena/platform/llm'
@@ -32,7 +33,8 @@ export class ContextRuntime {
   constructor(private readonly llm: LlmRuntime, private readonly store: WorkStore, private readonly goals: GoalStore,
     private readonly library: LibraryStore, private readonly memory: MemoryService,
     private readonly adoptAssistant?: (executionId: string, sessionId: string, taskId: string, requestId?: string) => AthenaExecutionAssistant | undefined,
-    private readonly assistantForRequest?: (sessionId: string, requestId: string) => AthenaAssistantRequestBindingSnapshot | undefined) {}
+    private readonly assistantForRequest?: (sessionId: string, requestId: string) => AthenaAssistantRequestBindingSnapshot | undefined,
+    private readonly scopedMemory = false) {}
 
   async createExecution(input: { taskId: string; sessionId: string; planId?: string | undefined; planVersion?: number | undefined; anchorUserSeq?: number | undefined; anchorTurnSeq?: number | undefined }, sourceRequestId?: string): Promise<ExecutionRow> {
     const task = this.store.task(input.taskId); if (!task) throw new Error('athena-context: unknown task')
@@ -89,7 +91,7 @@ export class ContextRuntime {
     const task = this.store.task(taskId); if (!task) throw new Error('athena-context: unknown task')
     const current = this.store.memorySelection(taskId)
     const available = this.memory.availableRows().filter(isPersonalDefault)
-    const effective = this.personalDefaults(task.session_id, current, available)
+    const effective = this.personalDefaults(task.session_id, current, available, '', task.title + ' ' + task.objective)
     return { taskId, detailRevision: task.detail_revision, selectionRevision: current.revision, mode: current.mode,
       memoryIds: current.memoryIds, excludedMemoryIds: current.excludedMemoryIds, effective, available }
   }
@@ -171,7 +173,9 @@ export class ContextRuntime {
       if (!captured) throw new Error('athena-context: task changed while capturing request context')
     }
     const baseline = binding.execution_id ? this.store.executionBaseline(binding.execution_id) : undefined
-    const memories = this.personalDefaults(session, memorySelection)
+    const latest = messagesWithoutPriorSnapshots[findLatestHuman(messagesWithoutPriorSnapshots)]
+    const memories = this.personalDefaults(session, memorySelection, undefined, latest ? messageText(latest) : '',
+      task ? task.title + ' ' + task.objective : '')
     const memoryText = formatPersonalDefaults(memories)
     const effective: AthenaContextEffectiveFacts = task && detail !== undefined ? effectiveFacts(task, detail, goal, summaryText) : { requirements: [] }
     const effectiveText = task ? `任务上下文（detail revision ${detailRevision}，summary source revision ${summarySourceRevision}）：\n${formatEffectiveFacts(effective)}` : ''
@@ -209,13 +213,12 @@ export class ContextRuntime {
     return { ...decision, messages }
   }
 
-  private personalDefaults(sessionId: string | undefined, selection?: ReturnType<WorkStore['memorySelection']>, available?: AthenaMemoryRow[]): AthenaMemoryRow[] {
-    if (selection?.mode === 'custom') {
-      return (available ?? this.memory.availableRows().filter(isPersonalDefault))
-        .filter(row => selection.memoryIds.includes(row.memoryId ?? ''))
-    }
-    return this.memory.contextRows(sessionId === undefined ? {} : { id: sessionId })
-      .filter(row => isPersonalDefault(row) && !(selection?.excludedMemoryIds.includes(row.memoryId ?? '') ?? false))
+  private personalDefaults(sessionId: string | undefined, selection?: ReturnType<WorkStore['memorySelection']>, available?: AthenaMemoryRow[], current = '', task = ''): AthenaMemoryRow[] {
+    const rows = selection?.mode === 'custom'
+      ? (available ?? this.memory.availableRows().filter(isPersonalDefault)).filter(row => selection.memoryIds.includes(row.memoryId ?? ''))
+      : this.memory.contextRows(sessionId === undefined ? {} : { id: sessionId })
+          .filter(row => isPersonalDefault(row) && !(selection?.excludedMemoryIds.includes(row.memoryId ?? '') ?? false))
+    return this.scopedMemory ? relevantPreferences(rows, current, task) : rows
   }
 
   requestSnapshots(requestId: string): AthenaContextRequestSnapshotValue {
@@ -314,10 +317,11 @@ function formatPersonalDefaults(rows: readonly AthenaMemoryRow[]): string {
   }
   return [
     heading,
-    '以下是用户已保存的做事方式。和当前工作有关时要照做：偏好决定回复或成果的样式，习惯决定先后步骤和方法。拟计划时写入相关步骤，执行时按步骤做，不要只说你会参考。',
-    '当前用户明确提出的本次要求优先；只使用与当前问题有关的条目，不要在回复里复述这整份清单。',
+    '按每条记忆原本的适用范围使用。日常对话沿用交流偏好。限定某种文档、方案或汇报的写法，只在撰写相应正文时使用，不把它的栏目套到讨论、追问或交付说明里。工作习惯在实际规划和执行对应任务时落实。',
+    '本次要求优先。只参考相关条目，直接体现即可。用户没有询问时不用复述记忆。记忆不构成操作授权。',
     section('preference', '成果与表达偏好：'),
     section('habit', '工作习惯：'),
+    '写作时如需区分事实、假设、决策，先逐项核对来源。用户描述仅作观察，转述观点保留直接引文。假设只写待检验的问题，不归给发言人。没拍板就标待定。',
   ].filter(Boolean).join('\n\n')
 }
 

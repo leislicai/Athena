@@ -7,12 +7,12 @@ import type { useMaterialPicker } from './use-material-picker.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'library'>
   & Pick<ReturnType<typeof useWorkspaceNavigation>, 'libraryState'>
-  & Pick<ReturnType<typeof useQuickDrafts>, 'quickPickerOpen' | 'quickPickerInputsTaskId' | 'quickPickerScope' | 'quickPickerSelection' | 'setQuickPickerScope' | 'setQuickPickerSelection' | 'setQuickPickerOpen'>
+  & Pick<ReturnType<typeof useQuickDrafts>, 'quickPickerOpen' | 'pickerGoalId' | 'quickPickerInputsTaskId' | 'quickPickerScope' | 'quickPickerSelection' | 'setQuickPickerScope' | 'setQuickPickerSelection' | 'setQuickPickerOpen'>
   & Pick<ReturnType<typeof useMaterialPicker>, 'quickPickerFiles' | 'confirmQuickPicker'>
 
 /** workspace picker. */
 export function renderWorkspacePicker({
-  quickPickerOpen, t, quickPickerInputsTaskId, quickPickerScope, libraryState, quickPickerFiles,
+  quickPickerOpen, t, pickerGoalId, quickPickerInputsTaskId, quickPickerScope, libraryState, quickPickerFiles,
   quickPickerSelection, setQuickPickerScope, library, setQuickPickerSelection, setQuickPickerOpen,
   confirmQuickPicker
 }: Inputs) {
@@ -20,12 +20,13 @@ export function renderWorkspacePicker({
     <ResourcePicker
       open={quickPickerOpen}
       libraryLabel={t('library.title')}
-      title={t(quickPickerInputsTaskId === null ? 'library.pickerTitle' : 'quick.supplement')}
+      title={t(pickerGoalId !== null ? 'library.toGoal' : quickPickerInputsTaskId === null ? 'library.toWork' : 'quick.supplement')}
       closeLabel={t('library.pickerClose')}
       confirmLabel={t('library.pickerConfirm')}
       searchLabel={t('library.pickerSearch')}
       emptyLabel={t('library.pickerEmpty')}
-      sourceErrorLabel={t('library.pickerSourceError')}
+      previewOnlyLabel={t('library.previewOnly')}
+      saveNotice={t('library.attachHint')} sourceErrorLabel={t('library.pickerSourceError')}
       versionLabel={t('library.version')}
       locationLabel={t('library.location')}
       originLabel={t('library.origin')}
@@ -33,7 +34,7 @@ export function renderWorkspacePicker({
       removeLabel={t('library.pickerRemove')}
       selectedLabel={t('library.pickerSelected')}
       loadMoreLabel={t('library.loadMore')}
-      scopes={[{ id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
+      scopes={[{ id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
       scope={quickPickerScope}
       roots={libraryState.roots.map(root => ({ rootId: root.rootId, name: root.displayName, displayPath: root.displayPath }))}
       {...libraryState.selectedRootId === null ? {} : { selectedRootId: libraryState.selectedRootId }}
@@ -48,10 +49,11 @@ export function renderWorkspacePicker({
       files={quickPickerFiles}
       selection={quickPickerSelection}
       onScopeChange={(scope) => {
-        if (scope !== 'folders' && scope !== 'recent') return
+        if (scope !== 'all' && scope !== 'folders' && scope !== 'recent') return
         setQuickPickerScope(scope)
-        if (scope === 'recent') void library.loadRecent()
-        else if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+        if (scope === 'all') void library.loadAll()
+        else if (scope === 'recent') void library.loadRecent()
+        else void library.openFolders()
       }}
       onRootChange={(rootId) => { void library.selectRoot(rootId) }}
       onRelationChange={() => undefined}

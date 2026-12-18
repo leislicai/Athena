@@ -196,3 +196,45 @@ it('shows a delivered side summary once at inbox insertion, before or after mode
   entries.push({ type: 'event', event: { type: 'user/message', seq: SessionSeq(7), time: 2, data: summary, surfaceOp: 'append' } })
   expect(messagesOf(entries)).toEqual(visible)
 })
+
+it('renders a proactive task reminder once on an empty main chat, including after admission', () => {
+  const reminder = createUserMessage({ content: [{ type: 'text', text: '定时任务「伸展」已执行完毕。' }],
+    source: { kind: 'plugin:athena-schedule-notice', deliveryId: 'one' } })
+  const entries: SessionEventLikeEntry[] = [
+    { type: 'event', event: { type: 'agent/inbox/spliced', seq: SessionSeq(2), time: 1,
+      data: { target: 'next-step', start: 0, inserted: [reminder] } } },
+  ]
+  const expected = [{ id: '2', role: 'assistant', text: '定时任务「伸展」已执行完毕。', settled: true, scheduleNotice: true, summaryFiles: [] }]
+  expect(messagesOf(entries)).toEqual(expected)
+  entries.push({ type: 'event', event: { type: 'user/message', seq: SessionSeq(5), time: 3, data: reminder, surfaceOp: 'append' } })
+  expect(messagesOf(entries)).toEqual(expected)
+})
+
+it('only attaches a successful schedule creation card to its own final answer', () => {
+  const item = {id:'schedule-1',title:'日报',timing:'daily',scheduledAt:'2026-12-17T10:00:00Z',destination:'main'}
+  const output = JSON.stringify({action:'create',items:[item]})
+  function render(name:string,isError:boolean) {
+    const events = [
+      {type:'turn/start',data:{}},
+      {type:'assistant/message',data:{message:{content:[{type:'tool-call',name,id:'call'}]}}},
+      {type:'tool/result',data:{message:{toolCallId:'call',isError,content:[{type:'text',text:output}]}}},
+      {type:'assistant/message',data:{message:{content:[{type:'text',text:'已设置'}]}}},
+    ]
+    return messagesOf(events.map((e,i)=>({type:'event',event:{...e,seq:i}})) as never)
+  }
+  expect(render('athena_schedule',false).at(-1)?.scheduleCards).toEqual([item])
+  expect(render('athena_schedule',true).at(-1)?.scheduleCards).toBeUndefined()
+  expect(render('other',false).at(-1)?.scheduleCards).toBeUndefined()
+})
+
+it('retains the full report and pinned file when a scheduled message enters model history',()=>{
+  const file={name:'日报.md',fileId:'f',versionId:'v1'}
+  const message=createUserMessage({content:[{type:'text',text:'## 日报\n\n合计 10 个'}],
+    source:{kind:'plugin:athena-schedule-notice',deliveryId:'abc',file}})
+  const rows=messagesOf([
+    {type:'event',event:{type:'agent/inbox/spliced',seq:SessionSeq(2),time:1,data:{target:'next-step',start:0,inserted:[message]}}},
+    {type:'event',event:{type:'user/message',seq:SessionSeq(3),time:2,data:message,surfaceOp:'append'}},
+  ])
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({role:'assistant',text:'## 日报\n\n合计 10 个',scheduleFile:file})
+})

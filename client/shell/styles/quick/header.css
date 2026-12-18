@@ -21,7 +21,9 @@
   justify-content: space-between;
 }
 
+.brand > span { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
 .brand {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -164,4 +166,3 @@
   cursor: pointer;
   font: inherit;
 }
-

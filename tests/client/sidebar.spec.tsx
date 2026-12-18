@@ -8,11 +8,11 @@ const title = '梧桐知识问答试点准备清单与验收安排'
 function sidebar(overrides: Partial<SidebarProps> = {}) {
   const noop = vi.fn()
   const props: SidebarProps = {
-    t: key => zh[key], view: 'conversation', onToday: noop, onConversation: noop,
+    t: key => zh[key], view: 'conversation', onConversation: noop,
     topics: [{ id: 'side:known', title }], messages: [], searchSessions: async () => [],
     selectedTopic: null, selectedTaskId: null, onTopic: noop, onSettings: noop,
     recent: [], pinned: [], onOpenTask: noop, onSetPinned: noop, onWorkList: noop,
-    onActivity: noop, onGoals: noop, onLibrary: noop, onNewWork: noop, ...overrides,
+    onSchedules: noop, onActivity: noop, onGoals: noop, onLibrary: noop, onNewWork: noop, ...overrides,
   }
   return <Sidebar {...props} />
 }
@@ -62,8 +62,12 @@ it('keeps the destination selected after the click hint expires and switches the
   act(() => { vi.advanceTimersByTime(1200) })
   expect(screen.queryByRole('tooltip')).toBeNull()
   expect(within(rail).getByRole('button', { current: 'page' })).toBe(goal)
+  const onSchedules = vi.fn()
+  rerender(sidebar({ view: 'goals', onSchedules }))
+  fireEvent.click(within(rail).getByRole('button', { name: zh['nav.schedules'] }))
+  expect(onSchedules).toHaveBeenCalledOnce()
   rerender(sidebar({ view: 'schedules' }))
-  expect(within(rail).getByRole('button', { current: 'page' }).getAttribute('aria-label')).toBe(zh['nav.activity'])
+  expect(within(rail).getByRole('button', { current: 'page' }).getAttribute('aria-label')).toBe(zh['nav.schedules'])
   expect(goal.hasAttribute('aria-current')).toBe(false)
 })
 
@@ -158,4 +162,21 @@ it('keeps archived side chats accessible and asks before removing a conversation
       else Reflect.deleteProperty(prototype, name)
     }
   }
+})
+
+it('has a single work destination that opens today while the recent menu deep-links to all', () => {
+  const onWorkList = vi.fn()
+  const { rerender } = render(sidebar({ onWorkList }))
+  const rail = within(screen.getByRole('navigation'))
+  expect(rail.queryByRole('button', { name: zh['nav.today'] })).toBeNull()
+  expect(rail.queryByRole('button', { name: zh['work.list.all'] })).toBeNull()
+  const work = rail.getByRole('button', { name: zh['nav.work'] })
+  fireEvent.click(work)
+  expect(onWorkList).toHaveBeenLastCalledWith('today')
+  rerender(sidebar({ view: 'work', onWorkList }))
+  expect(rail.getByRole('button', { current: 'page' })).toBe(work)
+  rerender(sidebar({ onWorkList }))
+  fireEvent.click(screen.getByRole('button', { name: zh['work.sidebar.recent'] }))
+  fireEvent.click(screen.getByRole('button', { name: zh['work.list.all'] }))
+  expect(onWorkList).toHaveBeenLastCalledWith('all')
 })

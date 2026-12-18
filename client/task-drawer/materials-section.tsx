@@ -73,7 +73,7 @@ export function renderMaterialsSection({
               || libraryState.selectionRevision === null}
             onClick={() => {
               setPickerScope('folders')
-              if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+              void library.openFolders()
               setPickerOpen(true)
             }}>{t('library.pickerTitle')}</button>
           {libraryState.pendingInputs.length === 0 ? null : <ul className={css.plainList}>

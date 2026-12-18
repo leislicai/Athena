@@ -277,7 +277,7 @@ export class AssistantStore {
   }
 
   /** Set a task's next-execution choice with revision protection. */
-  setTaskSelection(taskId: string, choice: AssistantChoice): Promise<boolean> {
+  setTaskSelection(taskId: string, choice: AssistantChoice | null): Promise<boolean> {
     return selection.setTaskSelection(this.access, taskId, choice)
   }
 

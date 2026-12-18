@@ -5,6 +5,7 @@ import { type AthenaKey, zh } from '../../client/locales.ts'
 import { applyAppearance, saveAppearance, savedAppearance } from '../../client/theme/appearance.ts'
 import { Composer } from '../../client/conversation/composer.tsx'
 import { WorkReceipt } from '../../client/conversation/work-receipt.tsx'
+import { renderTurnRow } from '../../client/conversation/turn-row.tsx'
 import { ArtifactCard, type ArtifactCardProps } from '../../client/library/artifact-card.tsx'
 import { ChatActivity } from '../../client/shell/chat-activity.tsx'
 
@@ -66,6 +67,29 @@ it('removes the receipt shortcut when leaving the chat', () => {
   expect(buttons.get('e1')).toBe(screen.getByRole('button', { name: zh['reply.record.show'] }))
   view.unmount()
   expect(buttons.size).toBe(0)
+})
+
+it('keeps a multiline message visible when a completed file has a separate activity summary', () => {
+  const body = ['BODY-A', 'BODY-B'].join('\n\n')
+  const artifact: ArtifactCardProps['artifact'] = { artifactId: 'a', kind: 'deliverable', fileId: 'f', versionId: 'v', versionNumber: 1,
+    mimeType: 'text/markdown', sha256: '0'.repeat(64), description: '',
+    name: 'test.md', taskId: 'task', executionId: 'exec', createdAt: '2026-12-17T12:00:00Z' }
+  const report = { summary: 'ACTIVITY' }
+  const detail = { plans: [], results: [{ messageId: '5', executionId: 'exec', accepted: true, report }],
+    executions: [{ executionId: 'exec', startedAt: artifact.createdAt, endedAt: artifact.createdAt, report }] }
+  const props = {
+    t, state: { messages: [{ id: '5', role: 'assistant', turnSeq: 1, text: body }] },
+    workState: { messageArtifacts: { 5: [artifact] }, artifactVersionsById: {} },
+    cards: { bindings: new Map(), tasks: new Map(), plans: new Map(), results: new Map() },
+    details: new Map([['task', detail]]), attachmentOwners: new Map([['task:f:v', '5']]),
+    resultsFor: () => [], finalReplies: new Set(['5']), requestIds: new Map([[1, 'req']]), reactions: {},
+    work: { confirmResult: vi.fn(), readRequestContext: vi.fn() },
+  }
+  const view = render(renderTurnRow(props as unknown as Parameters<typeof renderTurnRow>[0]))
+  expect(screen.getByText('BODY-A').closest('details')).toBeNull()
+  expect(screen.getByText('BODY-B').closest('details')).toBeNull()
+  expect(view.container.textContent).not.toContain(report.summary)
+  expect(screen.getByRole('button', { name: zh['reply.record.show'] })).toBeTruthy()
 })
 
 it('previews table cells from the pinned file and drops stale text when the version changes', async () => {

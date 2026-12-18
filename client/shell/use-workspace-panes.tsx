@@ -9,19 +9,19 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'work' | 'goals' | 'library' | 'memory' | 'assistants' | 'shortcut' | 'panel'>
-  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'topic' | 'state' | 'positions' | 'receiptButtons' | 'attach' | 'topicWorkId' | 'projected' | 'assistantState' | 'focusTick' | 'quickVisible' | 'panelState' | 'shortcutState' | 'workState' | 'shortcutRecords' | 'mode' | 'closeQuick' | 'sideIdFor'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'topic' | 'state' | 'positions' | 'receiptButtons' | 'attach' | 'topicWorkId' | 'projected' | 'assistantState' | 'focusTick' | 'quickVisible' | 'panelState' | 'shortcutState' | 'workState' | 'shortcutRecords' | 'mode' | 'closeQuick' | 'sideIdFor' | 'goalState'>
   & Pick<ReturnType<typeof useQuickDrafts>, 'quickDrafts'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'continueArtifactWork' | 'openTask'>
   & Pick<ReturnType<typeof useMaterialPicker>, 'patchQuickDraft' | 'openQuickPicker' | 'readQuickDetail' | 'readQuickPlan' | 'openQuickMaterials'>
-  & Pick<ReturnType<typeof useLibraryNavigation>, 'startNewWorkFromArtifact' | 'showActivity' | 'showWorkList'>
+  & Pick<ReturnType<typeof useLibraryNavigation>, 'startNewWorkFromArtifact' | 'showActivity' | 'showWorkList' | 'showLinkedGoal'>
   & Pick<ReturnType<typeof useSplitView>, 'activityTasks' | 'pending' | 'setSplitWidth'>
 
 /** use workspace panes. */
 export function useWorkspacePanes({
-  topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
+  view, topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
   goals, library, memory, assistantState, assistants, focusTick, startNewWorkFromArtifact,
   continueArtifactWork, quickVisible, panelState, shortcutState, shortcut, workState,
-  shortcutRecords, activityTasks, mode, closeQuick, openTask, panel, showActivity, showWorkList,
+  shortcutRecords, activityTasks, mode, closeQuick, openTask, panel, showActivity, showWorkList, goalState, showLinkedGoal,
   pending, quickDrafts, patchQuickDraft, openQuickPicker, readQuickDetail, readQuickPlan,
   openQuickMaterials, sideIdFor, setSplitWidth
 }: Inputs) {
@@ -50,6 +50,12 @@ export function useWorkspacePanes({
       onContinueArtifactWork={continueArtifactWork}
     />
   )
+  const expandTask = (id: string, select = true) => {
+    if (mode === 'workspace' && (!select || view === 'work' || view === 'goals')) {
+      closeQuick()
+      void work.openTask(id, false)
+    } else openTask(id, select)
+  }
   const quickPanel = quickVisible ? <QuickPanel
     key={panelState.focusToken}
     t={t}
@@ -58,18 +64,23 @@ export function useWorkspacePanes({
     work={{ ...workState, index: shortcutRecords.index }}
     feed={{
       items: workState.activities ?? [], tasks: activityTasks, loading: workState.activityLoading,
-      error: workState.error === 'load' && workState.activities === null,
+      error: workState.activityError === 'latest' && workState.activities === null,
       onRetry: () => { void work.loadActivity() },
+      readResults: work.readResults,
+      onResultsSeen: work.resultsSeen,
+      goals: goalState.goals,
+      onOpenGoal: id => { panel.setMode('workspace'); showLinkedGoal(id) },
       onOpenTask: (id, executionId) => {
-        const button = mode === 'workspace' && executionId && receiptButtons.current.get(executionId)
+        const button = mode === 'workspace' && view === 'conversation' && executionId && receiptButtons.current.get(executionId)
         if (button) { closeQuick(); button.click() }
-        else openTask(id, false)
+        else expandTask(id, false)
       },
       onActivity: () => { panel.setMode('workspace'); showActivity() },
       onAllWork: () => { panel.setMode('workspace'); showWorkList('all') },
     }}
     pending={pending}
     assistants={assistantState.assistants}
+    library={library}
     drafts={quickDrafts}
     onDraftChange={patchQuickDraft}
     onAddResources={openQuickPicker}
@@ -90,7 +101,7 @@ export function useWorkspacePanes({
       return shortcut.chat.whenReady()
     }}
     onRefresh={() => { void work.refresh() }}
-    onOpenInWorkspace={openTask}
+    onOpenInWorkspace={expandTask}
     onOpenFile={(fileId, versionId, extractionId) => { void library.openFile(fileId, versionId, extractionId) }}
   /> : null
   const resize = (width: number) => setSplitWidth(Math.min(58, Math.max(34, Math.round(width))))

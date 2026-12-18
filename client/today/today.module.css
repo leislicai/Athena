@@ -1,8 +1,6 @@
-.group { margin-top: 30px; }
-.group h2 { font-size: 14px; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.group + .group { margin-top: 26px; }
+.group h2 { font-size: 16px; display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .group h2 span { font-size: 13px; color: var(--athena-muted); font-weight: 400; }
-.quiet { color: var(--athena-muted); font-size: 13px; padding-block: 8px; }
-.list { margin-top: 16px; }
 .card {
   position: relative;
   display: grid;
@@ -14,6 +12,15 @@
   border-radius: var(--athena-radius-lg);
   --status: var(--athena-muted);
 }
+.card + .card::before {
+  content: '';
+  position: absolute;
+  inset: 0 12px auto 68px;
+  height: 1px;
+  background: color-mix(in srgb, var(--athena-chat-line) 65%, transparent);
+}
+.card:is(:hover, :focus-within)::before, .card:is(:hover, :focus-within) + .card::before { visibility: hidden; }
+.card[data-state=awaiting_start] { --status: var(--athena-marker); }
 .card[data-state=confirmed] { --status: var(--athena-success); }
 .card:is([data-state=running], [data-state=planning]) { --status: var(--athena-marker); }
 .card:is([data-state=awaiting_confirm], [data-state=plan_pending], [data-state=paused]) { --status: var(--athena-warning); }
@@ -31,7 +38,6 @@
 .card:hover .glyph { background: var(--athena-panel); }
 .copy { display: grid; gap: 4px; }
 .copy h3 { font-size: 16px; }
-.copy h3 svg { margin-inline-start: 6px; color: var(--athena-choice-ink); }
 .copy p {
   color: var(--athena-text-secondary);
   font-size: 14px;
@@ -40,13 +46,19 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
-.meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--athena-muted); font-size: 12px; }
-.meta > span:first-child { color: var(--athena-text-secondary); }
+.meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 14px; color: var(--athena-text-secondary); font-size: 13px; }
+.meta > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--athena-radius-pill);
+  padding: 2px 8px;
+  background: color-mix(in srgb, var(--status) 11%, transparent);
+  color: color-mix(in srgb, var(--status) 65%, var(--athena-text));
+}
 .meta > span:first-child::before {
   content: '';
   display: inline-block;
   margin-right: 6px;
-  vertical-align: 2px;
   border-radius: 50%;
   width: 6px;
   height: 6px;
@@ -63,3 +75,19 @@
   .glyph { width: 36px; height: 36px; }
   .copy h3 { font-size: 15px; }
 }
+.goal {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: min(100%, 34ch);
+  padding: 2px 5px;
+  margin-inline: -5px;
+  background: transparent;
+  color: var(--athena-choice-ink);
+  border-radius: var(--athena-radius-md);
+}
+.goal span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal:enabled:hover { background: var(--athena-choice); }
+.copy, .meta { min-width: 0; }

@@ -1,0 +1,63 @@
+.workCard {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:5px;
+  padding:12px 14px 13px;
+  border:1px solid var(--line);
+  border-radius:16px;
+  background:var(--athena-panel);
+}
+.workCard:focus-within,.workCard:hover { border-color:color-mix(in srgb,var(--accent) 30%,var(--line)); }
+.workTop,.workFoot { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.workTop { min-height:28px; margin-block-end:1px; }
+.workStatus {
+  --tone:#57748c;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  border-radius:20px;
+  padding:3px 9px;
+  font-size:12px;
+  line-height:17px;
+  font-weight:500;
+  color:color-mix(in srgb,var(--tone) 66%,var(--athena-text));
+  background:color-mix(in srgb,var(--tone) 12%,transparent);
+}
+.workStatus::before { content:''; width:6px; height:6px; background:currentColor; border-radius:50%; flex:none; }
+.workStatus[data-status=awaiting_start] { --tone:#7756b6; }
+.workStatus:is([data-status=plan_pending],[data-status=awaiting_confirm]) { --tone:#2870c5; }
+.workStatus:is([data-status=blocked],[data-status=paused],[data-status=interrupted]) { --tone:#c27721; }
+.workStatus[data-status=confirmed] { --tone:#138762; }
+.workStatus[data-status=cancelled] { --tone:var(--athena-muted); }
+button.more { display:grid; place-items:center; flex:none; width:29px; height:29px; padding:0; color:var(--ink); background:transparent; }
+button.more[aria-expanded=true] { background:var(--soft); }
+.headerActions .more { width:34px; height:34px; background:var(--soft); }
+.workCard .workTitle,.workSubtitle {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  text-align:start;
+}
+.workCard .workTitle { font-size:15px; line-height:1.45; font-weight:550; background:none; padding:0; border-radius:4px; }
+.workCard .workTitle:hover:enabled { background:none; color:var(--accent); }
+.workSubtitle { font-size:13px; color:var(--ink); line-height:1.5; }
+.workFoot { margin-top:7px; font-size:12px; color:var(--ink); flex-wrap:wrap; }
+.workFoot button {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin-inline-start:auto;
+  padding:5px 10px;
+  background:color-mix(in srgb,var(--accent) 9%,transparent);
+  color:var(--accent);
+  font-size:13px;
+  line-height:18px;
+}
+.workFoot button:hover:enabled { background:var(--athena-choice); }
+.menu[role=menu] { background:var(--athena-panel); border-radius:14px; box-shadow:var(--athena-shadow-popover); }
+.confirmDialog.confirmDialog { width:min(420px,100%); display:grid; gap:16px; overflow-wrap:anywhere; }
+.confirmDialog p { margin:6px 0 0; color:var(--athena-text-secondary); line-height:1.65; }
+.confirmDialog .danger { background:var(--athena-danger); color:white; }
+.confirmDialog .danger:enabled:hover { background:color-mix(in srgb,var(--athena-danger) 86%,black); }

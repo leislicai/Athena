@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, existsSync } from 'node:fs';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { createMemoryService } from './service.js';
 import { registerAthenaMemoryPolicy, registerAthenaMemoryTools } from './tools.js';
@@ -72,7 +72,11 @@ export function apply(ctx, config = {}) {
     markContextRows(session, ids) { if (ids.length > 0) markInjected(memoryWorkspace, session.id, ids, config.projectDir ?? '.dsh-meow'); },
     context: session => buildInjection(getDb(memoryWorkspace), memoryWorkspace, session.id),
   };
+  const personal = process.env.ATHENA_PERSONAL_HOME === home && !config.databasePath;
+  const missingEngine = !existsSync(memoryDbPath(memoryWorkspace));
+  if (personal) getDb(memoryWorkspace);
   const service = createMemoryService({ backend,
+    jsonPath: personal ? join(memoryWorkspace, 'memories.json') : undefined, missingEngine,
     memoryDatabasePath: memoryDbPath(memoryWorkspace),
     databasePath: config.databasePath ?? join(home, 'storages', 'athena-memory.sqlite'),
   });

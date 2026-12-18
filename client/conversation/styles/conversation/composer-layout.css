@@ -25,31 +25,37 @@
 .composer[data-compact=false] .composerTool { color: var(--athena-text); padding: 0 6px; }
 .plus { display: grid; place-items: center; width: 32px; height: 32px; background: none; border-radius: 50%; border: 0; color: var(--athena-text); cursor: pointer; }
 .plus:hover, .plus[aria-expanded=true] { background: var(--athena-chat-hover); }
-.composer[data-compact=false] .composerTools[data-open=true] {
-  position: absolute;
-  z-index: 5;
-  left: -8px;
-  bottom: calc(100% + 16px);
-  display: grid;
-  gap: 6px;
-  width: min(224px,60vw);
-  padding: 8px;
-  background: var(--athena-panel);
-  color: var(--athena-text);
-  box-shadow: var(--athena-shadow-popover);
-  border: 1px solid var(--athena-chat-line);
-  border-radius: 18px;
+.composer { position:relative }
+.composer .toolSlot {display:flex;position:static}
+.pickMenu[hidden] {display:none}
+.pickMenu {
+  position:absolute;z-index:8;bottom:calc(100% + 8px);left:5px;
+  box-sizing:border-box;width:min(310px,calc(100% - 10px));max-height:min(360px,46vh);
+  overflow:auto;overscroll-behavior:contain;padding:6px;border-radius:19px;
+  background:var(--athena-panel);border:1px solid var(--athena-chat-line);
+  box-shadow:var(--athena-shadow-popover);color:var(--athena-text)
 }
-.composer[data-compact=false] .composerTools[data-open=false]:not([data-selected=true]),
-.composer[data-compact=false] .composerTools[data-open=false] > button { display: none; }
-.composer[data-compact=false] .composerTools[data-open=false][data-selected=true] .assistantControl { max-width: min(124px,22vw); }
-.composer[data-compact=false] .toolSlot { display: flex; }
-.composer[data-compact=false] .assistantChoice { font-size: 14px; }
-.composer[data-compact=false] .assistantControl > svg { width: 13px; }
-.composer[data-compact=false] .attachLabel { display: inline; font-size: 14px; }
-.composer[data-compact=true] .assistantControl[data-default=true] { width: 29px; }
-.composer[data-compact=true] .assistantControl[data-default=true] .assistantChoice { color: transparent; padding: 0; }
-.assistantChoice option { color: var(--athena-text); }
+.pickMenu button {
+  display:flex;align-items:center;gap:12px;width:100%;text-align:left;
+  padding:10px 12px;min-height:41px;box-sizing:border-box;background:none;
+  color:inherit;border:0;border-radius:12px;cursor:pointer;font:inherit;font-size:14px
+}
+.pickMenu button:enabled:hover,.pickMenu button[aria-selected=true] {background:var(--athena-chat-hover)}
+.pickMenu button:disabled,.plus:disabled {opacity:.5;cursor:default}
+.pickMenu button span,.assistantTag span {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pickMenu button svg:last-child {width:14px;color:var(--athena-muted)}
+.pickTitle,.recentTitle,.pickMenu small {display:block;font-size:12px;color:var(--athena-text-secondary)}
+.pickTitle,.recentTitle {padding:8px 12px 4px}
+.recentTitle {margin:4px 7px 0;padding:10px 5px 3px;border-top:1px solid var(--athena-chat-line)}
+.assistantTag {display:flex;align-items:center;gap:6px;max-width:100%;border-radius:13px;
+  background:var(--athena-choice);color:var(--athena-choice-ink);font-size:13px;padding:4px 6px 4px 10px;box-sizing:border-box}
+.assistantTag button {cursor:pointer;display:grid;place-items:center;padding:3px;color:inherit;border:0;background:none;border-radius:50%}
+.assistantTag button:hover {background:var(--athena-chat-hover)}
+.assistantTag small {font-size:11px;opacity:.82}
+.composer .assistantTag .composerIcon {width:15px;height:15px}
+.composer .resourceDraft strong {font-size:13px;font-weight:450}
+.composer .resourceDraft {background:none;border-color:var(--athena-chat-line);border-radius:12px;padding:6px 5px 6px 10px}
+.composer .resourceDraft > .composerIcon {color:var(--athena-choice-ink)}
 .page { container-type: inline-size; }
 @container (max-width: 740px) {
   .scroll { padding: 12px 16px 14px; scroll-padding-block: 12px; }

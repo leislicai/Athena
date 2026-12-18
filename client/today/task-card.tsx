@@ -2,27 +2,36 @@
 import type { AthenaTaskSummary as TaskSummary } from '@athena/contracts'
 import {
   IconChecklistOutlineRegular, IconCheckCircleOutlineRegular, IconClockOutlineRegular,
-  IconPinFillRegular, IconPinOutlineRegular, Tooltip,
+  IconGoalOutlineRegular, IconPinFillRegular, IconPinOutlineRegular, Tooltip,
 } from '@athena/platform/client-ui-primitives'
 import type { AthenaKey } from '../locales.ts'
-import { summaryStatusLabelKey, workPresentation } from '../state/work-status.ts'
+import { workPresentation } from '../state/work-status.ts'
 import ui from '../theme/page.module.css'
 import css from './today.module.css'
 
-/** Work list supplies pin controls. Today shows the current pin and next action. */
+export interface WorkGoalLinks {
+  readonly titles: ReadonlyMap<string, string>
+  readonly open: (goalId: string, node: HTMLButtonElement) => void
+}
+
+/** Work summary and independent pin / detail actions. */
 export interface TaskCardProps {
   readonly t: (key: AthenaKey) => string
+  readonly links: WorkGoalLinks
   readonly task: TaskSummary
   readonly onOpen: (taskId: string) => void
-  readonly onSetPinned?: (taskId: string, pinned: boolean) => void
+  readonly onSetPinned: (taskId: string, pinned: boolean) => void
 }
 
 /** @param props - Latest work projection and supported actions. @returns One work row. */
-export function TaskCard({ t, task, onOpen, onSetPinned }: TaskCardProps) {
+export function TaskCard({ t, links, task, onOpen, onSetPinned }: TaskCardProps) {
+  const goalId = task.goalId
+  const goalTitle = goalId && links.titles.get(goalId)
   const presentation = workPresentation(task)
   const status = t(presentation.status)
-  const action = t(onSetPinned ? 'work.open' : presentation.action)
-  const next = task.nextText.trim()
+  const action = t(presentation.action)
+  const closed = task.status === 'confirmed' || task.status === 'cancelled'
+  const next = closed || (task.status === 'running' && !task.stepCounts.total) ? '' : task.nextText.trim()
   const { done, total } = task.stepCounts
   const pinLabel = t(task.pinned ? 'work.list.unpin' : 'work.list.pin')
   const Glyph = task.status === 'confirmed' ? IconCheckCircleOutlineRegular
@@ -32,21 +41,25 @@ export function TaskCard({ t, task, onOpen, onSetPinned }: TaskCardProps) {
     <article className={css.card} data-state={task.status}>
       <span className={css.glyph}><Glyph size={21} /></span>
       <div className={css.copy}>
-        <h3>{task.title}{task.pinned && !onSetPinned && <Pin size={14} />}</h3>
-        {next && ![task.title, status, action, t(presentation.action)].includes(next) && <p>{next}</p>}
+        <h3>{task.title}</h3>
+        {next && ![task.title, status, action].includes(next) && <p>{next}</p>}
         {presentation.summary && presentation.summary !== task.title && <p>{presentation.summary}</p>}
         <div className={css.meta}>
           <span>{status}</span>
+          {goalTitle && goalId ? <button type="button" className={css.goal} title={goalTitle}
+            aria-label={t('nav.goals') + ' · ' + goalTitle} onClick={event => links.open(goalId, event.currentTarget)}>
+            <IconGoalOutlineRegular size={14} /><span>{goalTitle}</span>
+          </button> : <span>{t(goalId ? 'work.list.linked' : 'work.list.independent')}</span>}
           {total > 0 && <span>{t('work.steps')} {done}/{total}</span>}
           {task.resultCount > 0 && <span>{t('work.results')} {task.resultCount}</span>}
-          {onSetPinned && task.summaryStatus !== 'current' && <span>{t(summaryStatusLabelKey(task.summaryStatus))}</span>}
+          {closed && <time dateTime={task.lastActivityAt}>{new Date(task.lastActivityAt).toLocaleDateString()}</time>}
         </div>
       </div>
       <div className={ui.actions}>
-        {onSetPinned && <Tooltip portal label={pinLabel} side="top">
+        <Tooltip portal label={pinLabel} side="top">
           <button type="button" className={css.pin} aria-label={pinLabel} aria-pressed={task.pinned}
             onClick={() => onSetPinned(task.taskId, !task.pinned)}><Pin size={17} /></button>
-        </Tooltip>}
+        </Tooltip>
         <button type="button" className={css.open} onClick={() => onOpen(task.taskId)}>{action}</button>
       </div>
     </article>

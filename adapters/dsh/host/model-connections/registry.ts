@@ -43,7 +43,7 @@ export class ModelConnectionRegistry {
     const generation = this.generations.get(provider) ?? 0
     this.generations.set(provider, generation)
     const task = Promise.resolve().then(run).then((result) => {
-      if (generation !== this.generations.get(provider)) return
+      if (generation !== this.generations.get(provider) || this.pending.get(provider) !== task) return
       this.publish(provider, {
         state: result.ok ? 'available' : 'failed', ...result.ok ? {} : { reason: result.reason },
         checkedAt: new Date().toISOString(), via: 'check',
@@ -66,8 +66,10 @@ export class ModelConnectionRegistry {
     if (route === undefined || route.generation !== (this.generations.get(route.provider) ?? 0)) return
     const failure = reason.kind === 'error' ? connectionReason(reason.error.code) : undefined
     if (reason.kind !== 'completed' && !(reason.kind === 'error'
-      && ((failure !== undefined && ['missing-key', 'invalid-key', 'quota', 'unreachable'].includes(failure))
+      && ((failure !== undefined && ['missing-key', 'invalid-key', 'quota', 'unreachable', 'not-found'].includes(failure))
         || reason.error.code === 'NO_ADAPTER'))) return
+    // A probe started before this turn completed must not overwrite its outcome.
+    this.pending.delete(route.provider)
     this.publish(route.provider, {
       state: reason.kind === 'completed' ? 'available' : 'failed',
       ...failure === undefined ? {} : { reason: failure }, checkedAt: new Date().toISOString(), via: 'request',

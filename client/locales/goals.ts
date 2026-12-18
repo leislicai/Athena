@@ -1,5 +1,18 @@
 /** 简体中文 */
 export const zh = {
+  'goal.more': '更多目标操作',
+  'goal.workMore': '更多工作操作',
+  'goal.delete': '删除目标',
+  'goal.deleteAsk': '删除这个长期目标？',
+  'goal.deleteHint': '目标、分析和建议将被删除。关联的 {count} 项工作会保留，原有进度、对话、成果和资料不受影响。',
+  'goal.deleteEmpty': '目标、分析和建议将被删除。原始资料会保留。',
+  'goal.deleteWait': '正在分析目标，完成后可删除。',
+  'goal.unlink': '解除关联',
+  'goal.unlinkAsk': '解除这项工作与目标的关联？',
+  'goal.unlinkHint': '工作会保留在「全部工作」中，进度和成果不变。之后可重新关联到目标。',
+  'goal.removeError': '操作未完成，请关闭后刷新目标再试。',
+  'goal.steps': '步骤',
+  'goal.plan': '工作计划',
   'goal.switch': '切换目标',
   'goal.search': '搜索目标',
   'goal.noMatch': '没有匹配的目标',
@@ -137,6 +150,19 @@ export const zh = {
 
 /** English */
 export const en = {
+  'goal.more': 'More goal options',
+  'goal.workMore': 'More work options',
+  'goal.delete': 'Delete goal',
+  'goal.deleteAsk': 'Delete this long-term goal?',
+  'goal.deleteHint': 'The goal, analysis and suggestions will be deleted. All {count} linked work items will keep their progress, conversations, results and files.',
+  'goal.deleteEmpty': 'The goal, analysis and suggestions will be deleted. Source files will be kept.',
+  'goal.deleteWait': 'Wait until the analysis finishes to delete this goal.',
+  'goal.unlink': 'Unlink work',
+  'goal.unlinkAsk': 'Unlink this work from the goal?',
+  'goal.unlinkHint': 'The item will stay in All work with its progress and results. You can link it to a goal again later.',
+  'goal.removeError': 'Could not finish. Close this dialog and refresh the goal before retrying.',
+  'goal.steps': 'Steps',
+  'goal.plan': 'Work plan',
   'goal.switch': 'Switch goal',
   'goal.search': 'Search goals',
   'goal.noMatch': 'No matching goals',

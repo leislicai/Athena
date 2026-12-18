@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { type LibraryViewMode } from '../library/page.tsx'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
@@ -9,34 +9,56 @@ type Inputs = Pick<AthenaRootProps, 'work' | 'goals' | 'library' | 'memory' | 'c
 /** use library navigation. */
 export function useLibraryNavigation({
   navigate, work, goals, libraryMode, library, setView, memory, libraryRelationRequestId,
-  setLibraryMode, setLibraryRelationId, setLibraryLinkedFiles, setLibraryLinksCursor, libraryState,
+  setLibraryMode, setLibraryRelationId, setLibraryLinkedFiles, setLibraryLinksCursor,
   view, goalState, libraryRelationId, workState, chooseTopic, sideIdFor, conversation, t,
   setFocusTick, panel
 }: Inputs) {
-  const showWorkList = useCallback((scope: 'all' | 'pinned') => {
-    navigate('workList')
-    void work.loadTaskList(scope)
-  }, [work, navigate])
+  type Entry = 'today' | 'all' | 'pinned'
+  const [workEntry, setWorkEntry] = useState<{ scope: Entry; request: number }>({ scope: 'today', request: 0 })
+  const showWorkList = useCallback((scope: Entry) => {
+    setWorkEntry(previous => ({ scope, request: previous.request + 1 }))
+    navigate('work')
+  }, [navigate])
 
   const showActivity = useCallback(() => {
     navigate('activity')
-  }, [navigate])
+    if (goals.getSnapshot().goals === null) void goals.refresh()
+  }, [navigate, goals])
+
+  // Keep exactly one work list alive while inspecting its linked goal.
+  const [fromWork, setFromWork] = useState(false)
+  const [fromActivity, setFromActivity] = useState(false)
+  const returnToActivity = view === 'goals' && fromActivity
+  const returnToWork = view === 'goals' && fromWork
+  useEffect(() => {
+    if (view !== 'goals') { setFromWork(false); setFromActivity(false) }
+  }, [view])
+  const showLinkedGoal = useCallback((id: string) => {
+    if (!goals.getSnapshot().goals?.some(goal => goal.goalId === id)) {
+      void work.refresh()
+      return
+    }
+    setFromWork(view === 'work' || returnToWork)
+    setFromActivity(view === 'activity' || returnToActivity)
+    navigate('goals')
+    void goals.selectGoal(id)
+  }, [goals, navigate, work, view, returnToWork, returnToActivity])
 
   const showGoals = useCallback(() => {
+    setFromWork(false)
+    setFromActivity(false)
     navigate('goals')
     void goals.refresh()
   }, [goals, navigate])
 
   const showLibrary = useCallback(() => {
     navigate('library')
-    if (libraryMode === 'recent') void library.loadRecent()
-    else void library.start()
+    void library.start()
     void work.loadTaskList('all')
     void goals.refresh()
   }, [goals, library, libraryMode, work, navigate])
 
   const showMemory = useCallback(() => {
-    setView('memory')
     void memory.load()
   }, [memory])
 
@@ -50,11 +72,9 @@ export function useLibraryNavigation({
 
   const changeLibraryMode = useCallback((next: LibraryViewMode) => {
     activateLibraryMode(next)
-    if (next === 'recent') void library.loadRecent()
-    if (next === 'folders' && libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
     if (next === 'work') void work.loadTaskList('all')
     if (next === 'goal') void goals.refresh()
-  }, [activateLibraryMode, goals, library, libraryState.selectedRootId, work])
+  }, [activateLibraryMode, goals, work])
 
   const loadLibraryLinks = useCallback(async (targetKind: 'task' | 'goal', targetId: string, cursor?: string) => {
     const requestId = ++libraryRelationRequestId.current
@@ -65,14 +85,14 @@ export function useLibraryNavigation({
   }, [library])
 
   const selectLibraryRelation = useCallback((relationId: string) => {
+    if (relationId === libraryRelationId) return
     libraryRelationRequestId.current += 1
     setLibraryRelationId(relationId)
-    const targetKind = libraryMode === 'work' ? 'task' : 'goal'
     setLibraryLinkedFiles([])
     setLibraryLinksCursor(undefined)
-    void loadLibraryLinks(targetKind, relationId)
-    if (targetKind === 'goal') void goals.selectGoal(relationId)
-  }, [goals, libraryMode, loadLibraryLinks])
+    // The effect below loads and clears artifacts after React commits the selected ID.
+    // Writing to the external store here could re-enter selection before that commit.
+  }, [libraryRelationId])
 
   useEffect(() => {
     if (view === 'goals') {
@@ -86,7 +106,10 @@ export function useLibraryNavigation({
     if (libraryMode === 'work') {
       void work.loadRelationArtifacts([libraryRelationId])
     } else if (libraryMode === 'goal') {
-      if (goalState.selectedGoalId !== libraryRelationId) void goals.selectGoal(libraryRelationId)
+      if (goalState.selectedGoalId !== libraryRelationId) {
+        void work.loadRelationArtifacts([])
+        void goals.selectGoal(libraryRelationId)
+      }
       else void work.loadRelationArtifacts(goalState.linkedTasks.map(task => task.taskId))
     } else {
       void work.loadRelationArtifacts([])
@@ -131,7 +154,7 @@ export function useLibraryNavigation({
     })()
   }, [chooseTopic, conversation, library, panel, t, work])
   return {
-    startNewWorkFromArtifact, showActivity, showWorkList, startTaskDraft, changeLibraryMode,
+    startNewWorkFromArtifact, showActivity, showWorkList, workEntry, returnToWork, returnToActivity, showLinkedGoal, startTaskDraft, changeLibraryMode,
     selectLibraryRelation, activateLibraryMode, loadLibraryLinks, showMemory, showGoals, showLibrary
   }
 }

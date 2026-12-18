@@ -14,20 +14,19 @@ import {
   IconLibrary,
   IconPlus,
   IconSettings,
-  IconToday,
   IconWorkList,
+  IconToday,
 } from './nav-icons.tsx'
 import css from './shell.module.css'
 
 /** View the frame is showing. */
-export type RootView = 'today' | 'conversation' | 'settings' | 'workList' | 'activity' | 'goals' | 'library' | 'memory' | 'schedules'
+export type RootView = 'work' | 'conversation' | 'settings' | 'activity' | 'goals' | 'library' | 'memory' | 'schedules'
 
 /** Sidebar inputs. */
 export interface SidebarProps {
   readonly t: (key: AthenaKey) => string
   readonly inert?: boolean
   readonly view: RootView
-  readonly onToday: () => void
   readonly onConversation: () => void
   readonly topics: ReadonlyArray<{ id: string; title: string; sessionId?: string; archived?: boolean }>
   readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<void>
@@ -42,7 +41,8 @@ export interface SidebarProps {
   readonly pinned: readonly TaskSummary[]
   readonly onOpenTask: (taskId: string) => void
   readonly onSetPinned: (taskId: string, pinned: boolean) => void
-  readonly onWorkList: (scope: 'all' | 'pinned') => void
+  readonly onWorkList: (scope: 'today' | 'all' | 'pinned') => void
+  readonly onSchedules: () => void
   readonly onActivity: () => void
   readonly onGoals: () => void
   readonly onLibrary: () => void
@@ -77,8 +77,8 @@ function SidebarButton({ label, keys, destination = false, onClick, ...props }: 
 
 /** Left navigation column. */
 export function Sidebar({
-  t, view, inert, onToday, onConversation, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
-  onActivity, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic, messages, searchSessions, mainSessionId,
+  t, view, inert, onConversation, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
+  onActivity, onSchedules, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic, messages, searchSessions, mainSessionId,
 }: SidebarProps) {
   const sidebar = useRef<HTMLElement>(null)
   const [collapsed, setCollapsed] = useState(false)
@@ -149,7 +149,8 @@ export function Sidebar({
     }))),
   ].slice(0, 60)
   const items = [
-    { key: 'today', label: t('nav.today'), Icon: IconToday, onClick: onToday },
+    { key: 'work', label: t('nav.work'), Icon: IconWorkList, onClick: () => onWorkList('today') },
+    { key: 'schedules', label: t('nav.schedules'), Icon: IconToday, onClick: onSchedules },
     { key: 'goals', label: t('nav.goals'), Icon: IconGoals, onClick: onGoals },
     { key: 'library', label: t('nav.library'), Icon: IconLibrary, onClick: onLibrary },
     { key: 'activity', label: t('nav.activity'), Icon: IconActivity, onClick: onActivity },
@@ -207,11 +208,9 @@ export function Sidebar({
           <SidebarButton label={t('topics.search')} keys={searchKeys} onClick={find}
             aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">{glass(24)}</SidebarButton>
           {items.map(item => <SidebarButton destination key={item.key} label={item.label}
-            aria-current={view === item.key || (view === 'schedules' && item.key === 'activity') ? 'page' : undefined}
+            aria-current={view === item.key ? 'page' : undefined}
             onClick={() => launch(item.onClick)}><item.Icon size={24} /></SidebarButton>)}
           <hr />
-          <SidebarButton destination label={t('work.list.all')} aria-current={view === 'workList' ? 'page' : undefined}
-            onClick={() => launch(() => onWorkList('all'))}><IconWorkList size={23} /></SidebarButton>
           <SidebarButton destination label={t('chat.new')} keys={newKeys} aria-current={newSide ? 'page' : undefined}
             onClick={() => launch(onNewWork)} aria-keyshortcuts="Meta+Shift+O Control+Shift+O">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">

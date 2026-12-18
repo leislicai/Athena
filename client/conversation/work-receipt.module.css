@@ -18,6 +18,11 @@
   corner-shape: round;
   background: var(--athena-accent);
 }
+.elapsed { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .indicator { animation: pulse 1.4s ease-in-out infinite alternate; }
+}
+@keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
 .progress strong { color: var(--athena-text); }
 .record { color: var(--athena-text-secondary); font-size: 12px; line-height: 1.55; }
 .toggle { padding: 0; border: 0; background: transparent; color: var(--athena-accent-text); font: inherit; cursor: pointer; text-align: start; }

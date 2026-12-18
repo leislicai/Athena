@@ -2,12 +2,15 @@
 
 import type { AthenaTaskSummary, AthenaWorkConversationValue } from '@athena/contracts'
 import type { ConversationMessage } from '../state/shared-conversation.ts'
+import { openWorkSections } from '../state/work/open-sections.ts'
 import type { WorkGroups } from '../state/work.ts'
 
-/** @param groups - Current open work groups. @returns Open work, most recently updated first. */
-export function quickWorkRows(groups: WorkGroups): AthenaTaskSummary[] {
-  return [...groups.needsYou, ...groups.active, ...groups.needsMaterials, ...groups.needsResume]
-    .sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || a.taskId.localeCompare(b.taskId))
+/** Keep the same membership as Today, with the latest changes first in each section. */
+export function quickWorkRows(groups: WorkGroups) {
+  const { pending, active } = openWorkSections(groups)
+  const latest = (a: AthenaTaskSummary, b: AthenaTaskSummary) =>
+    b.lastActivityAt.localeCompare(a.lastActivityAt) || a.taskId.localeCompare(b.taskId)
+  return { pending: pending.sort(latest), active: [...active].sort(latest) }
 }
 
 /**

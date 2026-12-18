@@ -30,6 +30,8 @@ Assistant configuration is stored as immutable versions with compare-and-set upd
 | `goalCreate({ title, expectedOutcome?, completionCondition? })` | unary | New active goal at revision 1 |
 | `goalUpdate({ goalId, expectedRevision, ...text })` | unary | Compare-and-set goal text update |
 | `goalLinkTask({ goalId, taskId })` | unary | Idempotent same-session task association |
+| `goalUnlinkTask({ goalId, taskId })` | unary | Detach a task without changing its state |
+| `goalDelete({ goalId, expectedRevision, expectedLinkedTaskCount })` | unary | Delete a goal and preserve its work and files |
 | `goalConfirmAchieved({ goalId, expectedRevision, note? })` | unary | Explicitly achieved goal |
 | `goalSuggestWork({ goalId })` | unary | Accepted generation id; poll `goalSuggestions` for status |
 | `goalSuggestions({ goalId })` | unary | Persisted proposals and generation statuses |

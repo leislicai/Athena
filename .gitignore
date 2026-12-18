@@ -36,3 +36,5 @@ coverage/
 /scripts/reset-rollout-demo.py
 /scripts/athena-role-replay.mjs
 /scripts/重放Athena四角色演示.command
+/scripts/incubation/
+/scripts/清理旧数据并启动Athena.command

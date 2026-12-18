@@ -1,3 +1,5 @@
+import { ClarificationOptions } from './clarification-options.tsx'
+import { ScheduleCard } from '../schedules/context.tsx'
 import { Fragment } from 'react'
 import type { AthenaPlanValue as PlanValue } from '@athena/contracts'
 import { PlanCard } from './plan-card.tsx'
@@ -51,6 +53,7 @@ export function renderTurnRow({
       if (message.role === 'tool' && proposal === undefined) return null
       const userRequestId = message.role === 'user' ? message.requestId : undefined
       const messageSeq = Number(message.id)
+      const noticeTime = message.scheduleNotice ? state.messageTimes?.get(message.id) : undefined
       const sourceRefs = message.role === 'user' ? messageResources[String(messageSeq)] ?? [] : []
       const messageArtifacts = message.role === 'assistant' && Number.isSafeInteger(messageSeq)
         ? message.summaryFiles ?? (workState.messageArtifacts[String(messageSeq)] ?? []).filter(file =>
@@ -70,8 +73,8 @@ export function renderTurnRow({
       const receiptTask = workState.index?.results.find(result => result.messageSeq === messageSeq)?.taskId ?? messageArtifacts[0]?.taskId
       const receiptTitle = receiptTask === undefined ? undefined : cards.tasks.get(receiptTask)?.title
       const delivered = messageArtifacts.find(file => file.kind === 'deliverable')
-      const deliverySummary = delivered && details.get(delivered.taskId)?.results.find(result =>
-        result.messageId === message.id && result.executionId === delivered.executionId)?.report.summary.trim()
+      const receiptExecutionId = resultRows[0]?.ref.executionId ?? delivered?.executionId
+      const receiptDetail = resultRows[0]?.detail ?? (delivered && details.get(delivered.taskId))
       const showBody = message.role !== 'assistant' || showReply
       return (
         <Fragment key={message.id}>
@@ -87,16 +90,19 @@ export function renderTurnRow({
                   <summary>{t('messages.followUp')}{receiptTitle === undefined ? '' : ' · ' + receiptTitle}</summary>
                   <ReplyContent t={t} text={message.text} />
                 </details>
-              ) : deliverySummary && deliverySummary !== message.text.trim() && (message.text.length > 120 || message.text.includes('\n')) ? (
-                <>
-                  <ReplyContent t={t} text={deliverySummary} />
-                  <details className={css.followUp}>
-                    <summary>{t('topics.original')}</summary>
-                    <ReplyContent t={t} text={message.text} />
-                  </details>
-                </>
               ) : message.role === 'assistant' ? <ReplyContent t={t} text={message.text} />
                 : <p className={css.text}>{message.text}</p>}
+            {message.clarificationOptions && showReply && message === state.messages.at(-1) && (
+              <ClarificationOptions options={message.clarificationOptions} draft={state.draft} setDraft={setDraft}
+                busy={state.running || state.sending || blocked} />
+            )}
+            {message.scheduleCards?.map(card => <ScheduleCard key={card.id} card={card}/>)}
+            {message.scheduleFile && <button type="button" className={css.retry}
+              onClick={()=>void openFile(message.scheduleFile!.fileId,message.scheduleFile!.versionId)}>{message.scheduleFile.name}</button>}
+            {noticeTime ? <time className={css.noticeTime} dateTime={new Date(noticeTime).toISOString()}>
+              {new Date(noticeTime).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',
+                { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </time> : null}
             {sourceRefs.map(reference => (
               <ResourceReference
                 key={reference.linkId}
@@ -160,10 +166,10 @@ export function renderTurnRow({
             })}
             {responseRequestId === undefined ? null : <WorkReceipt key={responseRequestId} t={t} requestId={responseRequestId}
               title={receiptTitle} preview={preview}
-              receiptButtons={receiptButtons} executionId={resultRows[0]?.ref.executionId ?? delivered?.executionId}
+              receiptButtons={receiptButtons} executionId={receiptExecutionId}
               trace={message.turnSeq === undefined ? undefined : state.turnWork?.get(message.turnSeq)}
               output={messageArtifacts}
-              run={resultRows[0]?.detail.executions.find(item => item.executionId === resultRows[0]?.ref.executionId)}
+              run={receiptDetail?.executions.find(item => item.executionId === receiptExecutionId)}
               onRead={requestId => work.readRequestContext(requestId)}
               onOpenFile={(fileId, versionId, extractionId) => { void openFile(fileId, versionId, extractionId) }} />}
             {message.role === 'assistant' && showReply && message.text && !message.supplemental ? (

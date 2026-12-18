@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
+import { routeCategory } from '../../service/assistant/routing.ts'
 import { AssistantStore } from '../../service/assistant/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { WorkStore } from '../../service/work/store.ts'
@@ -29,10 +30,10 @@ describe('Athena assistant persistence and adoption', () => {
       selectedAssistantId: requirements.assistantId, selectedVersionId: requirementsVersion, selectionSource: 'general-default',
       modelCandidate: { provider: 'mock', model: 'candidate' } })
     assistants.queueTaskSelectionFromRequest(task.task_id, 'session-plan', 'request-plan')
-    expect(assistants.taskSelection(task.task_id)).toMatchObject({ assistantId: requirements.assistantId, versionId: requirementsVersion, revision: 1 })
+    expect(assistants.taskSelection(task.task_id)).toEqual({ revision: 0 })
 
     // A user selection made while the plan waits replaces the initial request choice.
-    expect(assistants.setTaskSelection(task.task_id, 1, general.assistantId, generalVersion)).toBe(2)
+    expect(assistants.setTaskSelection(task.task_id, 0, general.assistantId, generalVersion)).toBe(1)
     const execution = work.atomic(() => {
       const created = work.startExecution({ taskId: task.task_id, sessionId: task.session_id })
       assistants.adoptExecutionForTaskInTransaction(created.execution_id, task.task_id)
@@ -41,9 +42,45 @@ describe('Athena assistant persistence and adoption', () => {
     expect(assistants.executionAssistant(execution.execution_id)).toMatchObject({ assistantId: general.assistantId, versionId: generalVersion })
 
     // Changing the next selection cannot rewrite the plan-approved execution pin.
-    assistants.setTaskSelection(task.task_id, 2, requirements.assistantId, requirementsVersion)
+    assistants.setTaskSelection(task.task_id, 1, requirements.assistantId, requirementsVersion)
     work.atomic(() => assistants.adoptExecutionForTaskInTransaction(execution.execution_id, task.task_id))
     expect(assistants.executionPin(execution.execution_id)).toMatchObject({ assistant_id: general.assistantId, version_id: generalVersion })
+  })
+
+  it('carries @ across plan approval exactly once and keeps the saved preference independent', () => {
+    const special = assistants.list('prototype-design')[0]!
+    const fixed = assistants.list('requirements-analysis')[0]!
+    const task = work.createTask({ title: 'Plan', objective: 'Preview', complex: true, sessionId: 'plan' })
+    const id = task.task_id
+    assistants.setTaskSelection(id, 0, fixed.assistantId, fixed.headVersionId)
+    assistants.setRequestSelection('plan','one',special.assistantId,special.headVersionId)
+    const binding = assistants.resolveRequest({sessionId:'plan',requestId:'one',taskId:id,
+      selectedAssistantId:fixed.assistantId,selectedVersionId:fixed.headVersionId,selectionSource:'task-next',
+      modelCandidate:{provider:'mock',model:'candidate'}})
+    expect(binding.selectionSource).toBe('request-explicit')
+    assistants.queueTaskSelectionFromRequest(id,'plan','one')
+    const run = work.atomic(()=>{
+      const created=work.startExecution({taskId:id,sessionId:'plan'})
+      assistants.adoptExecutionForTaskInTransaction(created.execution_id,id)
+      return created.execution_id
+    })
+    expect(assistants.executionPin(run)?.assistant_id).toBe(special.assistantId)
+    expect(assistants.taskSelection(id)).toMatchObject({assistantId:fixed.assistantId,revision:1})
+    expect(db.prepare('SELECT * FROM plan_assistant_requests').all()).toHaveLength(0)
+    expect(assistants.setTaskSelection(id,1,null,null)).toBe(2)
+    expect(assistants.taskSelection(id)).toEqual({revision:2})
+    expect(()=>assistants.setTaskSelection(id,1,fixed.assistantId,fixed.headVersionId)).toThrow(/revision conflict/)
+    expect(assistants.executionPin(run)?.assistant_id).toBe(special.assistantId)
+  })
+
+  it('routes only clear single intents to an existing category',()=>{
+    expect(routeCategory('整理昨天的客户拜访记录')).toBe('customer-visit')
+    expect(routeCategory('分析客户需求，输出需求文档')).toBe('requirements-analysis')
+    expect(routeCategory('生成一版交互原型')).toBe('prototype-design')
+    expect(routeCategory('帮我修复这个 bug')).toBe('code-development')
+    for(const text of ['不要写代码','整理拜访记录和需求清单','光伏行业研究报告','什么是原型设计']) {
+      expect(routeCategory(text)).toBe('general')
+    }
   })
 
   it('records applied route only after an observed request header, never from its candidate', () => {

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { classifyMemory } from '../classify.js';
 import { createMemoryService } from '../service.js';
 
 test('memory save policy, revision CAS, archive, restore, and archived-only deletion', async () => {
@@ -39,8 +40,8 @@ test('memory save policy, revision CAS, archive, restore, and archived-only dele
     assert.equal(preference.item.saveOrigin, 'automatic');
     assert.equal(memory.contextRows(session).length, 1);
 
-    await assert.rejects(() => memory.propose({ category: 'role', content: 'Own customer research.' }, session), /请选择偏好或习惯/);
-    await assert.rejects(() => memory.saveFromUser({ category: 'goal', content: 'Finish the study.' }, session), /请选择偏好或习惯/);
+    await assert.rejects(() => memory.propose({ category: 'role', content: 'Own customer research.' }, session), /不支持的记忆类型/);
+    await assert.rejects(() => memory.saveFromUser({ category: 'goal', content: 'Finish the study.' }, session), /不支持的记忆类型/);
     assert.deepEqual(memory.pending(), []);
     assert.equal(memory.contextRows(session).length, 1);
     const updated = await memory.update({ memoryId: preference.memoryId, content: 'Lead reports with a recommendation.', expectedRevision: preference.revision });
@@ -101,4 +102,14 @@ test('automatic context rows follow the injection selection without changing see
     memory.close();
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('classifies the working method separately from the output format without asking the user', () => {
+  for (const content of ['日期统一使用 YYYY/MM/DD', '汇报时先说结论，再列依据', 'PPT 使用简洁商务风格', '默认使用中文回复', 'Keep answers concise.']) {
+    assert.equal(classifyMemory(content), 'preference', content);
+  }
+  for (const content of ['开始复杂任务前先提交计划', '开发完成后主动进行测试', '调研时优先查阅官方资料', '生成文件后主动检查排版', 'Run tests before delivery.']) {
+    assert.equal(classifyMemory(content), 'habit', content);
+  }
+  assert.equal(classifyMemory('沿用上次约定', 'habit'), 'habit');
 });

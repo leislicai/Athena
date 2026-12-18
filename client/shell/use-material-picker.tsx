@@ -1,6 +1,7 @@
-import { useCallback, useEffect } from 'react'
+import { pickerFilesFor } from '../conversation/picker-files.ts'
+import { useCallback } from 'react'
 import { type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
-import { isLibraryVersionSelectable, type LibraryDraftResource } from '../state/library.ts'
+import { type LibraryDraftResource } from '../state/library.ts'
 import { EMPTY_QUICK_DRAFT, type QuickWorkDraft } from './quick-panel.tsx'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
@@ -14,7 +15,7 @@ type Inputs = Pick<AthenaRootProps, 'work' | 'library' | 'panel' | 'goals'>
 export function useMaterialPicker({
   work, setQuickDrafts, setPickerGoalId, setQuickPickerInputsTaskId, setQuickPickerTaskId,
   setQuickPickerSelection, quickDrafts, setQuickPickerScope, libraryState, library,
-  setQuickPickerOpen, panel, quickGeneration, quickPickerOpen, materialSelection, goalState, goals,
+  setQuickPickerOpen, panel, quickGeneration, materialSelection, goalState, goals,
   pickerGoalId, quickPickerInputsTaskId, quickPickerTaskId
 }: Inputs) {
   const readQuickPlan = useCallback((taskId: string, version: number) => work.readPlan(taskId, version), [work])
@@ -29,7 +30,7 @@ export function useMaterialPicker({
     setQuickPickerSelection((quickDrafts[taskId]?.resources ?? []).map(({ ref, fileName, versionNumber }) => ({ ...ref, fileName, versionNumber })))
     setQuickPickerScope('folders')
     if (libraryState.roots.length === 0) void library.start()
-    else if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+    else void library.openFolders()
     setQuickPickerOpen(true)
   }
 
@@ -46,26 +47,12 @@ export function useMaterialPicker({
       ({ fileId, versionId, fileName, versionNumber, ...(excerpt === undefined ? {} : { excerpt }) })))
     setQuickPickerScope('folders')
     if (libraryState.roots.length === 0) void library.start()
-    else if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, '')
+    else void library.openFolders()
     setQuickPickerOpen(true)
     return true
   }
 
-  useEffect(() => {
-    if (!quickPickerOpen) return
-    for (const file of libraryState.files) void library.loadFileVersions(file.fileId)
-  }, [library, libraryState.files, quickPickerOpen])
-
-  const quickPickerFiles = libraryState.files.map(file => ({
-    fileId: file.fileId, fileName: file.name, displayPath: file.displayPath,
-    ...(file.sourcePath === undefined ? {} : { originPath: file.sourcePath }),
-    versions: (libraryState.versionsByFileId[file.fileId] ?? [])
-      .filter(version => isLibraryVersionSelectable(file, version))
-      .map(version => ({
-        versionId: version.versionId, versionNumber: version.versionNumber, readable: true,
-        ...(version.extractionId === undefined ? {} : { sourceExtractionId: version.extractionId }),
-      })),
-  }))
+  const quickPickerFiles = pickerFilesFor(libraryState)
 
   const chooseGoalMaterials = (goalId: string): void => {
     materialSelection.current = goalState.overview?.selection

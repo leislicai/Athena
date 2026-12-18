@@ -10,13 +10,20 @@ import css from './work-receipt.module.css'
 type Translate = (key: AthenaKey) => string
 
 /** One status row replaces provisional assistant messages while this turn is active. */
-export function ConversationProgress({ t, pending, pendingFile, writing, title }: {
-  readonly t: Translate; readonly pending?: TurnWork['pending']; readonly pendingFile?: string | undefined; readonly writing: boolean; readonly title?: string | undefined
+export function ConversationProgress({ t, pending, pendingFile, thinking, title }: {
+  readonly t: Translate; readonly pending?: TurnWork['pending']; readonly pendingFile?: string | undefined; readonly thinking: boolean; readonly title?: string | undefined
 }) {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const start = Date.now()
+    const interval = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(interval)
+  }, [])
   return <div className={css.progress} role="status">
     <span className={css.indicator} aria-hidden="true" />
     {title === undefined ? null : <strong>{title}</strong>}
-    <span>{t(pending === undefined ? writing ? 'reply.progress.writing' : 'messages.working' : `reply.progress.${pending}`)}{pending === 'read' && pendingFile !== undefined ? ` · ${pendingFile}` : ''}</span>
+    <span>{t(pending === undefined ? thinking ? 'messages.thinking' : 'messages.working' : `reply.progress.${pending}`)}{pending === 'read' && pendingFile !== undefined ? ` · ${pendingFile}` : ''}</span>
+    {seconds > 0 ? <span aria-hidden="true" className={css.elapsed}>· {t('messages.elapsed').replace('{n}', String(seconds))}</span> : null}
   </div>
 }
 
@@ -126,7 +133,7 @@ export function WorkReceipt({ t, requestId, trace, onRead, onOpenFile, output, r
       </section>}
       {memories.length === 0 ? null : <section>
         <h4>{t('reply.record.defaults')}</h4>
-        <ul>{memories.map((row, index) => <li key={index}><strong>{t(row.category === 'habit' ? 'memory.category.habit' : 'memory.category.preference')}</strong> · {row.content}</li>)}</ul>
+        <ul>{memories.map((row, index) => <li key={index}>{row.content}</li>)}</ul>
       </section>}
       {data != null && !run && !output?.length && snapshots.length === 0 && files.length === 0 && memories.length === 0 && actions.length === 0 ? <p>{t('reply.record.empty')}</p> : null}
       </div>

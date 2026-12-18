@@ -1,14 +1,11 @@
 /** Materials, preferences and continuation settings inside work details. */
 
+import { AssistantSetting } from './assistant-setting.tsx'
 import { useEffect } from 'react'
 import type { AthenaMemoryRow, AthenaExecutionAssistantGetValue } from '@athena/contracts'
 import type { ContextPanelProps } from './context-panel.tsx'
 import { toolLabel } from '../settings/capability-labels.ts'
 import css from './drawer.module.css'
-
-function assistantSelectionKey(assistantId: string, versionId: string): string {
-  return JSON.stringify([assistantId, versionId])
-}
 
 /** Summarize the preferences used and expose controls for continuing a work. */
 export function WorkContextPanel({
@@ -26,10 +23,6 @@ export function WorkContextPanel({
   const currentAssistant = currentRecord?.executionId === undefined ? undefined : executionAssistants[currentRecord.executionId]
   const executionId = record?.executionId
   const assistant = executionId === undefined ? undefined : executionAssistants[executionId]
-  const nextAssistant = assistants.find(item => item.assistantId === assistantSelection?.assistantId)
-  const nextValue = assistantSelection?.assistantId === undefined || assistantSelection.versionId === undefined
-    ? '' : assistantSelectionKey(assistantSelection.assistantId, assistantSelection.versionId)
-
   useEffect(() => {
     if (executionId !== undefined && executionAssistants[executionId] === undefined) onLoadExecutionAssistant(executionId)
   }, [executionAssistants, executionId, onLoadExecutionAssistant])
@@ -117,19 +110,8 @@ export function WorkContextPanel({
         {t(assistantError === 'load' ? 'assistant.loadError' : 'assistant.actionError')}
         <button type="button" className={css.link} onClick={onRetryAssistantSelection}>{t('memory.retry')}</button>
       </p>}
-      <label className={css.assistantPicker}>
-        <span>{t('work.details.chooseAssistant')}</span>
-        <select disabled={busy || assistantBusy || assistantSelection === null} value={nextValue} onChange={(event) => {
-          const choice = assistants.find(item => assistantSelectionKey(item.assistantId, item.headVersionId) === event.target.value)
-          if (choice !== undefined) onSetAssistantSelection({ assistantId: choice.assistantId, versionId: choice.headVersionId })
-        }}>
-          {assistantSelection?.assistantId === undefined ? <option value="">{t('assistant.useDefault')}</option> : null}
-          {nextAssistant !== undefined && nextValue !== assistantSelectionKey(nextAssistant.assistantId, nextAssistant.headVersionId)
-            ? <option value={nextValue}>{nextAssistant.name} · {t('assistant.savedVersion')}</option> : null}
-          {assistants.filter(item => item.state === 'active').map(item => <option key={item.assistantId}
-            value={assistantSelectionKey(item.assistantId, item.headVersionId)}>{item.name}</option>)}
-        </select>
-      </label>
+      <AssistantSetting {...{t,assistants,assistantSelection,busy,assistantBusy,onSetAssistantSelection}}/>
+      <p className={css.muted}>{t('assistant.nextExecutionHint')}</p>
       {selection === null ? <p className={css.muted}>{t('work.details.loading')}</p> : <>
         <h4>{t('work.details.choosePreferences')}</h4>
         <label className={css.contextChoice}>

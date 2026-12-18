@@ -19,6 +19,7 @@ import type { AthenaAssistantRequestBindingSnapshot } from '../../../../contract
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import { isWorkSource } from '../work/message.ts'
 import { isTemporaryContextEvent } from './message.ts'
+import { routeCategory } from '../../../../service/assistant/routing.ts'
 import { BUILTIN_SKILLS } from '../../../../service/assistant/builtins.ts'
 import { CapabilityStore } from '../../../../service/assistant/capabilities.ts'
 import type { AthenaCapabilitiesValue, AthenaSkillDetail, AthenaSkillsValue, AthenaToolsValue } from '../../../../contracts/types.ts'
@@ -26,7 +27,7 @@ import { AssistantStore, type AssistantSkillSnapshot, type ResolvedAssistantBind
 
 interface ToolProfile { readonly key: string; readonly name: string; readonly description: string; readonly capabilities: readonly string[]; readonly tools: readonly string[] }
 const GENERAL_CAPABILITY_TOOLS = ['read', 'glob', 'grep', 'bash', 'write', 'edit', 'apply_patch', 'read_image',
-  'load_workspace_dependencies', 'schedule_create', 'athena_memory_suggest', 'athena_memory_remember_explicit'] as const
+  'load_workspace_dependencies', 'athena_schedule', 'athena_memory_suggest', 'athena_memory_remember_explicit'] as const
 const TOOL_PROFILES: readonly ToolProfile[] = [
   { key: 'general', name: '通用工作', description: '管理任务、阅读资料并处理工作文件', capabilities: ['任务管理', '计划与进度', '资料读取', '办公文件处理', '个人记忆'], tools: [...GENERAL_CAPABILITY_TOOLS] },
   { key: 'requirements-analysis', name: '需求分析', description: '按需求分析流程阅读资料、形成阶段材料和成果', capabilities: ['任务管理', '计划与进度', '资料读取', '办公文件处理', '个人记忆', '阶段过程材料', '成果登记'], tools: [...GENERAL_CAPABILITY_TOOLS] },
@@ -39,6 +40,7 @@ export class AssistantRuntime {
     private readonly ctx: Context, private readonly assistants: AssistantStore, private readonly work: WorkStore,
     private readonly capabilities?: CapabilityStore,
     private readonly directoryRoot: () => string = () => ctx.workingDirectory.defaultDirectory,
+    private readonly identityGuidance: () => string = () => '',
   ) {}
 
   /** Read session-scoped skill options, tool profiles, and category defaults. */
@@ -199,7 +201,8 @@ export class AssistantRuntime {
     const executionId = source?.executionId ?? priorBinding?.execution_id ?? (running?.task_id === taskId ? running?.execution_id : undefined)
     await this.replaceEarlierContext(input.agent.session, requestId, executionId)
     if (executionId !== undefined && this.assistants.executionPin(executionId) === undefined) return {}
-    const selected = this.selectionFor(taskId, executionId, sessionId)
+    const prompt = human?.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ') ?? ''
+    const selected = this.selectionFor(taskId, executionId, sessionId, prompt)
     const appliedRoute = executionId === undefined ? undefined : this.assistants.executionPin(executionId)?.applied_route_json
     const binding = this.assistants.resolveRequest({ sessionId, requestId, ...(taskId === undefined ? {} : { taskId }), ...(executionId === undefined ? {} : { currentExecutionId: executionId }),
       selectedAssistantId: selected.assistantId, selectedVersionId: selected.versionId, selectionSource: selected.source,
@@ -208,14 +211,14 @@ export class AssistantRuntime {
     const version = this.assistants.version(binding.versionId)
     const selectedTools = new Set(binding.toolNames ?? this.allowedTools(binding.toolProfileKey))
     const notes = [...(this.capabilities?.personalTools().values() ?? [])].filter(tool => selectedTools.has(tool.toolName))
-    const context = assistantContext(version, binding, requestId, notes.map(tool => `${tool.name}（${tool.toolName}）：${tool.description}`))
+    const context = assistantContext(version, binding, requestId, notes.map(tool => `${tool.name}（${tool.toolName}）：${tool.description}`), this.identityGuidance())
     const visible = new Set(this.ctx.tools.definitions(scopeOf(input.agent.ctx)).map(tool => tool.name))
     return { modelSelection, contextMessages: [context], allowedToolNames: [...new Set([...visible].filter(name => this.isSystemTool(name)).concat(binding.toolNames ?? this.allowedTools(binding.toolProfileKey)))]
       .filter(name => visible.has(name) && (this.isSystemTool(name) || (this.capabilities?.enabled('tool', name) ?? true))) }
   }
 
   /** Resolve the next assistant for a task without changing the running execution. */
-  setTaskSelection(taskId: string, expectedRevision: number, assistantId: string, versionId: string): AthenaTaskAssistantSelectionValue {
+  setTaskSelection(taskId: string, expectedRevision: number, assistantId: string | null, versionId: string | null): AthenaTaskAssistantSelectionValue {
     const revision = this.assistants.setTaskSelection(taskId, expectedRevision, assistantId, versionId)
     return this.taskSelection(taskId, revision)
   }
@@ -273,7 +276,7 @@ export class AssistantRuntime {
       skills: binding.skills.map(({ name, provider, contentSha256 }) => ({ name, provider, contentSha256 })) }
   }
 
-  private selectionFor(taskId: string | undefined, executionId: string | undefined, sessionId: string): { assistantId: string; versionId: string; source: string } {
+  private selectionFor(taskId: string | undefined, executionId: string | undefined, sessionId: string, prompt: string): { assistantId: string; versionId: string; source: string } {
     if (executionId !== undefined) {
       const pin = this.assistants.executionPin(executionId)
       if (pin !== undefined) return { assistantId: pin.assistant_id, versionId: pin.version_id, source: 'execution-pin' }
@@ -281,10 +284,14 @@ export class AssistantRuntime {
     if (taskId !== undefined) {
       const next = this.assistants.taskSelection(taskId)
       if (next.assistantId !== undefined && next.versionId !== undefined) return { assistantId: next.assistantId, versionId: next.versionId, source: 'task-next' }
-      const recent = this.assistants.latestTaskPin(taskId)
-      if (recent !== undefined) return { assistantId: recent.assistant_id, versionId: recent.version_id, source: 'task-last-pin' }
     }
-    const general = this.assistants.defaults().find(value => value.category === 'general')
+    const defaults = this.assistants.defaults()
+    const category = routeCategory(prompt)
+    const specialist = defaults.find(value => value.category === category && category !== 'general')
+    if (specialist && this.assistants.list(category).some(a => a.assistantId === specialist.assistantId)) {
+      return { assistantId: specialist.assistantId, versionId: specialist.versionId, source: 'category-default' }
+    }
+    const general = defaults.find(value => value.category === 'general')
     if (general === undefined) throw new Error(`athena-assistant: general default unavailable for session ${sessionId}`)
     return { assistantId: general.assistantId, versionId: general.versionId, source: 'general-default' }
   }
@@ -336,7 +343,7 @@ function restoreModelSelection(selection: ResolvedAssistantBinding['modelSelecti
     ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(selection.reasoningEffort) }) }
 }
 
-function assistantContext(version: ReturnType<AssistantStore['version']>, binding: ResolvedAssistantBinding, requestId: string, toolNotes: readonly string[] = []) {
+function assistantContext(version: ReturnType<AssistantStore['version']>, binding: ResolvedAssistantBinding, requestId: string, toolNotes: readonly string[] = [], identity = '') {
   const config = version
   const skillHashes = binding.skills.map(({ name, contentSha256 }) => ({ name, contentSha256 }))
   const sections = [
@@ -344,6 +351,7 @@ function assistantContext(version: ReturnType<AssistantStore['version']>, bindin
     config.description,
     config.role,
     config.instructions,
+    identity,
     ...(config.inputRequirements.length === 0 ? [] : [`输入要求：${config.inputRequirements.join('；')}`]),
     ...(config.deliverableRequirements.length === 0 ? [] : [`成果要求：${config.deliverableRequirements.join('；')}`]),
     '根据任务与技能说明选择合适的可用工具，自行决定调用顺序。技能说明用于指导工作方法，工具使用遵循本次可用工具清单。',

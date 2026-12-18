@@ -5,7 +5,7 @@ import type {
 import type { AssistantChoice } from '../state/assistants.ts'
 import type { AthenaKey } from '../locales.ts'
 import type { PendingApproval } from '../state/approval-queue.ts'
-import type { LibraryDraftResource } from '../state/library.ts'
+import type { LibraryStore, LibraryDraftResource } from '../state/library.ts'
 import { statusLabelKey, workPresentation } from '../state/work-status.ts'
 import type { ConversationState, SharedConversation } from '../state/shared-conversation.ts'
 import type { PlanRevisionStep, QuickWorkDetail, WorkState } from '../state/work.ts'
@@ -34,11 +34,12 @@ export interface QuickPanelProps {
   readonly t: (key: AthenaKey) => string
   readonly state: ConversationState
   readonly conversation: Pick<SharedConversation, 'send' | 'stop' | 'setDraft' | 'open' | 'loadThrough'>
-  readonly work: Pick<WorkState, 'today' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'>
+  readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'>
   readonly pending: PendingApproval | undefined
   readonly assistants: readonly AthenaAssistantSummary[]
   readonly drafts: Readonly<Partial<Record<string, QuickWorkDraft>>>
   readonly onDraftChange: (taskId: string, patch: Partial<QuickWorkDraft>) => void
+  readonly library?: LibraryStore
   readonly onAddResources: (taskId: string) => void
   readonly onSupplement: (taskId: string) => Promise<boolean>
   readonly onResume: (taskId: string) => void

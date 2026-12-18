@@ -75,3 +75,9 @@ pre.text { font: 13px/1.75 ui-monospace, SFMono-Regular, Menlo, Consolas, monosp
 .canvas [data-image-preview] img { display:block; width:100%; height:auto; }
 .canvas [role=alert], .canvas [role=status] { text-align:center; padding:24px; }
 .notice { padding:8px 22px; font-size:13px; color:var(--athena-text-secondary); }
+.backdrop[role=presentation][data-expanded] {padding:0;justify-items:end}
+.backdrop .reader[role=dialog] {height:100%;width:min(680px,100%);border-radius:22px 0 0 22px;container-type:inline-size}
+.backdrop .reader.wide[role=dialog] {width:min(880px,100%)}
+.backdrop[data-expanded=true] .reader[role=dialog] {width:100%;border-radius:0}
+.reader .footer {flex-wrap:wrap}
+@media (max-width:850px){.backdrop .reader[role=dialog] {width:100%;border-radius:0}}

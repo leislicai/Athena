@@ -1,0 +1,20 @@
+.preview {
+  box-sizing: border-box; display: grid; gap: 12px; min-width: 0;
+  padding: 16px; border: 1px solid var(--athena-border); border-radius: 16px;
+  background: var(--athena-panel); color: var(--athena-text); font-size: 14px;
+}
+.preview header, .preview footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.preview header { justify-content: space-between; }
+.preview footer { justify-content: flex-end; }
+.preview span, .preview legend, .preview p { font-size: 13px; color: var(--athena-text-secondary); margin: 0; }
+.preview fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.preview label { display: block; overflow-wrap: anywhere; }
+.preview textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; font: inherit; line-height: 1.6;
+  border: 1px solid var(--athena-border); border-radius: 9px; color: inherit;
+  background: var(--athena-input); padding: 10px 12px;
+}
+.preview button { background: transparent; font: inherit; font-size: 13px; color: inherit; border: 1px solid var(--athena-border); border-radius: 999px; padding: 7px 14px; cursor: pointer; }
+.preview .primary { color: var(--athena-panel); background: var(--athena-text); }
+.preview button:not(:disabled):hover { opacity: .8; }
+.preview button:disabled { opacity: .5; cursor: default; }

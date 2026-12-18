@@ -5,7 +5,7 @@ const normalize = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocale
 /** Only public human prompts, final replies and delivered summaries are searchable. */
 function visibleMessage(event: SessionEvent) {
   const summary = event.type === 'agent/inbox/spliced'
-    ? event.data.inserted.find(item => item.source.kind === 'plugin:athena-side-summary') : undefined
+    ? event.data.inserted.find(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice') : undefined
   const content = event.type === 'user/message' && event.data.source.kind === 'user' ? event.data.content
     : event.type === 'assistant/message' ? event.data.message.content : summary?.content
   if (!content || content.some(block => block.type === 'tool-call')) return

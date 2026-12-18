@@ -38,7 +38,7 @@ export function topicState(state: ConversationState, requests: readonly string[]
   const running = state.running && state.activeTurnSeq !== undefined && messages.some(row =>
     row.role === 'user' && row.turnSeq === state.activeTurnSeq)
   return { ...state, messages, running, activeTurnSeq: running ? state.activeTurnSeq : undefined,
-    streaming: running ? state.streaming : [], approvalIssue: running ? state.approvalIssue : undefined }
+    streaming: running ? state.streaming : [], thinking: running && !!state.thinking, approvalIssue: running ? state.approvalIssue : undefined }
 }
 
 /** Drafts and reading positions are window-local. Names follow the original prompt. */

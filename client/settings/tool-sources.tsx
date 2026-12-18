@@ -47,21 +47,22 @@ export function ToolSources({ state, store, close }: { readonly state: Assistant
       }
     } catch (error) { setNotice(error instanceof Error ? error.message : '请检查填写内容。') }
   }
-  return <div className={ui.backdrop}><section className={`${ui.dialog} ${css.sourceDialog}`} ref={dialog} role="dialog" aria-modal="true" aria-label="工具接入">
-    <header className={ui.row}><h2>工具接入</h2><button data-modal-autofocus type="button" onClick={close}>完成</button></header>
+  return <div className={ui.backdrop}><section className={`${ui.dialog} ${css.sourceDialog}`} ref={dialog} role="dialog" aria-modal="true" aria-label="工具连接">
+    <header className={ui.row}><h2>工具连接</h2><button data-modal-autofocus disabled={state.busy} type="button" onClick={close}>完成</button></header>
     <nav className={ui.tabs}><button type="button" aria-pressed={mode === 'mcp'} onClick={() => setMode('mcp')}>MCP 服务</button><button type="button" aria-pressed={mode === 'plugin'} onClick={() => setMode('plugin')}>插件工具</button></nav>
     {state.toolSourceError === null ? null : <p className={ui.error} role="alert">{state.toolSourceError}</p>}
     {notice === '' ? null : <p role="status">{notice}</p>}
     {mode === 'mcp' ? <div className={`${ui.split} ${css.sourceGrid}`}>
-      <aside className={ui.index}><button type="button" onClick={() => edit(empty)}>＋ 新建连接</button>
+      <aside className={ui.index}><button type="button" onClick={() => { setImports([]); edit(empty) }}>＋ 新建连接</button>
         {(state.toolSources?.connections ?? []).map(item => <div key={item.name}>
-          <button type="button" aria-pressed={original === item.name} onClick={() => { if (item.config !== undefined) edit(item.config, item.name) }}><strong>{item.name}</strong><small>{statusLabel(item.state)}</small></button>
+          <button type="button" disabled={!item.config} aria-pressed={original === item.name} onClick={() => { if (item.config !== undefined) edit(item.config, item.name) }}><strong>{item.name}</strong><small>{statusLabel(item.state)}</small></button>
           {item.message === undefined ? null : <small>{item.message}</small>}
           <div className={ui.actions}><button type="button" disabled={state.busy} onClick={() => { void store.reconnectToolSource(item.name) }}>重新连接</button><button type="button" disabled={state.busy} onClick={() => setPendingDelete(item.name)}>移除</button></div>
           {pendingDelete === item.name ? <div><p>移除这个连接？</p><button type="button" disabled={state.busy} onClick={() => { void store.removeToolConnection(item.name).then(ok => { if (ok) { setPendingDelete(null); if (original === item.name) edit(empty) } }) }}>确认移除</button><button type="button" onClick={() => setPendingDelete(null)}>取消</button></div> : null}
         </div>)}
       </aside>
       <form className={css.sourceForm} onSubmit={event => { event.preventDefault(); void action(true) }}>
+        <p className={css.hint}>导入配置或填写服务信息，点击「发现工具」核对清单后再保存。</p>
         <label className={css.field}>导入 MCP 配置<input type="file" accept=".json,application/json" onChange={event => {
           const file = event.target.files?.[0]; event.target.value = ''; if (file === undefined) return
           void file.text().then(text => {
@@ -82,10 +83,13 @@ export function ToolSources({ state, store, close }: { readonly state: Assistant
           <label className={css.field}>启动程序<input value={draft.command} onChange={event => change({ command: event.target.value })} placeholder="如 npx 或程序路径" required /></label>
           <label className={css.field}>启动参数（每行一个）<textarea rows={3} value={draft.args.join('\n')} onChange={event => change({ args: event.target.value.split('\n').filter(Boolean) })} /></label>
           <label className={css.field}>运行目录<input value={draft.cwd} onChange={event => change({ cwd: event.target.value })} /></label></>}
+        <details className={css.advanced} key={original ?? 'new'}>
+          <summary>高级设置 · 环境变量与请求头</summary>
         <label className={css.field}>环境变量（JSON）<textarea rows={2} value={env} onChange={event => { setEnv(event.target.value); setPreview(null) }} /></label>
         <label className={css.field}>请求头（JSON）<textarea rows={2} value={headers} onChange={event => { setHeaders(event.target.value); setPreview(null) }} /></label>
+        </details>
         <label><input type="checkbox" checked={draft.enabled} onChange={event => change({ enabled: event.target.checked })} /> 启用连接</label>
-        {preview === null ? null : <div><strong>可接入的工具</strong>{preview.map(name => <p key={name}>{name}</p>)}</div>}
+        {preview === null ? null : <div className={css.preview}><strong>可接入的工具</strong>{preview.map(name => <p key={name}>{name}</p>)}</div>}
         <div className={ui.actions}><button type="button" disabled={state.busy} onClick={() => { void action(false) }}>发现工具</button><button type="submit" className={ui.primary} disabled={state.busy || (original === undefined && preview === null)}>保存连接</button></div>
       </form>
     </div> : <div className={css.sourceForm}><p>接入兼容 DSH 的插件包，插件注册的工具将出现在工具目录中。</p>

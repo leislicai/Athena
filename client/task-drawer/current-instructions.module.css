@@ -1,0 +1,10 @@
+.group { padding: 2px 0; font-size: 14px; line-height: 1.6; }
+.group h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+.group dl, .row dd { margin: 0; }
+.group dl { display: grid; gap: 10px; }
+.row { display: grid; grid-template-columns: minmax(4em, 22%) minmax(0, 1fr) auto; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+.row dt, .row details, .row button { font-size: 13px; color: var(--athena-text-secondary); }
+.row summary, .row button { cursor: pointer; }
+.row details { margin-top: 2px; }
+.row button { background: transparent; border: 0; padding: 2px; }
+.row button:hover, .row summary:hover { text-decoration: underline; text-underline-offset: 3px; }

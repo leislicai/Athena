@@ -363,6 +363,20 @@ describe('Athena M2B work state', () => {
     expect(store.getSnapshot().activities?.map(item => item.seq)).toEqual([6, 7, 8, 9])
   })
 
+  it('keeps day queries and failed history reads separate from global activity watermarks', async () => {
+    const remote=remoteFace({activityPages:[{items:[activity(12)],nextBeforeSeq:12,nextAfterSeq:12},{items:[activity(1)]}]})
+    const store=new WorkStore(remote)
+    await store.loadActivity()
+    expect((await store.readActivityArchive({day:'2026-12-01'})).items).toHaveLength(1)
+    remote.activityList=async()=>{throw new Error('offline')}
+    await store.loadActivity(true)
+    expect(store.getSnapshot()).toMatchObject({activityError:'older',activityBeforeSeq:12,activityAfterSeq:12,activities:[activity(12)]})
+    remote.activityList=async()=>ok({items:[activity(11)]})
+    await store.loadActivity(true)
+    expect(store.getSnapshot().activityError).toBeNull()
+    expect(store.getSnapshot().activities?.map(row=>row.seq)).toEqual([11,12])
+  })
+
   it('keeps activity events and watermarks when delayed reads finish out of order', async () => {
     const remote = remoteFace({ activityPages: [{ items: [activity(7)], nextBeforeSeq: 7, nextAfterSeq: 7 }] })
     const store = new WorkStore(remote)

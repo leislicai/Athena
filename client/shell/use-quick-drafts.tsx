@@ -18,7 +18,7 @@ export function useQuickDrafts({
   const [quickPickerTaskId, setQuickPickerTaskId] = useState<string | null>(null)
   const [quickDrafts, setQuickDrafts] = useState<Readonly<Partial<Record<string, QuickWorkDraft>>>>({})
   const [quickPickerOpen, setQuickPickerOpen] = useState(false)
-  const [quickPickerScope, setQuickPickerScope] = useState<'folders' | 'recent'>('folders')
+  const [quickPickerScope, setQuickPickerScope] = useState<'all' | 'folders' | 'recent'>('folders')
   const [quickPickerSelection, setQuickPickerSelection] = useState<readonly ResourcePickerSelection[]>([])
 
   useEffect(() => {

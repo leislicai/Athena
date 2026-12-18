@@ -5,7 +5,7 @@ import type { AthenaTaskSummary } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import css from './shell.module.css'
 
-import { BrandMark } from './brand.tsx'
+import { IdentityAvatar, useIdentity } from './identity.tsx'
 import { StatusChip } from './status-chip.tsx'
 import { connectionIndicator, type ModelConnectionsState } from '../state/model-connections.ts'
 
@@ -19,6 +19,7 @@ export interface TopbarProps {
   readonly onModelSettings: () => void
   /** Toggle the same in-place panel from the brand or the toolbar. */
   readonly onQuick: () => void
+  readonly indicators?: { pending: number; running: boolean; unread: boolean }
   readonly overview?: boolean
   readonly split?: boolean
   readonly onSplit?: () => void
@@ -27,13 +28,21 @@ export interface TopbarProps {
 }
 
 /** Main area header. */
-export function Topbar({ t, title, backLabel, onBack, models, onModelSettings, onQuick, overview = false, split, onSplit, discussion = [], onOpenDiscussion }: TopbarProps) {
+export function Topbar({ indicators, t, title, backLabel, onBack, models, onModelSettings, onQuick, overview = false, split, onSplit, discussion = [], onOpenDiscussion }: TopbarProps) {
+  const identity = useIdentity()
   const indicator = connectionIndicator({ currentState: models.currentState, loading: models.status === 'loading' || models.status === 'idle' })
+  const signals = {
+    'data-running': indicators?.running || undefined,
+    'data-unread': indicators?.unread || undefined,
+    'data-pending': indicators?.pending ? (indicators.pending > 99 ? '99+' : indicators.pending) : undefined,
+    'aria-description': [indicators?.pending && t('work.today.pending') + ' ' + indicators.pending,
+      indicators?.running && t('quick.inProgress'), indicators?.unread && t('quick.unread')].filter(Boolean).join(' ') || undefined,
+  }
   const first = discussion[0]
   return (
     <header className={css.topbar} aria-label={title}>
-      {!onBack ? <button type="button" className={css.identity} aria-expanded={overview} aria-controls="athena-quick"
-        aria-label={t('brand.name') + ' · ' + t('quick.open')} title={t('quick.open')} onClick={onQuick}><BrandMark /><span>{t('brand.name')}</span></button>
+      {!onBack ? <button type="button" className={css.identity} {...signals} aria-expanded={overview} aria-controls="athena-quick"
+        aria-label={identity.name + ' · ' + t('quick.open')} title={t('quick.open')} onClick={onQuick}><IdentityAvatar avatar={identity.avatar} /><span>{identity.name}</span></button>
         : <button className={css.back} type="button" onClick={onBack} title={backLabel} aria-label={backLabel}>
           <IconChevronLeftOutlineRegular size={16} /><span>{backLabel}</span>
         </button>}
@@ -53,7 +62,7 @@ export function Topbar({ t, title, backLabel, onBack, models, onModelSettings, o
           </details>)}
         <StatusChip tone={indicator.tone} title={models.currentReason === undefined ? t('settings.models') : t(`connections.${models.currentReason}`)}
           onClick={onModelSettings}>{t(indicator.key)}</StatusChip>
-        {onSplit ? <button type="button" aria-pressed={split} className={css.quickOpen} onClick={onSplit}
+        {onSplit ? <button type="button" aria-pressed={split} className={css.quickOpen} {...signals} onClick={onSplit}
           aria-label={t(split ? 'topics.unsplit' : 'topics.split')} title={t(split ? 'topics.unsplit' : 'topics.split')}>
           <IconCompareSplitOutlineRegular size={16} /><span>{t(split ? 'topics.unsplit' : 'topics.split')}</span>
         </button> : null}

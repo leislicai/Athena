@@ -81,6 +81,8 @@ function remoteFace(eventType: AthenaWorkEventType | null = null) {
     ] })),
     goalCreate: async () => ok(goal),
     goalUpdate: async () => ok(goal),
+    goalDelete: async request => ok({ goalId: request.goalId }),
+    goalUnlinkTask: async () => ok(goal),
     goalLinkTask: async () => { throw new Error('unexpected goalLinkTask') },
     goalConfirmAchieved: async () => ok(goal),
     goalSuggestWork: vi.fn(async () => ok({ generationId: 'generation-b', status: 'generating' as const })),
@@ -210,4 +212,20 @@ it('does not query the new candidate scope on an older host', async () => {
   expect(store.getSnapshot().overview).toBeUndefined()
   expect(store.getSnapshot().taskChoices).toEqual([])
   store.dispose()
+})
+
+it('selects the next active goal and clears the old selection and analysis after the last deletion', async () => {
+  const { response } = remoteFace()
+  const store = new GoalStore(response)
+  await store.refresh()
+  const next = { ...goal, goalId: 'other' }
+  response.goalList = async () => ok({ goals: [next] })
+  const request = { goalId: goal.goalId, expectedRevision: 1, expectedLinkedTaskCount: 0 }
+  expect(await store.deleteGoal(request)).toBe(true)
+  expect(store.getSnapshot().selectedGoalId).toBe('other')
+  expect(await store.deleteGoal(request)).toBe(false)
+  response.goalList = async () => ok({ goals: [] })
+  expect(await store.deleteGoal({ ...request, goalId: 'other' })).toBe(true)
+  expect(store.getSnapshot()).toMatchObject({ goals: [], selectedGoalId: null, linkedTasks: [], suggestions: [], generations: [],
+    overview: undefined, materials: [], taskChoices: [], loading: false, busy: false })
 })

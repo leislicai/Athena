@@ -14,3 +14,10 @@
 .offline { color: var(--athena-danger); }
 .notice { color: var(--athena-success); }
 .warning { color: var(--athena-warning); }
+
+.card { padding: clamp(16px, 3cqi, 28px); border-radius: 18px; border: 1px solid var(--athena-chat-line); }
+.label { font-size: 15px; font-weight: 500; }
+.advice { display: grid; gap: 5px; font-size: 13px; line-height: 1.65; color: var(--athena-text-secondary); }
+.advice h3 { color: var(--athena-text); }
+.confirm { padding-top: 18px; border-top: 1px solid var(--athena-chat-line); }
+.confirm .path { background: var(--athena-choice); color: var(--athena-choice-ink); }

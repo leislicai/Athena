@@ -1,49 +1,27 @@
 /** One explicitly requested, private side-chat summary delivered to its own main conversation. */
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { WorkRuntime } from './runtime.ts'
-import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
+import { approvedRevision, type Review, type Stamp } from '../../../../service/translation/review.ts'
+import type { ArtifactRecordRow, BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import { workMessage } from './message.ts'
 import { artifactValue } from '../../../../service/work/store.ts'
 
-/**
- * Require an immediate, directed request before sharing a personal summary.
- * @param message - current human input only.
- * @returns the requested delivery scope, if any.
- */
-export function mainSummaryIntent(message: UserMessage): 'summary' | 'text-only' | undefined {
-  if (message.source.kind !== 'user') return undefined
-  const input = message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-    .replace(/^\s*>.*$/gmu, '').trim()
-  // Match an instruction, not a mention in a quote, pasted example, question, or future condition.
-  if (/^(?:please )?(?:send|post|share) (?:a |the |this )?(?:chat )?summary to (?:my |the )?main chat[.!]?$/iu.test(input)) return 'summary'
-  if (!input.includes('主') || input.length > 500 || /[?？`]|[\r\n]/u.test(input)) return undefined
-  const compact = input.replace(/\s+/gu, '').replace(/[。！!]+$/u, '')
-  const command = compact.replace(/[，,](?:只(?:要|发|传|保留)(?:文字|正文|文本|摘要)|(?:不要|不用|无需|别|不)(?:带|附上|附带|发|传|附)?(?:附件|文件|成果卡?))$/u, '')
-  const scope = command === compact ? 'summary' : 'text-only'
-  if (/请勿|不要|别|不用|不必|不许|先不|暂不|禁止|取消|无需|是否|怎么|如何|为什么|如果|假如|除非|等我|确认后|稍后|定时|每天|明天再|再说|吗|示例|翻译|解释|提示词|没收到|失败|不发|不同步|不汇总|不转发|不传|不推送|勿发|勿转|勿传|勿汇总|勿同步|先等|稍等|待确认|同意后|设置为|预约|提醒我/u.test(command)) return undefined
-  const direct = command.replace(/^(?:请你?|麻烦你?|帮我|帮忙|给我|现在|立即|直接|再|你){0,5}/u, '')
-  // A trailing clause must itself be a summary preference, not a status report or a correction.
-  const instruction = direct.replace(/[，,](?:只写|只发|只要|重点|保留|带上|附上|附带|简短|简洁|用|分成|包含|列出)[^，,。；！]{1,60}$/u, '')
-  const inMain = /^(?:在|去|向|给)(?:我的|个人)?主(?:聊天?|会话|对话)(?:里|中)?(?:发一份|做个|做一下|发个)?(?:同步|汇报|汇总|总结)(?:一下)?(?:本次|这次|这段|当前|这个)?(?:旁聊|聊天|对话|讨论|工作|进展|内容|记录|的){0,4}(?:吧)?$/u
-  if (inMain.test(instruction)) return scope
-  const target = /(?:回|到|给|至|去)(?:我的|个人)?主(?:聊天?|对话|会话)(?:里|中)?(?:吧)?$/u.exec(instruction)
-  if (!target) return undefined
-  const action = instruction.slice(0, target.index)
-  const verb = /(?:汇总|总结|归纳|整理|同步|汇报|转发|发送|推送|发|传)(?:一下|好|后|然后|并|再|一份|这段|这个|本次|当前|聊天|旁聊|对话|记录|内容|结果|结论|要点|摘要|总结|汇总|进展|发送|同步|推送|转发|发|，|,){0,12}$/u.exec(action)
-  if (!verb) return undefined
-  const subject = action.slice(0, verb.index)
-  // A time next to the verb can schedule delivery. A date inside the topic ("周五的会议记录") need not.
-  if (/(?:后再|后才|完再|之后|以后|的时候|等通知|定期|定时)$/u.test(subject)) return undefined
-  const when = subject.replace(/(?:再|才)$/u, '').replace(/(?:准时|自动|的时候)$/u, '')
-  if (/(?:明天|后天|今晚|明早|明晚|下周|下个月|月底|周末|(?:周|星期|礼拜)[一二三四五六日天]|早上|上午|中午|下午|傍晚|晚上|稍后|以后|确认|通过|批准|同意|之后|完成后|审核完|等通知)$/u.test(when)) return undefined
-  if (/(?:\d{1,2}[:：]\d{2}|[零一二三四五六七八九十两\d]{1,3}(?:点(?:半|[零一二三四五六七八九十\d]{1,3}分)?|号|日))$/u.test(when)) return undefined
-  const explicit = /^(?:把|将)[^，,。！？；]{1,80}$/u.test(subject)
-    || /^(?:这段|这次|本次|当前|本|这个|这些|以上|上述|刚刚|刚才|这里的|聊天|旁聊|对话|记录|工作|内容|结果|结论|要点|摘要|讨论|的|都|也|一并){0,16}$/u.test(subject)
-  return explicit ? scope : undefined
+import { humanText } from '../translation/runtime.ts'
+import type { Draft, HostSnapshot, Verdict } from '../../../../contracts/translation.ts'
+import { permittedVersions, reviewCandidate } from '../../../../service/translation/authorization.ts'
+import { deliveryReply } from '../../../../service/translation/expression.ts'
+import { verifyDelivery, type Receipt } from '../../../../service/translation/evidence.ts'
+import { recognizeSummary } from '../../../../service/translation/intent.ts'
+
+/** Keep the source check here, never classify the rewritten instructions as a user command. */
+export function mainSummaryIntent(message: UserMessage) {
+  const text = humanText(message)
+  return text === undefined ? undefined : recognizeSummary(text)
 }
 
 /** Eligible files come from visible side-chat deliveries and work discussed in this chat. */
@@ -66,6 +44,9 @@ function candidates(store: WorkStore, binding: BindingRow) {
  * @returns delivery guidance or empty text for ordinary messages.
  */
 export function mainSummaryPrompt(store: WorkStore, binding: BindingRow, human: UserMessage): string {
+  const draft = confirmedPreview(store, binding.session_id, human)
+  if (draft) return '用户确认发送指定版文字汇总。调用 athena_send_to_main 一次。宿主只采用用户核对过的原版，忽略改写和附件。'
+  if (outstanding(store, binding.session_id)) return ''
   const intent = mainSummaryIntent(human)
   if (!intent || store.mainFor(binding.session_id) === binding.session_id || store.isDeletedChat(binding.session_id)) return ''
   const files = intent === 'text-only' ? [] : [...candidates(store, binding).values()].map(file => ({ name: file.name, versionId: file.version_id, version: file.version_number }))
@@ -77,23 +58,61 @@ export function mainSummaryPrompt(store: WorkStore, binding: BindingRow, human: 
   ].join('\n')
 }
 
-function authorized(agent: Agent, binding: BindingRow | undefined) {
+function activeHuman(agent: Agent, binding: BindingRow | undefined) {
   if (agent.session.header.origin === 'subagent' || binding?.origin !== 'human' || binding.session_id !== agent.session.id
     || binding.user_seq === null || binding.turn_seq === null) return
   const event = agent.session.eventAt(SessionSeq(binding.user_seq))
   if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !('rpcId' in event.data.source)
     || event.data.source.rpcId !== binding.request_id) return
-  const intent = mainSummaryIntent(event.data)
-  if (!intent) return
   for (let index = agent.session.seq - 1; index >= binding.turn_seq; index--) {
     const row = agent.session.eventAt(SessionSeq(index))
     if (row?.type === 'turn/end') return
-    if (row?.type === 'turn/start') return row.seq === binding.turn_seq ? intent : undefined
+    if (row?.type === 'turn/start') return row.seq === binding.turn_seq ? event.data : undefined
+  }
+}
+
+function authorized(agent: Agent, binding: BindingRow | undefined, store: WorkStore) {
+  const human = activeHuman(agent, binding)
+  if (!human || !binding || store.translation.intent(binding.session_id, binding.task_id)?.active.noSend) return
+  if (confirmedPreview(store, binding.session_id, human)) return 'text-only'
+  return outstanding(store, binding.session_id) ? undefined : mainSummaryIntent(human)
+}
+
+/** Offline observation only. The caller supplies its own draft reader, never a model-provided snapshot. */
+export function reviewCurrentSummary(candidate: unknown, host: {
+  agent: Agent
+  runtime: WorkRuntime
+  store: WorkStore
+  currentMain: () => string | undefined
+  readDraft: () => (Omit<Draft, 'bodySha256'> & { body: string; restriction: HostSnapshot['pendingRestriction'] }) | undefined
+}): Verdict {
+  const { agent, runtime, store } = host
+  const sessionId = agent.session.id
+  const denied = { kind: 'reject', reason: 'identity' } as const
+  try {
+    const binding = runtime.bindingOf(sessionId)
+    const human = activeHuman(agent, binding)
+    if (!binding || !human || binding.user_seq === null || binding.turn_seq === null) return denied
+    const ownMainId = store.mainFor(sessionId)
+    if (ownMainId === sessionId || ownMainId !== host.currentMain() || store.isDeletedChat(sessionId)) return denied
+    const draft = host.readDraft()
+    if (!draft) return { kind: 'reject', reason: 'stale' }
+    const { request_id: requestId, user_seq: userSeq, turn_seq: turnSeq } = binding
+    return reviewCandidate(candidate, {
+      sessionId, requestId, userSeq, turnSeq, ownMainId, activeHumanBinding: true, liveSideOwnedByUser: true,
+      current: { id: draft.id, revision: draft.revision, destinationId: draft.destinationId, versionIds: draft.versionIds,
+        bodySha256: createHash('sha256').update(draft.body, 'utf8').digest('hex') },
+      source: { kind: 'human', sessionId, rpcId: requestId, userSeq, turnSeq, rawIntent: mainSummaryIntent(human) ?? 'none' },
+      pendingRestriction: draft.restriction, readableVersionIds: [...candidates(store, binding).keys()],
+      operation: store.translation.delivery(sessionId, ownMainId, requestId) ?? 'new',
+    })
+  } catch {
+    return denied
   }
 }
 
 /**
- * DSH clears unclaimed inbox items on clean shutdown. Recover a delivered summary
+ * DSH clears unclaimed inbox items on clean shutdown. Recover a delivered summary or reminder
  * only until it enters model history. The original insertion stays the sole UI row.
  * @param agent - destination main agent.
  * @param messages - inputs about to enter the next human turn.
@@ -104,17 +123,24 @@ export function includeDeliveredSummaries(agent: Agent, messages: UserMessage[])
   const missing: UserMessage[] = []
   for (let index = agent.session.seq - 1; index >= 0; index--) {
     const event = agent.session.eventAt(SessionSeq(index))
-    if (event?.type === 'user/message' && (event.data.source.kind === 'user' || event.data.source.kind === 'plugin:athena-side-summary')) break
+    if (event?.type === 'user/message') {
+      if (event.data.source.kind === 'user') break
+      pending.add(event.data.id)
+    }
     if (event?.type !== 'agent/inbox/spliced') continue
     for (const item of event.data.inserted) {
-      if (item.source.kind === 'plugin:athena-side-summary' && !pending.has(item.id)) missing.unshift(item)
+      if ((item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice')
+        && !pending.has(item.id)) {
+        missing.unshift(item)
+        pending.add(item.id)
+      }
     }
   }
   return missing.length ? [...missing, ...messages] : messages
 }
 
 /** Wait for the main turn without splicing text between a model call and its tool results. */
-async function atRest<T>(agent: Agent, signal: AbortSignal, write: () => Promise<T>): Promise<T> {
+export async function atRest<T>(agent: Agent, signal: AbortSignal, write: () => Promise<T>): Promise<T> {
   const cancelled = Promise.withResolvers<never>()
   const onAbort = () => cancelled.reject(signal.reason)
   signal.throwIfAborted()
@@ -143,7 +169,7 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
   ctx.on('agent/turn-stopping', ({ agent, turn, signal }) => {
     const binding = runtime.bindingForTurn(agent.session.id, turn)
     if (signal.aborted || !binding || store.mainFor(agent.session.id) === agent.session.id
-      || store.isDeletedChat(agent.session.id) || !authorized(agent, binding)) return
+      || store.isDeletedChat(agent.session.id) || !authorized(agent, binding, store)) return
     const tried = agent.session.snapshotEvents().some(event => event.seq > binding.user_seq! && (
       (event.type === 'tool/call' && event.data.name === 'athena_send_to_main')
       || (event.type === 'user/message' && event.data.source.kind === 'plugin:athena-work'
@@ -165,46 +191,170 @@ export function installMainSummary(ctx: Context, store: WorkStore, runtime: Work
     },
     execute: async ({ summary, versionIds }, { agent, signal }) => {
       const binding = agent && runtime.bindingOf(agent.session.id)
-      if (!agent || !binding || !authorized(agent, binding)) throw new Error('未发送。需要用户在当前旁聊明确要求汇总到主聊。')
+      if (!agent || !binding || !authorized(agent, binding, store)) throw new Error('未发送。需要用户在当前旁聊明确要求汇总到主聊。')
       const side = agent.session.id
       const main = store.mainFor(side)
       const valid = () => main !== side && main === currentMain() && store.mainFor(side) === main && !store.isDeletedChat(side)
       if (!valid()) throw new Error('未发送。仅可从个人旁聊汇总到所属主聊。')
+      const original = activeHuman(agent, binding)
+      const preview = original && confirmedPreview(store, side, original)
+      if (preview) {
+        const result = await postPreview({ ctx, store, runtime, currentMain }, side, preview, false, signal, () => {
+          const latest = runtime.bindingOf(side)
+          return latest?.request_id === binding.request_id && !!authorized(agent, latest, store)
+        })
+        if (result.status !== 'delivered') throw new Error(deliveryReply('unknown'))
+        return deliveryReply('delivered')
+      }
       const body = summary.trim()
       if (!body || body.length > 12000) throw new Error('未发送。请提供 1 到 12000 字的汇总正文。')
       const target = await runtime.resolveAgent(main)
       return atRest(target, signal, async () => {
         signal.throwIfAborted()
         const current = runtime.bindingOf(side)
-        const scope = authorized(agent, current)
+        const scope = authorized(agent, current, store)
         if (!valid() || target.session.id !== main || target.session.header.origin === 'subagent'
           || !scope || current?.request_id !== binding.request_id) throw new Error('未发送。当前聊天已变化。')
-        const existing = target.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced'
-          && event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary'
-            && item.source.side === side && item.source.requestId === binding.request_id))
-        if (!existing) {
-          const requested = scope === 'text-only' ? [] : versionIds ?? []
-          const available = candidates(store, binding)
-          const files = [...new Set(requested)].map(id => {
-            const file = available.get(id)
-            if (!file) throw new Error('未发送。请重新选择列出的成果版本，或仅发送汇总正文。')
-            return artifactValue(file)
-          })
-          // Automatic titles can contain several sentences of the first private prompt.
-          const first = agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.source.kind === 'user')
-          const original = first?.type === 'user/message' ? first.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ').trim().replace(/\s+/gu, ' ') : ''
-          const name = store.chatName(side)
-          const title = (original.startsWith(name) ? name.split(/[，。；！？,;\n]/u)[0] || '本次讨论' : name).replace(/[\\*`_<>[\]~|]/gu, '\\$&')
-          const message = createUserMessage({
-            source: { kind: 'plugin:athena-side-summary', side, requestId: binding.request_id, files },
-            content: [{ type: 'text', text: `这是「${title}」旁聊的汇总。\n\n${body}` }],
-          })
-          // Let DSH admit the model-facing context after the system prompt, even on a brand-new main chat.
-          target.inject(message)
+        const request = binding.request_id
+        const journal = store.translation
+        const readReceipt = (): Receipt | undefined => {
+          for (const event of target.session.snapshotEvents()) {
+            if (event.type !== 'agent/inbox/spliced') continue
+            for (const { source } of event.data.inserted) {
+              if (source.kind === 'plugin:athena-side-summary' && source.side === side && source.requestId === request) {
+                return { requestId: source.requestId, side: source.side, destinationId: target.session.id,
+                  versionIds: source.files.map(file => file.versionId) }
+              }
+            }
+          }
         }
-        await ctx.sessions.flush(target.session)
-        return existing ? '本次汇总已送达主聊，未重复发送。' : '汇总已送达主聊。'
+        const existing = readReceipt()
+        const prior = journal.delivery(side, main, request)
+        if (prior === 'delivered') return deliveryReply(prior, true)
+        // An interrupted attempt might have committed before shutdown. Reconcile, never re-inject.
+        if (prior && !existing) throw new Error(deliveryReply('unknown'))
+        const requested = existing?.versionIds ?? permittedVersions(scope, versionIds ?? [])
+        const available = !existing && requested.length ? candidates(store, binding) : undefined
+        const files = existing ? [] : requested.map(id => {
+          const file = available?.get(id)
+          if (!file) throw new Error('未发送。请重新选择列出的成果版本，或仅发送汇总正文。')
+          return artifactValue(file)
+        })
+        if (!prior && !journal.reserve(side, main, request)) throw new Error(deliveryReply('unknown'))
+        try {
+          if (!existing) {
+            // Automatic titles can contain several sentences of the first private prompt.
+            const first = agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.source.kind === 'user')
+            const original = first?.type === 'user/message' ? first.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join(' ').trim().replace(/\s+/gu, ' ') : ''
+            const name = store.chatName(side)
+            const title = (original.startsWith(name) ? name.split(/[，。；！？,;\n]/u)[0] || '本次讨论' : name).replace(/[\\*`_<>[\]~|]/gu, '\\$&')
+            const message = createUserMessage({
+              source: { kind: 'plugin:athena-side-summary', side, requestId: binding.request_id, files },
+              content: [{ type: 'text', text: `这是「${title}」旁聊的汇总。\n\n${body}` }],
+            })
+            // Let DSH admit the model-facing context after the system prompt, even on a brand-new main chat.
+            target.inject(message)
+          }
+          await ctx.sessions.flush(target.session)
+          const expected = { requestId: request, side, destinationId: main, versionIds: requested }
+          if (verifyDelivery(expected, readReceipt(), true) !== 'delivered') throw new Error('Missing receipt')
+          journal.settle(side, main, request, 'delivered')
+          return deliveryReply('delivered', !!existing)
+        } catch {
+          journal.settle(side, main, request, 'unknown')
+          throw new Error(deliveryReply('unknown'))
+        }
       })
     },
   }))
+}
+
+/** Only an explicit confirmation can submit a previously reviewed version. */
+function confirmedPreview(store: WorkStore, side: string, human: UserMessage) {
+  const draft = store.translation.reviews.current(side)
+  const text = humanText(human)
+  return process.env.ATHENA_TRANSLATION_REVIEW === '1' && draft?.status === 'draft' && draft.expires > Date.now()
+    && text && approvedRevision(text) === draft.revision && draft.versionIds.length === 0 ? draft : undefined
+}
+
+function outstanding(store: WorkStore, side: string) {
+  const draft = store.translation.reviews.current(side)
+  return draft && (draft.status === 'draft' || draft.status === 'pending' || draft.status === 'unknown')
+}
+
+export interface SummaryHost {
+  ctx: Context
+  runtime: WorkRuntime
+  store: WorkStore
+  currentMain: () => string | undefined
+}
+
+export function previewFiles(store: WorkStore, draft: Review) {
+  const origin = store.binding(draft.requestId)
+  if (!origin || origin.origin !== 'human' || origin.session_id !== draft.side) throw new Error('原请求无效。')
+  return draft.scope === 'summary' ? candidates(store, origin) : new Map<string, ArtifactRecordRow>()
+}
+
+/** Reserve and inject synchronously, after the idle wait. No branch re-injects an uncertain operation. */
+export async function postPreview(host: SummaryHost, side: string, stamp: Stamp, lookup: boolean,
+  signal: AbortSignal, recheck: () => boolean): Promise<Review> {
+  const { ctx, runtime, store, currentMain } = host
+  const book = store.translation.reviews
+  const main = currentMain()
+  if (!main || main === side || main !== store.mainFor(side) || store.isDeletedChat(side)) throw new Error('会话不可用。')
+  const target = await runtime.resolveAgent(main)
+  return atRest(target, signal, async () => {
+    signal.throwIfAborted()
+    const old = book.current(side)
+    if (!old || old.id !== stamp.id || old.revision !== stamp.revision || old.token !== stamp.token
+      || main !== currentMain() || main !== store.mainFor(side) || old.destinationId !== main
+      || target.session.id !== main || target.session.header.origin === 'subagent' || store.isDeletedChat(side)) {
+      throw new Error('会话或草稿已变化。')
+    }
+    if (old.status === 'delivered' || old.status === 'cancelled') return old
+    if (old.status === 'draft' && lookup) return old
+    const title = '旁聊汇总 · 第' + String(old.revision) + '版'
+    const payload = title + '\n\n' + old.body
+    if (old.status === 'draft') {
+      if (process.env.ATHENA_TRANSLATION_REVIEW !== '1' || !recheck()) throw new Error('本次授权已失效。')
+      const binding = store.binding(old.requestId)
+      if (!binding || store.translation.intent(side, binding.task_id)?.active.noSend
+        || store.translation.intent(side, null)?.active.noSend) throw new Error('当前禁止投递。')
+      const readable = previewFiles(store, old)
+      const files = old.versionIds.map(id => {
+        const file = readable.get(id)
+        if (!file) throw new Error('附件版本已失效。')
+        return artifactValue(file)
+      })
+      const message = createUserMessage({
+        source: { kind: 'plugin:athena-side-summary', side, requestId: old.id, files },
+        content: [{ type: 'text', text: payload }],
+      })
+      store.atomic(() => {
+        book.claim(side, main, stamp, new Set(readable.keys()))
+        if (!store.translation.reserve(side, main, old.id)) throw new Error('请核对原操作。')
+      })
+      try { target.inject(message) } catch {
+        store.translation.settle(side, main, old.id, 'unknown')
+        return book.reconcile(side, main, stamp, false)
+      }
+    }
+    let confirmed = false
+    try {
+      await ctx.sessions.flush(target.session)
+      const expected = { requestId: old.id, side, destinationId: main, versionIds: old.versionIds }
+      confirmed = target.session.snapshotEvents().some(event => event.type === 'agent/inbox/spliced'
+        && event.data.inserted.some(item => {
+          const source = item.source
+          if (source.kind !== 'plugin:athena-side-summary' || item.content.length !== 1
+            || item.content[0]?.type !== 'text' || item.content[0].text !== payload) return false
+          return verifyDelivery(expected, { side: source.side, requestId: source.requestId, destinationId: target.session.id,
+            versionIds: source.files.map(f => f.versionId) }, true) === 'delivered'
+        }))
+    } catch { /* Preserve the original operation for a later lookup. */ }
+    return store.atomic(() => {
+      store.translation.settle(side, main, old.id, confirmed ? 'delivered' : 'unknown')
+      return book.reconcile(side, main, stamp, confirmed)
+    })
+  })
 }

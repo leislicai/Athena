@@ -20,3 +20,17 @@
   .field { grid-template-columns: minmax(0, 1fr) auto; }
   .field > span:first-child, .field small { grid-column: 1 / -1; }
 }
+
+.connection, .editor { display: grid; gap: 14px; padding: 16px; border-radius: 16px; background: var(--athena-chat-hover); }
+.connection button { background: var(--athena-panel); }
+.model + .model { border-top: 1px solid var(--athena-chat-line); }
+.model > span { font-weight: 500; }
+.model > span small { font-weight: 400; }
+.filter { width: 100%; margin: 6px 0 12px; }
+.dialog form h3 { padding-top: 14px; border-top: 1px solid var(--athena-chat-line); font-weight: 550; }
+.dialog form { gap: 12px; }
+.footer { position: sticky; bottom: 0; background: var(--athena-panel); padding-block: 10px; justify-content: end; }
+
+.summary { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+.summary span { display: grid; gap: 4px; flex: 1 1 180px; font-size: 13px; color: var(--athena-text-secondary); }
+.summary strong { color: var(--athena-text); font-size: 14px; }

@@ -5,7 +5,7 @@ import type {
   AthenaActivityItem, AthenaContextRequestSnapshotValue, AthenaPlanValue as PlanValue, AthenaTaskDetail as
   TaskDetail, AthenaWorkStreamFrame, AthenaWorkEventFrame, AthenaWorkEventType,
   AthenaMemorySelectionSetRequest, AthenaTaskWorkspaceActionRequest, AthenaArtifactVersionValue,
-  AthenaMessageArtifactsBatchGetRequest
+  AthenaMessageArtifactsBatchGetRequest, AthenaTaskQueryRequest, AthenaTaskQueryValue
 } from '@athena/contracts'
 import * as lists from './work/lists.ts'
 import * as activity from './work/activity.ts'
@@ -28,6 +28,7 @@ const EMPTY_GROUPS: WorkGroups = { needsYou: [], active: [], needsMaterials: [],
 
 const INITIAL_STATE: WorkState = {
   today: null,
+  todayError: false,
   focus: null,
   index: null,
   drawerTaskId: null,
@@ -56,6 +57,7 @@ const INITIAL_STATE: WorkState = {
   activityBeforeSeq: undefined,
   activityAfterSeq: undefined,
   activityLoading: false,
+  activityError: null,
   contextPreview: null,
   memorySelection: null,
   executionContext: null,
@@ -283,7 +285,8 @@ export class WorkStore implements WorkStoreFace {
     if (!pinned.ok) console.warn('[athena-client] taskQuery pinned rejected', pinned.error.code)
     this.patch({
       error: !today.ok && !focus.ok && !index.ok && !recent.ok && !pinned.ok ? 'load' : null,
-      ...today.ok ? { today: today.value.groups } : {},
+      todayError: !today.ok,
+      ...today.ok ? { today: today.value.groups, unreadResultSeq: (today.value.unreadResultSeq ?? 0) > this.seenThrough ? today.value.unreadResultSeq ?? 0 : 0 } : {},
       ...focus.ok && selection === this.selectionId ? { focus: focus.value } : {},
       ...index.ok ? { index: index.value, sideChats: index.value.sideChats ?? [] } : {},
       ...recent.ok ? { recent: recent.value.items } : {},
@@ -303,9 +306,41 @@ export class WorkStore implements WorkStoreFace {
     if (this.state.activities !== null && this.state.activityAfterSeq !== undefined) await this.loadNewActivity()
   }
 
+  /** The work page owns its cursor. Never replace the library's relation list with filtered rows. */
+  readonly queryWork = async (request: AthenaTaskQueryRequest): Promise<AthenaTaskQueryValue> => {
+    const result = await this.remote.taskQuery(request)
+    if (!result.ok) throw new Error(result.error.code)
+    return result.value
+  }
+
   /** Read or refresh one all/pinned work list from the Host. */
   loadTaskList(scope: WorkListScope, append = false): Promise<void> {
     return lists.loadTaskList(this.access, scope, append)
+  }
+
+  private seenThrough = 0
+  readonly resultsSeen = async (seq: number) => {
+    if (!this.remote.resultsSeen || seq <= this.seenThrough) return
+    const result = await this.remote.resultsSeen({ throughSeq: seq })
+    if (!result.ok || this.disposed) return
+    this.seenThrough = Math.max(this.seenThrough, result.value)
+    if ((this.state.unreadResultSeq ?? 0) <= this.seenThrough) this.patch({ unreadResultSeq: 0 })
+  }
+
+  /** Calendar navigation reads a separate slice without replacing the live feed. */
+  readonly readActivityArchive = async (request: {calendar: true} | {day: string; beforeSeq?: number}) => {
+    const result = await this.remote.activityList({ ...request, limit: 100 })
+    if (!result.ok) throw new Error(result.error.code)
+    return result.value
+  }
+
+  /** Results own their cursor. Never advance the timeline while browsing deliveries. */
+  readonly readResults = async (beforeSeq?: number) => {
+    const result = await this.remote.activityList({
+      resultsOnly: true, limit: 20, ...(beforeSeq === undefined ? {} : { beforeSeq }),
+    })
+    if (!result.ok) throw new Error(result.error.code)
+    return result.value
   }
 
   /** Read the latest activity page or an older page. */

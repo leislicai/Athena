@@ -1,3 +1,6 @@
+import { Tooltip } from '@athena/platform/client-ui-primitives'
+import { IconActivity, IconWorkList, IconLibrary } from './nav-icons.tsx'
+import { QuickGroups } from './quick-groups.tsx'
 import { PlanEditor } from '../conversation/plan-editor.tsx'
 import ui from '../theme/page.module.css'
 import css from './quick.module.css'
@@ -12,9 +15,14 @@ import { renderQuickFooter } from './quick-footer.tsx'
 
 export { type QuickWorkDraft, EMPTY_QUICK_DRAFT, type QuickPanelProps } from './quick-panel-types.tsx'
 
+const filters = [
+  ['quick.all', IconActivity], ['work.today.pending', IconWorkList],
+  ['quick.outputsFilter', IconLibrary],
+] as const
+
 /** In-app navigation for the floating work panel. */
 export function QuickPanel({
-  t, feed, state, conversation, work, pending, assistants, drafts, onDraftChange, onAddResources,
+  t, feed, state, conversation, work, pending, library, assistants, drafts, onDraftChange, onAddResources,
   onSupplement, onResume, onReadPlan, onApprove, onRevise, onConfirmResult, onReadReceipt,
   onReadDetail, onEnterWork, onNewWork, onNewRequest, onRefresh, onOpenInWorkspace, onOpenFile
 }: QuickPanelProps) {
@@ -23,7 +31,7 @@ export function QuickPanel({
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,
-    setSupplementing, editing, setEditing, filter, visibleRows, supplementing, requestIds, bindings,
+    setSupplementing, editing, setEditing, filter, rows, supplementing, requestIds, bindings,
     visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
     enterError
   } = useQuickRoute({ work, state })
@@ -39,20 +47,27 @@ export function QuickPanel({
     conversation, onNewRequest, setSupplementing, onSupplement, onOpenInWorkspace, route, showDetail,
     onResume, editing, setEditing, setPlan, currentDetail, isNew, taskId, drafts
   })
+  const count = work.todayError ? 0 : rows?.pending.length ?? 0
+  const unread = Boolean(work.unreadResultSeq)
   return (
-    <section className={css.quick} aria-label={t('quick.open')} onKeyDown={event => {
+    <QuickGroups><section data-route={route.kind} className={css.quick} aria-label={t('quick.open')} onKeyDown={event => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.repeat || route.kind === 'list') return
       event.preventDefault()
       if (entering === null && !newSubmitting && !supplementing) goBack()
     }}>
       <header className={css.pageHead}>
         {route.kind === 'list' ? <div role="group" aria-label={t('activity.title')} className={`${ui.tabs} ${css.filters}`}>
-          {(['quick.all', 'quick.active', 'quick.outputsFilter'] as const).map(key =>
-            <button type="button" key={key} aria-pressed={filter === key} onClick={() => {
+          {filters.map(([key, Glyph]) => <Tooltip key={key} portal label={t(key)} side="top">
+            <button type="button" aria-label={t(key)} aria-pressed={filter === key} onClick={() => {
               setFilter(key)
               listPosition.current = 0
               if (scroll.current) scroll.current.scrollTop = 0
-            }}>{t(key)}</button>)}
+            }}>
+              <Glyph size={17} />
+              {key === 'work.today.pending' && count > 0 && <b className={css.tabBadge}>{count > 99 ? '99+' : count}</b>}
+              {key === 'quick.outputsFilter' && unread && <b className={css.tabDot} title={t('quick.unread')} />}
+            </button>
+          </Tooltip>)}
         </div> : <>
           <button type="button" className={css.back} onClick={goBack} disabled={entering !== null || newSubmitting || supplementing}>
             <Icon name="back" />{t(route.kind === 'chat' ? 'quick.backDetails' : 'quick.backList')}
@@ -74,8 +89,8 @@ export function QuickPanel({
       }}>
         {route.kind === 'list' ? <>
           {renderQuickList({
-            filter, heading, t, visibleRows, work, onRefresh, showDetail, entering, state, supplementing,
-            primaryAction, feed
+            filter, heading, t, rows, work, onRefresh, showDetail, entering, state, supplementing,
+            primaryAction, feed: { ...feed, onOpenFile, unread }
           })}
         </> : route.kind === 'detail' && task !== undefined ? (
           renderQuickDetail({
@@ -95,10 +110,10 @@ export function QuickPanel({
         route, entering, openNewWork, t, feed, onOpenInWorkspace, task, work, supplementing,
         primaryAction, onResume, closed, state, enterWork, isConversation, draftId, above, stickToLatest,
         setAbove, scroll, busyElsewhere, isNew, conversation, selected, sendNewWork, taskId, workingHere,
-        newSubmitting, draft, onDraftChange, newRequests, assistants, onAddResources
+        newSubmitting, draft, onDraftChange, newRequests, assistants, onAddResources, ...library ? { library } : {}
       })}
       {editing === null ? null : <PlanEditor key={editing.planId} t={t} plan={editing} busy={work.busy} onCancel={() => setEditing(null)}
         onSubmit={(steps, summary) => { void onRevise(editing, steps, summary).then(() => setEditing(null)) }} />}
-    </section>
+    </section></QuickGroups>
   )
 }

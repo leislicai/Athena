@@ -5,11 +5,12 @@ import type { SessionId } from '@athena/platform/session/types'
 import type { SessionBinding, SessionEventLikeEntry, SessionReference } from '@athena/platform/api-session-controller/client'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 import type {
-  AthenaConversationValue, AthenaCurrentConversationRequest, AthenaResourceRef, AthenaSideChatChange
+  AthenaConversationValue, AthenaCurrentConversationRequest, AthenaResourceRef, AthenaSideChatChange,
+  AthenaSummaryReviewRequest, AthenaSummaryReviewValue
 } from '@athena/contracts'
 import type { ModelSelection, SessionSelectModelRequest, SessionOpenWorkspacePathRequest } from '@athena/platform/api-session-controller/types'
 import { type SharedConversationServices, type ConversationState, type ConversationStore } from './conversation/contracts.ts'
-import { messagesOf, streamingOf } from './conversation/messages.ts'
+import { LiveReply, messagesOf, streamingOf } from './conversation/messages.ts'
 import { approvalIssueOf, activityOf, modelProjectionOf } from './conversation/projections.ts'
 export * from './conversation/contracts.ts'
 export { messagesOf, streamingOf, approvalIssueOf }
@@ -26,7 +27,7 @@ const INITIAL_STATE: ConversationState = {
   sending: false,
   error: null,
   draft: '',
-  streaming: [],
+  streaming: [], thinking: false,
   modelSelection: null,
   modelError: false,
 }
@@ -87,7 +88,7 @@ export class SharedConversation implements ConversationStore {
     this.clearRetry()
     try {
       this.release()
-      this.patch({ phase: 'connecting', error: null, streaming: [] })
+      this.patch({ phase: 'connecting', error: null, streaming: [], thinking: false })
       const generation = this.generation
       await this.connect(generation)
       if (generation !== this.generation) this.release()
@@ -317,6 +318,16 @@ export class SharedConversation implements ConversationStore {
     }
   }
 
+  reviewSummary = async (request: AthenaSummaryReviewRequest): Promise<AthenaSummaryReviewValue> => {
+    const face = this.services.athena
+    if (!face.summaryReview || request.sideChatId !== this.state.sideChatId || request.sessionId !== this.state.sessionId) return {}
+    const generation = this.generation
+    const result = await face.summaryReview(request)
+    if (generation !== this.generation) return {}
+    if (!result.ok) throw new Error(result.error.code)
+    return result.value
+  }
+
   async changeSideChat(request: AthenaSideChatChange): Promise<void> {
     const result = await this.services.athena.sideChatChange(request)
     if (!result.ok) throw new Error(result.error.code)
@@ -385,20 +396,51 @@ export class SharedConversation implements ConversationStore {
   private attach(binding: SessionBinding): void {
     const { eventSource, session } = binding
     let previous: readonly SessionEventLikeEntry[] = []
+    let revision: number | undefined
+    let live = new LiveReply([])
+    let frame: number | undefined
+    const cancelFrame = (): void => {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+    }
+    const paint = (): void => {
+      frame = undefined
+      if (this.binding !== binding || this.disposed || !this.state.running) return
+      this.patch({ streaming: live.snapshot(), thinking: live.thinking })
+    }
     const publish = (): void => {
       if (this.disposed || this.binding !== binding) return
       const { openState, running } = session.getSnapshot()
+      if (openState !== 'open') { cancelFrame(); revision = undefined }
       if (openState === 'error') {
         this.connectionFailed('observe')
         return
       }
       if (openState !== 'open') {
-        if (this.state.phase !== 'connecting') this.patch({ phase: 'connecting', streaming: [] })
+        if (this.state.phase !== 'connecting') this.patch({ phase: 'connecting', streaming: [], thinking: false })
         return
       }
       this.clearRetry()
       this.retryDelay = 500
-      const entries = eventSource.getSnapshot().entries
+      const window = eventSource.getSnapshot()
+      const current = this.state.phase === 'subscribed' && this.state.running === running
+      // DSH notifies both the event feed and the session for the same chunk.
+      if (current && revision !== undefined && revision === window.revision) return
+      const contiguous = revision !== undefined && revision + 1 === window.revision
+      revision = window.revision
+      const delta = window.change
+      if (current && running && contiguous && delta.kind === 'append' && delta.entries.every(row => row.type === 'transient')) {
+        let changed = false
+        for (const row of delta.entries) changed = live.append(row) || changed
+        if (!changed || frame !== undefined) return
+        // Show first text immediately. Coalesce only subsequent deltas in the same frame.
+        if (!this.state.streaming.length || live.thinking || typeof requestAnimationFrame !== 'function') paint()
+        else frame = requestAnimationFrame(paint)
+        return
+      }
+      cancelFrame()
+      const entries = window.entries
+      live = new LiveReply(entries)
       const durable = entries.filter(entry => entry.type === 'event')
       const sameEvents = durable.length === previous.length && durable.every((row, index) => row.event === previous[index]?.event)
       previous = durable
@@ -409,15 +451,17 @@ export class SharedConversation implements ConversationStore {
         error: this.state.error === 'prompt' ? 'prompt' : null,
         ...(sameEvents ? {} : { messages: messagesOf(durable),
           messageTimes: new Map(durable.filter(row => row.event.type === 'user/message'
-            || (row.event.type === 'agent/inbox/spliced' && row.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary'))).map(row => [String(row.event.seq), row.event.time])),
+            || (row.event.type === 'agent/inbox/spliced' && row.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice'))).map(row => [String(row.event.seq), row.event.time])),
           activity: activityOf(durable), turnWork: turnWorkOf(durable) }),
         approvalIssue: running ? approvalIssueOf(durable) : undefined,
-        streaming: running ? streamingOf(entries) : [],
+        streaming: running ? live.snapshot() : [],
+        thinking: running && live.thinking,
         running,
         activeTurnSeq: lastTurnEvent?.type === 'event' && lastTurnEvent.event.type === 'turn/start' ? lastTurnEvent.event.seq : undefined,
       })
     }
-    this.stopWindow = eventSource.subscribe(publish)
+    const unsubscribe = eventSource.subscribe(publish)
+    this.stopWindow = () => { cancelFrame(); unsubscribe() }
     this.stopSession = session.subscribe(publish)
     const projection = session.projections.faceOf('modelSelection')
     const publishModel = (): void => {
@@ -436,7 +480,7 @@ export class SharedConversation implements ConversationStore {
       void this.open()
     }, this.retryDelay)
     this.retryDelay = Math.min(this.retryDelay * 2, 8000)
-    this.patch({ phase: 'failed', error, streaming: [] })
+    this.patch({ phase: 'failed', error, streaming: [], thinking: false })
   }
 
   private clearRetry(): void {

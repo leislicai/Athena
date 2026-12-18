@@ -1,6 +1,6 @@
 /** Short model requests and provider-neutral connection failure classification. */
 
-import { LlmError, type LlmRuntime } from '@deepseek-ai/dsh-llm'
+import { LlmError, type FinishReason, type LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { AthenaModelConnectionReason } from '../../../../contracts/types.ts'
 
 /** A connection probe's public result. */
@@ -14,8 +14,19 @@ export function connectionReason(code: string): AthenaModelConnectionReason {
     case 'QUOTA': case 'ACCOUNT_QUOTA': return 'quota'
     case 'RATE_LIMIT': return 'rate-limited'
     case 'TRANSPORT': case 'TIMEOUT': return 'unreachable'
+    case 'HTTP_404': return 'not-found'
     case 'NO_ADAPTER': case 'INVALID_REQUEST': return 'unavailable'
     default: return 'service-error'
+  }
+}
+
+/** DSH reports adapter failures as terminal chunks, even when iteration did not throw. */
+export function probeFinish(reason: FinishReason): ConnectionCheckResult {
+  switch (reason.kind) {
+    case 'error': return { ok: false, reason: connectionReason(reason.failure.code) }
+    case 'aborted': return { ok: false, reason: 'unreachable' }
+    case 'stop': case 'max-tokens': case 'tool-calls': return { ok: true }
+    default: return { ok: false, reason: 'service-error' }
   }
 }
 
@@ -37,7 +48,8 @@ export async function checkModelConnection(llm: Pick<LlmRuntime, 'stream'>, requ
         provider: request.provider, model: request.model, purpose: 'athena-connection-check',
         messages: [{ role: 'user', content: [{ type: 'text', text: 'ping' }] }], maxTokens: 8, signal: controller.signal,
       })) {
-        if (['block-start', 'text-delta', 'reasoning-delta', 'finish'].includes(chunk.type)) return { ok: true }
+        if (chunk.type === 'finish') return probeFinish(chunk.reason)
+        if ((chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') && chunk.text.length > 0) return { ok: true }
       }
       return { ok: false, reason: 'service-error' }
     } catch (error) {

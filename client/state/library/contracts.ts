@@ -4,7 +4,7 @@ import type {
   AthenaLibraryFileReadRequest, AthenaLibraryFileValue, AthenaLibraryLinkAddRequest,
   AthenaLibraryLinkRemoveRequest, AthenaLibraryLinksListRequest, AthenaLibraryListRequest,
   AthenaLibraryManagedBrowseRequest, AthenaLibraryPage, AthenaLibraryRefreshRequest,
-  AthenaLibraryRootAttachRequest, AthenaLibraryRootBrowseRequest, AthenaLibraryRootDetachRequest,
+  AthenaLibraryRootAttachRequest, AthenaLibraryRootBrowseRequest, AthenaLibraryRootDetachRequest, AthenaLibraryManagedEditRequest, AthenaLibraryRootUpdateRequest,
   AthenaLibraryRootRegisterFileRequest, AthenaLibraryRootsValue, AthenaLibraryVersionValue,
   AthenaMessageResourcesGetRequest, AthenaMessageResourcesBatchGetRequest, AthenaResourceLinkValue,
   AthenaResourceRef, AthenaTaskInputsGetRequest, AthenaTaskInputsSetRequest,
@@ -19,6 +19,8 @@ import type {
 export interface LibraryRemoteFace {
   libraryRootList(): Promise<RemoteResult<AthenaLibraryRootsValue>>
   libraryRootAttach(request: AthenaLibraryRootAttachRequest): Promise<RemoteResult<AthenaLibraryRootsValue['roots'][number]>>
+  libraryRootUpdate(request: AthenaLibraryRootUpdateRequest): Promise<RemoteResult<AthenaLibraryRootsValue['roots'][number]>>
+  libraryManagedEdit(request: AthenaLibraryManagedEditRequest): Promise<RemoteResult<AthenaLibraryRootsValue>>
   libraryRootDetach(request: AthenaLibraryRootDetachRequest): Promise<RemoteResult<{ detached: true }>>
   libraryManagedRootRelocate(request: AthenaWorkingDirectoryRelocateRequest): Promise<RemoteResult<AthenaWorkingDirectoryRelocateValue>>
   libraryRootBrowse(
@@ -40,6 +42,7 @@ export interface LibraryRemoteFace {
     version: AthenaLibraryVersionValue
     created: boolean
   }>>
+  libraryOrganize?(request: import('@athena/contracts').AthenaLibraryOrganizeRequest): Promise<RemoteResult<{ updated: number }>>
   libraryList(request: AthenaLibraryListRequest): Promise<RemoteResult<AthenaLibraryPage<AthenaLibraryFileValue>>>
   libraryFileGet(request: AthenaLibraryFileGetRequest): Promise<RemoteResult<{
     file: AthenaLibraryFileValue
@@ -111,6 +114,7 @@ export interface RelocationState {
 
 /** State is a read-through projection; every persisted fact comes from the Host. */
 export interface LibraryState {
+  readonly catalogRevision: number
   readonly roots: AthenaLibraryRootsValue['roots']
   readonly selectedRootId: string | null
   readonly relativePath: string

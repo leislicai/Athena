@@ -7,7 +7,9 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  * @module @deepseek-ai/dsh-athena-app-api/work/store
  */
 
-import { randomUUID } from 'node:crypto'
+import { advanceIntent } from '../translation/dialogue.ts'
+import { TranslationStore } from '../translation/store.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '@athena/platform/session/types'
 import type {
@@ -19,6 +21,7 @@ import type {
   AthenaResultRef,
   AthenaStepStatus,
   AthenaTaskDetail,
+  AthenaTaskFilters,
   AthenaTaskStatus,
   AthenaTaskSummary,
   AthenaWorkActionResult,
@@ -29,6 +32,7 @@ import type {
   AthenaWorkReport,
   AthenaWorkTodayValue,
   AthenaWorkGroup,
+  AthenaActivityDay,
   AthenaActivityItem,
   AthenaActivityType,
   AthenaContextSnapshot,
@@ -191,6 +195,7 @@ interface ProjectSelectionRow {
 
 /** SQLite-backed work repository. */
 export class WorkStore {
+  readonly translation: TranslationStore
   private static row<T>(value: unknown): T { return value as T }
 
   /** @returns the row an operation just wrote or the caller named; fails loudly when it is missing. */
@@ -209,6 +214,7 @@ export class WorkStore {
    * @param db - open database whose schema already exists.
    */
   constructor(private readonly db: DatabaseSync) {
+    this.translation = new TranslationStore(db)
     const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM business_events').get() as { seq: number }
     this.lastSeq = row.seq
   }
@@ -652,21 +658,32 @@ export class WorkStore {
   }
 
   /** List a stable page of tasks; cursor values are scoped to the exact query. */
-  queryTasks(scope: 'recent' | 'all' | 'pinned' | 'goal' | 'goal-link', limit: number, goalId?: string, cursor?: string, main?: string): { rows: TaskRow[]; nextCursor?: string } {
+  queryTasks(scope: 'recent' | 'all' | 'pinned' | 'goal' | 'goal-link', limit: number, goalId?: string, cursor?: string, main?: string, options?: AthenaTaskFilters): { rows: TaskRow[]; nextCursor?: string } {
+    if (options && scope !== 'all' && scope !== 'pinned') throw new Error('athena-work: invalid filter scope')
+    const search = options?.search?.trim() ?? ''
+    const relation = options?.relation
+    if (relation !== undefined && relation !== 'linked' && relation !== 'independent') throw new Error('athena-work: invalid relation')
+    const filterKey = options?.history || relation || search ? JSON.stringify([!!options?.history, relation, search]) : undefined
     if (scope === 'recent') return { rows: this.db.prepare('SELECT * FROM tasks ORDER BY updated_at DESC, task_id DESC LIMIT 20').all() as unknown as TaskRow[] }
     let after: { updatedAt: string; taskId: string } | undefined
     if (cursor !== undefined) {
       try {
-        const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { scope: string; goalId?: string; updatedAt: string; taskId: string }
-        if (decoded.scope !== scope || decoded.goalId !== goalId || typeof decoded.updatedAt !== 'string' || typeof decoded.taskId !== 'string') throw new Error()
+        const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { scope: string; goalId?: string; updatedAt: string; taskId: string; filterKey?: string }
+        if (decoded.filterKey !== filterKey || decoded.scope !== scope || decoded.goalId !== goalId || typeof decoded.updatedAt !== 'string' || typeof decoded.taskId !== 'string') throw new Error()
         after = decoded
       } catch { throw new Error('athena-work: invalid or mismatched task cursor') }
     }
     const scoped = scope === 'goal' || scope === 'goal-link'
     if (scope === 'goal-link' && (!goalId || !main)) throw new Error('athena-work: missing goal or session')
-    const filters = scope === 'pinned' ? 'pinned = 1' : scope === 'goal' ? 'goal_id = ?'
+    let filters = scope === 'pinned' ? 'pinned = 1' : scope === 'goal' ? 'goal_id = ?'
       : scope === 'goal-link' ? '(goal_id IS NULL OR goal_id = ?)' : '1 = 1'
     const args: (string | number)[] = scoped ? [goalId ?? ''] : []
+    if (options?.history) filters += " AND status IN ('confirmed', 'cancelled')"
+    if (relation) filters += relation === 'linked' ? ' AND goal_id IS NOT NULL' : ' AND goal_id IS NULL'
+    if (search) {
+      filters += ' AND instr(lower(title), lower(?)) > 0'
+      args.push(search)
+    }
     const owner = scoped && main ? ' AND (session_id = ? OR session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?))' : ''
     if (owner) args.push(main ?? '', main ?? '')
     const pageSql = after ? ' AND (updated_at < ? OR (updated_at = ? AND task_id < ?))' : ''
@@ -676,7 +693,7 @@ export class WorkStore {
     const more = found.length > limit
     const rows = found.slice(0, limit)
     const last = rows.at(-1)
-    return { rows, ...(more && last ? { nextCursor: Buffer.from(JSON.stringify({ scope, ...(scoped ? { goalId } : {}), updatedAt: last.updated_at, taskId: last.task_id })).toString('base64url') } : {}) }
+    return { rows, ...(more && last ? { nextCursor: Buffer.from(JSON.stringify({ scope, filterKey, ...(scoped ? { goalId } : {}), updatedAt: last.updated_at, taskId: last.task_id })).toString('base64url') } : {}) }
   }
 
   setPinned(taskId: string, pinned: boolean): void {
@@ -1038,6 +1055,16 @@ export class WorkStore {
     const requirementId = randomUUID()
     this.db.prepare('INSERT INTO task_requirements(requirement_id, task_id, text, source, status, created_at) VALUES (?, ?, ?, ?, \'open\', ?)')
       .run(requirementId, taskId, text, source, now())
+    const task = this.task(taskId)
+    if (task && source === 'user') {
+      const previous = this.translation.intent(task.session_id, taskId)
+      const requestId = 'requirement/' + requirementId
+      const update = advanceIntent({ text, requestId, ...(previous ? { previous } : {}) })
+      // A note in the work drawer can narrow the scope but cannot release a restriction.
+      if (update && (!previous?.active.noCode || update.frame.active.noCode) && (!previous?.active.noSend || update.frame.active.noSend)) {
+        this.translation.rememberIntent(task.session_id, taskId, requestId, update.frame)
+      }
+    }
     this.bumpDetailRevision(taskId)
     this.append('requirement.added', { taskId, payload: { requirementId, source, text } })
     return WorkStore.row<RequirementRow>(this.db.prepare('SELECT * FROM task_requirements WHERE requirement_id = ?').get(requirementId))
@@ -1115,8 +1142,21 @@ export class WorkStore {
     }
   }
 
+  /** Capture only delivery-relevant facts. Asking about progress must not invalidate a correct draft. */
+  deliveryBasis(sessionId: string, taskId: string): string {
+    const task = this.task(taskId)
+    const files = this.db.prepare('SELECT selection_revision FROM task_file_input_selections WHERE task_id=?').get(taskId)
+    return createHash('sha256').update(JSON.stringify({
+      objective: task?.objective, plan: task?.plan_id, version: task?.plan_version, files,
+      requirements: this.requirements(taskId).filter(row => row.status === 'open'),
+      active: this.translation.intent(sessionId, taskId)?.active ?? {},
+    })).digest('hex')
+  }
+
   approveResult(taskId: string, executionId: string): void {
     this.requirePendingResult(taskId, executionId)
+    const execution = this.execution(executionId)!
+    if (!this.translation.checkCurrent(executionId, () => this.deliveryBasis(execution.session_id, taskId))) throw new Error('要求已变化，请重新核对后再验收。')
     this.markResultAccepted(executionId, true)
     this.setExecution(executionId, { status: 'confirmed', ended_at: now() })
     this.updateTask(taskId, { status: 'confirmed' })
@@ -1305,13 +1345,12 @@ export class WorkStore {
           return file?.task_id === row.task_id && file.version_id === ref.versionId && file.kind === 'deliverable'
             ? [file.name + ' · v' + String(file.version_number)] : []
         })
-        return files?.length ? files.join('、') : '等待你确认成果'
+        return files?.length ? files.join('、') : '等待确认成果'
       }
       case 'planning':
         return '正在整理计划'
       case 'running': {
-        const done = steps.filter(step => step.status === 'completed').length
-        return steps.length === 0 ? '正在执行' : `正在执行第 ${String(done)}/${String(steps.length)} 步`
+        return steps.find(step => step.status === 'in_progress')?.title ?? '正在执行'
       }
       case 'paused':
         return '已暂停'
@@ -1366,6 +1405,11 @@ export class WorkStore {
   }
 
   detail(row: TaskRow): AthenaTaskDetail {
+    const currentInstructions = this.translation.currentInstructions(row.session_id, row.task_id).map(({requestId, ...item}) => {
+      const origin = this.binding(requestId)
+      return origin?.origin === 'human' && origin.session_id === row.session_id && origin.task_id === row.task_id && origin.user_seq !== null
+        ? { ...item, userSeq: origin.user_seq } : item
+    })
     const plans = this.plans(row.task_id)
     const approved = plans.find(plan => plan.status === 'approved')
     const proposed = plans.find(plan => plan.status === 'proposed')
@@ -1379,6 +1423,7 @@ export class WorkStore {
     return {
       ...this.summary(row),
       objective: row.objective,
+      ...(currentInstructions.length ? { currentInstructions } : {}),
       requirements: this.requirements(row.task_id).map(requirement => ({
         requirementId: requirement.requirement_id, text: requirement.text,
         status: requirement.status, source: requirement.source,
@@ -1412,7 +1457,31 @@ export class WorkStore {
         default: break
       }
     }
-    return { groups }
+    const unread = this.db.prepare(`SELECT seq FROM business_events event
+      WHERE seq > (SELECT through_seq FROM athena_result_reads WHERE id=1)
+        AND ${visibleDelivery} ORDER BY seq DESC LIMIT 1`).get()
+    return { groups, unreadResultSeq: Number(unread?.seq ?? 0) }
+  }
+
+  /** A delayed acknowledgement must not clear a newer delivery. */
+  resultsSeen(throughSeq: number): number {
+    if (!Number.isSafeInteger(throughSeq) || throughSeq < 1) throw new RangeError('Invalid delivery sequence')
+    this.db.prepare(`UPDATE athena_result_reads SET through_seq=max(through_seq,?)
+      WHERE id=1 AND EXISTS (SELECT 1 FROM business_events WHERE seq=? AND type='task.awaiting_confirm')`)
+      .run(throughSeq, throughSeq)
+    return Number(this.db.prepare('SELECT through_seq FROM athena_result_reads WHERE id=1').get()?.through_seq)
+  }
+
+  /** Resolve only the exact versions submitted in this execution. */
+  private resultFiles(taskId: string, executionId: string) {
+    return this.db.prepare(`SELECT DISTINCT a.file_id AS fileId, av.version_id AS versionId, f.name
+      FROM executions e JOIN json_each(CASE WHEN json_valid(e.report_json) THEN e.report_json END,'$.artifactVersions') ref
+      JOIN athena_artifact_versions av ON av.execution_id=e.execution_id AND av.task_id=e.task_id
+        AND av.artifact_id=json_extract(ref.value,'$.artifactId') AND av.version_id=json_extract(ref.value,'$.versionId')
+      JOIN athena_artifacts a ON a.artifact_id=av.artifact_id AND a.task_id=e.task_id
+      JOIN library_files f ON f.file_id=a.file_id
+      WHERE e.task_id=? AND e.execution_id=? AND av.kind='deliverable' ORDER BY ref.key`)
+      .all(taskId, executionId) as unknown as { fileId: string; versionId: string; name: string }[]
   }
 
   focus(): AthenaWorkFocusValue {
@@ -1470,6 +1539,10 @@ export class WorkStore {
           if (this.runningExecution(session) || this.conversationActions(session, 'queued').length || this.conversationActions(session, 'running').length) {
             throw new Error('athena: chat still has active work')
           }
+          this.db.prepare('DELETE FROM athena_summary_previews WHERE session_id=?').run(session)
+          this.db.prepare('DELETE FROM athena_intent_revisions WHERE session_id=?').run(session)
+          this.db.prepare('DELETE FROM athena_report_state WHERE session_id=?').run(session)
+          this.db.prepare('DELETE FROM athena_summary_receipts WHERE session_id=?').run(session)
           this.db.prepare("UPDATE athena_side_chats SET title='' WHERE session_id=?").run(session)
         }
         this.db.prepare('INSERT OR REPLACE INTO athena_side_state VALUES (?,?)').run(session, change.action === 'archive' ? 'archived' : 'deleted')
@@ -1601,20 +1674,39 @@ export class WorkStore {
     }))
   }
 
+  /** Work intensity counts distinct work items, never the number of automated steps. */
+  activityCalendar(): AthenaActivityDay[] {
+    return this.db.prepare(`SELECT date(at,'localtime') AS day,
+      count(DISTINCT CASE WHEN type NOT LIKE 'goal.%' THEN task_id END) AS works,
+      count(*) AS events FROM business_events
+      WHERE date(at,'localtime') BETWEEN date('now','localtime','-370 days') AND date('now','localtime')
+        AND ${visibleActivity} GROUP BY day ORDER BY day`).all() as unknown as AthenaActivityDay[]
+  }
+
   /** Read one activity page from the append-only event table using SQL filtering and keyset bounds. */
-  activityPage(direction: 'before' | 'after', cursor: number, limit: number, initial = false): {
+  activityPage(direction: 'before' | 'after', cursor: number, limit: number, initial = false, resultsOnly = false, day?: string): {
     items: AthenaActivityItem[]
     nextBeforeSeq?: number
     nextAfterSeq?: number
   } {
     const op = direction === 'before' ? '<' : '>'
     const order = direction === 'before' ? 'DESC' : 'ASC'
-    const rows = this.db.prepare(`SELECT * FROM business_events
-      WHERE seq ${op} ?
-      AND type IN ('task.started','plan.proposed','plan.revised','plan.approved','execution.started','execution.reported','execution.paused','execution.resumed','execution.interrupted','step.updated','requirement.added','requirement.met','task.awaiting_confirm','task.confirmed','task.changes_requested','task.cancelled','task.pinned','task.unpinned','goal.created','goal.updated','goal.task_linked','goal.achieved','goal.suggestion_generation.started','goal.suggestion_generation.ready','goal.suggestion_generation.failed','goal.suggestion.accepted')
-      AND (type != 'execution.reported' OR json_extract(payload_json, '$.status') = 'blocked')
-      AND (type != 'requirement.added' OR json_extract(payload_json, '$.source') != 'result-review')
-      ORDER BY seq ${order} LIMIT ?`).all(cursor, limit + 1) as unknown as {
+    // Page by submission, including when a later confirmation changes its label.
+    const filter = resultsOnly ? visibleDelivery : visibleActivity
+    const preview = resultsOnly ? `(SELECT CASE WHEN json_valid(report_json)
+        THEN substr(json_extract(report_json, '$.summary'), 1, 180) END FROM executions
+        WHERE execution_id = event.execution_id AND task_id = event.task_id)` : 'NULL'
+    const rows = this.db.prepare(`SELECT event.*, ${preview} AS result_preview,
+        ${resultsOnly ? `EXISTS (SELECT 1 FROM business_events decision
+          WHERE decision.task_id=event.task_id AND decision.execution_id IS event.execution_id
+            AND decision.seq>event.seq AND decision.type='task.confirmed')` : '0'} AS accepted,
+        (SELECT title FROM tasks WHERE tasks.task_id = event.task_id) AS task_title
+      FROM business_events event WHERE seq ${op} ? AND ${filter}
+      ${day === undefined ? '' : "AND date(at,'localtime') = ?"}
+      ORDER BY seq ${order} LIMIT ?`).all(cursor, ...(day === undefined ? [] : [day]), limit + 1) as unknown as {
+      task_title: string | null
+      accepted: number
+      result_preview: string | null
       seq: number
       type: AthenaWorkEventType
       at: string
@@ -1628,17 +1720,18 @@ export class WorkStore {
     const pageRows = rows.slice(0, limit)
     if (direction === 'before') pageRows.reverse()
     const convert = (row: typeof rows[number]): AthenaWorkEventFrame => ({
-      seq: row.seq, type: row.type, at: row.at,
+      seq: row.seq, type: row.accepted ? 'task.confirmed' : row.type, at: row.at,
       ...(row.task_id === null ? {} : { taskId: row.task_id }), ...(row.goal_id === null ? {} : { goalId: row.goal_id }),
       ...(row.plan_id === null ? {} : { planId: row.plan_id }), ...(row.execution_id === null ? {} : { executionId: row.execution_id }),
       payload: JSON.parse(row.payload_json) as AthenaWorkEventPayload,
     })
     const events = pageRows.map(convert)
-    const items = events.map((event) => {
+    const items = events.map((event, index) => {
+      const taskTitle = pageRows[index]?.task_title
       const payload = event.payload
       let summary: string
       switch (event.type) {
-        case 'task.started': summary = `已创建任务：${payload.title ?? this.task(event.taskId ?? '')?.title ?? '新任务'}`; break
+        case 'task.started': summary = `已创建任务：${payload.title ?? taskTitle ?? '新任务'}`; break
         case 'requirement.added': summary = `补充要求：${payload.text ?? ''}`; break
         case 'requirement.met': summary = '已满足一项补充要求'; break
         case 'step.updated': {
@@ -1666,6 +1759,8 @@ export class WorkStore {
         case 'goal.created': summary = '已创建长期目标'; break
         case 'goal.updated': summary = '已更新长期目标'; break
         case 'goal.task_linked': summary = '目标关联工作已更新'; break
+        case 'goal.task_unlinked': summary = '已解除工作关联'; break
+        case 'goal.deleted': summary = '已删除目标，关联工作已保留'; break
         case 'goal.achieved': summary = '已确认长期目标达成'; break
         case 'goal.suggestion_generation.started': summary = '开始生成目标工作建议'; break
         case 'goal.suggestion_generation.ready': summary = '目标工作建议已生成'; break
@@ -1673,7 +1768,11 @@ export class WorkStore {
         case 'goal.suggestion.accepted': summary = '已接受目标工作建议'; break
         default: summary = '工作动态更新'
       }
+      if (resultsOnly) summary = pageRows[index]?.result_preview?.trim() ?? ''
       return { seq: event.seq, at: event.at, type: event.type as AthenaActivityType,
+        ...((resultsOnly || event.type === 'task.awaiting_confirm' || event.type === 'task.confirmed') && event.taskId && event.executionId
+          ? { files: this.resultFiles(event.taskId, event.executionId) } : {}),
+        ...(taskTitle ? { taskTitle } : {}),
         ...(event.taskId ? { taskId: event.taskId } : {}), ...(event.goalId ? { goalId: event.goalId } : {}),
         ...(event.planId ? { planId: event.planId } : {}), ...(event.executionId ? { executionId: event.executionId } : {}), summary }
     })
@@ -1739,3 +1838,14 @@ export function artifactValue(row: ArtifactRecordRow): AthenaArtifactValue {
     createdAt: row.created_at, description: row.description,
   }
 }
+
+// Review is a state change, never a second delivery.
+const visibleActivity = `type IN ('task.started','plan.proposed','plan.revised','plan.approved','execution.started','execution.reported','execution.paused','execution.resumed','execution.interrupted','step.updated','requirement.added','requirement.met','task.awaiting_confirm','task.confirmed','task.changes_requested','task.cancelled','task.pinned','task.unpinned','goal.created','goal.updated','goal.task_linked','goal.task_unlinked','goal.deleted','goal.achieved','goal.suggestion_generation.started','goal.suggestion_generation.ready','goal.suggestion_generation.failed','goal.suggestion.accepted')
+      AND (type != 'execution.reported' OR json_extract(payload_json, '$.status') = 'blocked')
+      AND (type != 'requirement.added' OR json_extract(payload_json, '$.source') != 'result-review')`
+
+const visibleDelivery = `event.type='task.awaiting_confirm' AND event.task_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM business_events decision
+    WHERE decision.task_id=event.task_id AND decision.seq>event.seq
+      AND (decision.execution_id IS event.execution_id OR decision.type='task.cancelled')
+      AND decision.type IN ('task.awaiting_confirm','task.changes_requested','task.cancelled'))`

@@ -226,9 +226,11 @@ export class AssistantStore {
 
   /** Insert one explicit one-request choice; identical retries are idempotent. */
   setRequestSelection(sessionId: string, requestId: string, assistantId: string, versionId: string): void {
-    const version = this.db.prepare('SELECT 1 FROM athena_assistant_versions WHERE assistant_id=? AND version_id=?').get(assistantId, versionId)
-    const assistant = this.db.prepare('SELECT state FROM athena_assistants WHERE assistant_id=?').get(assistantId) as { state?: string } | undefined
-    if (version === undefined || assistant?.state !== 'active') throw new Error('athena-assistant: selection must name an active saved version')
+    if (assistantId !== null) {
+      const active = this.db.prepare(`SELECT 1 FROM athena_assistant_versions v JOIN athena_assistants a
+        ON a.assistant_id=v.assistant_id WHERE a.assistant_id=? AND v.version_id=? AND a.state='active'`).get(assistantId, versionId)
+      if (!active) throw new Error('athena-assistant: selection must name an active saved version')
+    }
     this.atomic(() => {
       const current = this.db.prepare('SELECT * FROM assistant_request_selections WHERE session_id=? AND request_id=?').get(sessionId, requestId) as SelectionRow | undefined
       if (current !== undefined) {
@@ -259,7 +261,7 @@ export class AssistantStore {
         const current = this.executionPin(input.currentExecutionId)
         if (current !== undefined) {
           assistantId = current.assistant_id; versionId = current.version_id; source = 'execution-pin'
-          if (requestedAssistantId !== null && requestedVersionId !== null && input.taskId !== undefined) this.setTaskSelectionInTransaction(input.taskId, requestedAssistantId, requestedVersionId)
+          // A running execution keeps its immutable pin. Never turn a request into a task preference.
         }
       } else if (row?.state === 'armed' && requestedAssistantId !== null && requestedVersionId !== null) {
         assistantId = requestedAssistantId; versionId = requestedVersionId; source = 'request-explicit'
@@ -301,14 +303,18 @@ export class AssistantStore {
   }
 
   /** Compare-and-set the assistant used by a task's next execution. */
-  setTaskSelection(taskId: string, expectedRevision: number, assistantId: string, versionId: string): number {
-    const version = this.db.prepare('SELECT 1 FROM athena_assistant_versions WHERE assistant_id=? AND version_id=?').get(assistantId, versionId)
-    const assistant = this.db.prepare('SELECT state FROM athena_assistants WHERE assistant_id=?').get(assistantId) as { state?: string } | undefined
-    if (version === undefined || assistant?.state !== 'active') throw new Error('athena-assistant: selection must name an active saved version')
+  setTaskSelection(taskId: string, expectedRevision: number, assistantId: string | null, versionId: string | null): number {
+    if ((assistantId === null) !== (versionId === null)) throw new Error('athena-assistant: incomplete selection')
+    if (assistantId !== null) {
+      const active = this.db.prepare(`SELECT 1 FROM athena_assistant_versions v JOIN athena_assistants a
+        ON a.assistant_id=v.assistant_id WHERE a.assistant_id=? AND v.version_id=? AND a.state='active'`).get(assistantId, versionId)
+      if (!active) throw new Error('athena-assistant: selection must name an active saved version')
+    }
     return this.atomic(() => {
       const current = this.taskSelection(taskId)
       if (current.revision !== expectedRevision) throw new Error('athena-assistant: task selection revision conflict')
       const next = expectedRevision + 1
+      this.db.prepare('DELETE FROM plan_assistant_requests WHERE task_id=?').run(taskId)
       this.db.prepare(`INSERT INTO task_assistant_selections(task_id,assistant_id,version_id,revision,updated_at) VALUES(?,?,?,?,?)
         ON CONFLICT(task_id) DO UPDATE SET assistant_id=excluded.assistant_id,version_id=excluded.version_id,revision=excluded.revision,updated_at=excluded.updated_at`)
         .run(taskId, assistantId, versionId, next, now())
@@ -321,22 +327,14 @@ export class AssistantStore {
     this.atomic(() => {
       const binding = this.resolvedRequest(sessionId, requestId)
       if (binding === undefined) return
-      const current = this.taskSelection(taskId)
-      if (current.revision !== 0 || current.assistantId !== undefined) return
-      this.db.prepare('INSERT INTO task_assistant_selections(task_id,assistant_id,version_id,revision,updated_at) VALUES(?,?,?,?,?)')
-        .run(taskId, binding.assistantId, binding.versionId, 1, now())
+      this.db.prepare('INSERT OR IGNORE INTO plan_assistant_requests(task_id,session_id,request_id) VALUES(?,?,?)')
+        .run(taskId, sessionId, requestId)
     })
   }
 
   /** Read one execution's immutable assistant pin. */
   executionPin(executionId: string): ExecutionAssistantRow | undefined {
     return this.db.prepare('SELECT * FROM execution_assistants WHERE execution_id=?').get(executionId) as ExecutionAssistantRow | undefined
-  }
-
-  /** Read the latest exact assistant version adopted by a task execution. */
-  latestTaskPin(taskId: string): ExecutionAssistantRow | undefined {
-    return this.db.prepare(`SELECT ea.* FROM execution_assistants ea JOIN executions e ON e.execution_id=ea.execution_id
-      WHERE e.task_id=? ORDER BY e.started_at DESC LIMIT 1`).get(taskId) as ExecutionAssistantRow | undefined
   }
 
   /** Read one armed or resolved request selection. */
@@ -353,6 +351,7 @@ export class AssistantStore {
   adoptExecutionInTransaction(executionId: string, sessionId: string, requestId: string): void {
     const selection = this.requestSelection(sessionId, requestId)
     if (selection === undefined || selection.state !== 'resolved' || selection.resolved_json === null) return
+    this.db.prepare('DELETE FROM plan_assistant_requests WHERE session_id=? AND request_id=?').run(sessionId, requestId)
     const binding = parse<ResolvedAssistantBinding>(selection.resolved_json)
     const existing = this.executionPin(executionId)
     if (existing !== undefined) return
@@ -367,15 +366,20 @@ export class AssistantStore {
       .run(executionId, sessionId, requestId)
   }
 
-  /** Copy task-next or prior exact pin while WorkStore owns execution creation. */
+  /** Carry the planning request through approval once, independently of task preferences. */
   adoptExecutionForTaskInTransaction(executionId: string, taskId: string): void {
     if (this.executionPin(executionId) !== undefined) return
+    const pending = this.db.prepare('SELECT session_id,request_id FROM plan_assistant_requests WHERE task_id=?').get(taskId) as
+      {session_id: string; request_id: string} | undefined
+    if (pending) {
+      this.db.prepare('DELETE FROM plan_assistant_requests WHERE task_id=?').run(taskId)
+      this.adoptExecutionInTransaction(executionId, pending.session_id, pending.request_id)
+      if (this.executionPin(executionId)) return
+    }
     const next = this.taskSelection(taskId)
-    const previous = next.assistantId === undefined ? this.latestTaskPin(taskId) : undefined
-    const last = previous !== undefined && this.list().some(item => item.assistantId === previous.assistant_id) ? previous : undefined
     const defaults = this.defaults().find(row => row.category === 'general')
-    const assistantId = next.assistantId ?? last?.assistant_id ?? defaults?.assistantId
-    const versionId = next.versionId ?? last?.version_id ?? defaults?.versionId
+    const assistantId = next.assistantId ?? defaults?.assistantId
+    const versionId = next.versionId ?? defaults?.versionId
     if (assistantId === undefined || versionId === undefined) throw new Error('athena-assistant: no assistant is available for the new execution')
     this.assertActive(assistantId)
     const version = this.versionRow(assistantId, versionId)
@@ -461,14 +465,6 @@ export class AssistantStore {
     const row = this.db.prepare('SELECT * FROM athena_assistant_versions WHERE assistant_id=? AND version_id=?').get(assistantId, versionId) as VersionRow | undefined
     if (row === undefined) throw new Error('athena-assistant: unknown assistant version')
     return row
-  }
-
-  private setTaskSelectionInTransaction(taskId: string, assistantId: string, versionId: string): void {
-    this.assertActive(assistantId)
-    const revision = this.taskSelection(taskId).revision + 1
-    this.db.prepare(`INSERT INTO task_assistant_selections(task_id,assistant_id,version_id,revision,updated_at) VALUES(?,?,?,?,?)
-      ON CONFLICT(task_id) DO UPDATE SET assistant_id=excluded.assistant_id,version_id=excluded.version_id,revision=excluded.revision,updated_at=excluded.updated_at`)
-      .run(taskId, assistantId, versionId, revision, now())
   }
 
   private assertActive(assistantId: string): void {

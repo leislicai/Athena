@@ -1,5 +1,6 @@
 /** Task context preview and immutable model context snapshots. */
 
+import { AssistantSetting } from './assistant-setting.tsx'
 import { useEffect } from 'react'
 import type {
   AthenaAssistantSummary,
@@ -44,13 +45,9 @@ export interface ContextPanelProps {
   readonly assistantProfiles: AthenaAssistantOptionsValue['toolProfiles']
   readonly assistantBusy: boolean
   readonly assistantError: 'load' | 'action' | null
-  readonly onSetAssistantSelection: (choice: AssistantChoice) => void
+  readonly onSetAssistantSelection: (choice: AssistantChoice | null) => void
   readonly onLoadExecutionAssistant: (executionId: string) => void
   readonly onRetryAssistantSelection: () => void
-}
-
-function assistantSelectionKey(assistantId: string, versionId: string): string {
-  return JSON.stringify([assistantId, versionId])
 }
 
 /** Render next-use choices separately from the execution baseline and real request steps. */
@@ -72,12 +69,6 @@ export function ContextPanel({
 
   const currentExecutionId = assistantSelection?.currentExecution?.executionId
   const currentExecution = currentExecutionId === undefined ? undefined : executionAssistants[currentExecutionId]
-  const nextAssistant = assistantSelection?.assistantId === undefined
-    ? undefined
-    : assistants.find(item => item.assistantId === assistantSelection.assistantId)
-  const nextValue = assistantSelection?.assistantId === undefined || assistantSelection.versionId === undefined
-    ? ''
-    : assistantSelectionKey(assistantSelection.assistantId, assistantSelection.versionId)
   const selectedExecution = selectedExecutionId === undefined ? undefined : executionAssistants[selectedExecutionId]
 
   const toggleMemory = (row: AthenaMemoryRow, checked: boolean): void => {
@@ -110,17 +101,7 @@ export function ContextPanel({
 
       {mode === 'request' ? null : <>
         <h4 className={css.subhead}>{t('assistant.taskSelection')}</h4>
-        <label className={css.assistantPicker}>
-          <span>{t('assistant.forNextExecution')}</span>
-          <select disabled={busy || assistantBusy || assistantSelection === null} value={nextValue} onChange={(event) => {
-            const assistant = assistants.find(item => assistantSelectionKey(item.assistantId, item.headVersionId) === event.target.value)
-            if (assistant !== undefined) onSetAssistantSelection({ assistantId: assistant.assistantId, versionId: assistant.headVersionId })
-          }}>
-            {assistantSelection?.assistantId === undefined ? <option value="">{t('assistant.useDefault')}</option> : null}
-            {nextAssistant !== undefined && nextValue !== assistantSelectionKey(nextAssistant.assistantId, nextAssistant.headVersionId) ? <option value={nextValue}>{nextAssistant.name} · {t('assistant.savedVersion')}</option> : null}
-            {assistants.filter(item => item.state === 'active').map(item => <option key={item.assistantId} value={assistantSelectionKey(item.assistantId, item.headVersionId)}>{item.name} · v{item.headVersion}</option>)}
-          </select>
-        </label>
+        <AssistantSetting {...{t,assistants,assistantSelection,busy,assistantBusy,onSetAssistantSelection}}/>
         <p className={css.muted}>{t('assistant.nextExecutionHint')}</p>
         {currentExecutionId === undefined ? <p className={css.muted}>{t('assistant.noCurrentAdoption')}</p> : <div className={css.contextSnapshot}>
           <strong>{t('assistant.currentAdoption')}</strong>
@@ -195,7 +176,7 @@ export function ContextPanel({
               return <li key={id}>
                 <label className={css.contextChoice}>
                   <input type="checkbox" disabled={busy} checked={checked} onChange={event => toggleMemory(row, event.target.checked)} />
-                  <span>{row.content} <span className={css.muted}>· {t(`memory.category.${row.category}`)}</span></span>
+                  <span>{row.content}</span>
                 </label>
                 {row.sourceTaskId === undefined ? null : <button type="button" className={css.link}
                   onClick={() => { if (row.sourceTaskId !== undefined) onOpenTask(row.sourceTaskId) }}>
@@ -289,7 +270,7 @@ function AdoptionDetails({
 
 function MemorySnapshotRow({ t, row, onOpenTask }: { t: ContextPanelProps['t']; row: AthenaMemoryRow; onOpenTask: ContextPanelProps['onOpenTask'] }) {
   return <div className={css.contextMemory}>
-    <p>{row.content} <span className={css.muted}>· {t(`memory.category.${row.category}`)}</span></p>
+    <p>{row.content}</p>
     {row.sourceTaskId === undefined ? <span className={css.muted}>{t('memory.sourcePersonal')}</span> :
       <button type="button" className={css.link} onClick={() => { if (row.sourceTaskId !== undefined) onOpenTask(row.sourceTaskId) }}>
         {row.sourceTaskTitle ?? t('memory.sourceTask')}

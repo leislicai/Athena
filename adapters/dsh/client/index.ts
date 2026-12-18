@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { NS, en, zh } from '../../../client/locales.ts'
+import { IdentityStore } from '../../../client/state/identity.ts'
 import { AthenaRoot } from '../../../client/shell/root.tsx'
 import { installTokens } from './theme/tokens.ts'
 import { Approvals } from './state/approvals.ts'
@@ -45,12 +46,8 @@ export const inject = [
  * @param ctx - Client Cordis context.
  */
 export async function apply(ctx: Context): Promise<void> {
-  try {
-    await ctx.remote.$mount(athenaRemote)
-  } catch (error: unknown) {
-    console.error('[athena-client] athena remote mount failed', error)
-    return
-  }
+  // A missing remote leaves no root slot. Propagate the error to desktop boot recovery.
+  await ctx.remote.$mount(athenaRemote)
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'athena-client: dictionaries')
   ctx.effect(() => installTokens(), 'athena-client: design tokens')
@@ -60,6 +57,7 @@ export async function apply(ctx: Context): Promise<void> {
     const createConversation = () => new SharedConversation({
       sessions: scope.sessions,
       athena: {
+        summaryReview: request => scope.remote.athena.summaryReview(request),
         sideChatChange: request => scope.remote.athena.sideChatChange(request),
         conversationSearch: (request, signal) => scope.remote.athena.conversationSearch(request, signal),
         currentConversation: request => scope.remote.athena.currentConversation(request),
@@ -81,6 +79,7 @@ export async function apply(ctx: Context): Promise<void> {
       return () => modelConnections.dispose()
     }, 'athena-client: model connections')
     const workRemote: WorkRemoteFace = {
+      resultsSeen: request => scope.remote.athena.resultsSeen(request),
       workToday: () => scope.remote.athena.workToday(),
       workFocusGet: () => scope.remote.athena.workFocusGet(),
       workConversationGet: request => scope.remote.athena.workConversationGet(request),
@@ -137,6 +136,8 @@ export async function apply(ctx: Context): Promise<void> {
       goalList: () => scope.remote.athena.goalList(),
       goalCreate: request => scope.remote.athena.goalCreate(request),
       goalUpdate: request => scope.remote.athena.goalUpdate(request),
+      goalUnlinkTask: request => scope.remote.athena.goalUnlinkTask(request),
+      goalDelete: request => scope.remote.athena.goalDelete(request),
       goalLinkTask: request => scope.remote.athena.goalLinkTask(request),
       goalConfirmAchieved: request => scope.remote.athena.goalConfirmAchieved(request),
       goalSuggestWork: request => scope.remote.athena.goalSuggestWork(request),
@@ -150,6 +151,8 @@ export async function apply(ctx: Context): Promise<void> {
     const libraryRemote: LibraryRemoteFace = {
       libraryRootList: () => scope.remote.athena.libraryRootList(),
       libraryRootAttach: request => scope.remote.athena.libraryRootAttach(request),
+      libraryRootUpdate: request => scope.remote.athena.libraryRootUpdate(request),
+      libraryManagedEdit: request => scope.remote.athena.libraryManagedEdit(request),
       libraryRootDetach: request => scope.remote.athena.libraryRootDetach(request),
       libraryManagedRootRelocate: request => scope.remote.athena.libraryManagedRootRelocate(request),
       libraryRootBrowse: (request, signal) => scope.remote.athena.libraryRootBrowse(request, signal),
@@ -157,6 +160,7 @@ export async function apply(ctx: Context): Promise<void> {
       libraryRootRegisterFile: request => scope.remote.athena.libraryRootRegisterFile(request),
       libraryRefresh: request => scope.remote.athena.libraryRefresh(request),
       libraryFilePickImport: request => scope.remote.athena.libraryFilePickImport(request),
+      libraryOrganize: request => scope.remote.athena.libraryOrganize(request),
       libraryList: request => scope.remote.athena.libraryList(request),
       libraryFileGet: request => scope.remote.athena.libraryFileGet(request),
       libraryFileRead: request => scope.remote.athena.libraryFileRead(request),
@@ -187,6 +191,10 @@ export async function apply(ctx: Context): Promise<void> {
       memoryPermanentlyDelete: request => scope.remote.athena.memoryPermanentlyDelete(request),
     }
     const memory = new MemoryStore(memoryRemote)
+    const identity = new IdentityStore({
+      get: () => scope.remote.athena.identityGet(),
+      save: request => scope.remote.athena.identitySave(request),
+    })
     const assistantRemote: AssistantRemoteFace = {
       personalToolSave: request => scope.remote.athena.personalToolSave(request),
       personalToolRemove: request => scope.remote.athena.personalToolRemove(request),
@@ -234,6 +242,7 @@ export async function apply(ctx: Context): Promise<void> {
       return () => library.dispose()
     }, 'athena-client: library store')
     scope.effect(() => {
+      void identity.load()
       void memory.load()
       void memory.refreshPendingProposals()
       return () => memory.dispose()
@@ -276,7 +285,13 @@ export async function apply(ctx: Context): Promise<void> {
         'schedule.manager': { kind: 'single', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
       },
-      inject: () => ({ conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, assistants, modelConnections }),
+      inject: () => ({ conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, identity, assistants, modelConnections,
+        scheduleAPI: async (request: import('@athena/contracts').AthenaScheduleRequest) => {
+          const result = await scope.remote.athena.scheduleManage(request)
+          if (!result.ok) throw new Error('Schedule request failed')
+          return result.value
+        }
+      }),
     }, AthenaRoot), 'athena-client: root frame')
   })
 }

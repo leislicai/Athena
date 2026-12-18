@@ -18,12 +18,13 @@ export function renderChatPicker({
     <ResourcePicker
       open={pickerOpen}
       libraryLabel={t('library.title')}
-      title={t('library.pickerTitle')}
+      title={t('library.toChat')}
       closeLabel={t('library.pickerClose')}
       confirmLabel={t('library.pickerConfirm')}
       searchLabel={t('library.pickerSearch')}
       emptyLabel={t('library.pickerEmpty')}
-      sourceErrorLabel={t('library.pickerSourceError')}
+      previewOnlyLabel={t('library.previewOnly')}
+      saveNotice={t('library.attachHint')} sourceErrorLabel={t('library.pickerSourceError')}
       versionLabel={t('library.version')}
       locationLabel={t('library.location')}
       originLabel={t('library.origin')}
@@ -32,7 +33,7 @@ export function renderChatPicker({
       selectedLabel={t('library.pickerSelected')}
       loadMoreLabel={t('library.loadMore')}
       scopes={[
-        { id: 'folders', label: t('library.folders') },
+        { id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') },
         { id: 'recent', label: t('library.recent') },
         { id: 'work', label: t('library.work') },
         { id: 'goal', label: t('library.goals') },
@@ -46,14 +47,14 @@ export function renderChatPicker({
       sourceFiles={pickerScope === 'folders' ? folderSourcesOf(libraryState) : []}
       relations={pickerRelations}
       {...pickerRelationId === undefined ? {} : { selectedRelationId: pickerRelationId }}
-      searchEnabled={pickerScope === 'folders' || pickerScope === 'recent'}
+      searchEnabled={pickerScope === 'all' || pickerScope === 'folders' || pickerScope === 'recent'}
       query={libraryState.query}
       files={pickerFiles}
       selection={pickerSelection}
       loading={libraryState.loading}
       hasMore={pickerScope === 'folders'
         ? libraryState.entryCursor !== undefined || libraryState.fileCursor !== undefined
-        : pickerScope === 'recent' ? libraryState.fileCursor !== undefined
+        : pickerScope === 'all' || pickerScope === 'recent' ? libraryState.fileCursor !== undefined
           : pickerLinksCursor !== undefined}
       onScopeChange={setPickerMode}
       onRootChange={(rootId) => { void library.selectRoot(rootId) }}

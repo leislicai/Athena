@@ -1,0 +1,26 @@
+export const zh = {
+  monthly: '每月', weekdays: '每个工作日', open: '查看定时任务', new: '新建', search: '搜索定时任务', active: '已开启', paused: '已暂停', ended: '已结束', all: '全部',
+  rule: '规则', history: '运行记录', title: '任务名称', prompt: '到点后做什么', save: '保存', edit: '编辑', cancel: '取消', remove: '删除',
+  confirm: '确认删除任务及运行记录？已发到聊天的内容会保留。', resume: '恢复', pause: '暂停', run: '立即运行', empty: '暂无定时任务',
+  none: '暂无运行记录', next: '下次', last: '最后一次', after: '仅一次', at: '仅一次', daily: '每天', weekly: '每周', every: '间隔执行',
+  rrule: '自定义周期', cron: '自定义周期', source: '执行时读取', to: '结果发到', advanced: '资料和交付方式', main: '主聊',
+  origin: '创建时的对话', silent: '仅记录', work: '个人工作', chat: '创建对话的近期消息', goal: '指定目标', task: '指定工作', file: '指定资料',
+  independent: '仅任务内容', reference: '准确名称或 ID', format: '附件', text: '仅正文', md: 'Markdown', docx: 'Word', xlsx: 'Excel',
+  failed: '本次未完成', quiet: '未触发提醒', completed: '已完成', triggered: '已触发', error: '操作未完成，请核对规则或稍后重试。',
+  monitor: '仅满足条件时通知', report: '生成内容', reminder: '提醒', execute: '执行任务', current: '保留时间规则', timing: '运行时间',
+  detail: '选择一项任务查看规则与运行记录', close: '关闭', deleted: '任务已删除或无法查看', loading: '正在读取…', required: '请填写完整的名称、内容和时间',
+  auto: '自动判断', mode: '任务类型', scheduled: '定时任务', today: '今天', pending: '正在投递', delivered: '已送达', retry: '重试',
+}
+export const en: Record<keyof typeof zh, string> = {
+  monthly: 'Monthly', weekdays: 'Weekdays', open: 'View scheduled task', new: 'New', search: 'Search schedules', active: 'Active', paused: 'Paused', ended: 'Ended', all: 'All',
+  rule: 'Rule', history: 'Run history', title: 'Name', prompt: 'Instructions', save: 'Save', edit: 'Edit', cancel: 'Cancel', remove: 'Delete',
+  confirm: 'Delete this schedule and its run history? Delivered messages will remain.', resume: 'Resume', pause: 'Pause', run: 'Run now', empty: 'No scheduled tasks',
+  none: 'No runs yet', next: 'Next', last: 'Last', after: 'Once', at: 'Once', daily: 'Daily', weekly: 'Weekly', every: 'Interval', rrule: 'Custom', cron: 'Custom',
+  source: 'Read at runtime', to: 'Send results to', advanced: 'Sources and delivery', main: 'Main chat', origin: 'Original chat', silent: 'Log only',
+  work: 'Personal work', chat: 'Recent messages from original chat', goal: 'Goal', task: 'Task', file: 'File', independent: 'Instructions only',
+  reference: 'Exact name or ID', format: 'Attachment', text: 'Text only', md: 'Markdown', docx: 'Word', xlsx: 'Excel',
+  failed: 'Failed', quiet: 'No alert', completed: 'Completed', triggered: 'Triggered', error: 'Action failed. Check the rule or try again.',
+  monitor: 'Notify only when triggered', report: 'Generate content', reminder: 'Reminder', execute: 'Run task', current: 'Keep schedule', timing: 'Run time',
+  detail: 'Select a task to see its rule and history', close: 'Close', deleted: 'This task is unavailable', loading: 'Loading…', required: 'Enter a name, instructions and time',
+  auto: 'Automatic', mode: 'Task type', scheduled: 'Scheduled task', today: 'Today', pending: 'Sending', delivered: 'Delivered', retry: 'Retry',
+}

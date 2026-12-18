@@ -2,6 +2,7 @@
 """Assemble the Athena sources in a pinned DSH build tree, without overwriting local edits."""
 from pathlib import Path
 import shutil
+import tempfile
 import argparse, hashlib, json, os, re, subprocess, sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +12,9 @@ HOST = Path("packages/athena/app-api")
 APP = Path("packages/athena/app")
 LOCK = ADAPTER / "compatibility.json"
 # DSH's Typert, workspace checks and Electron packager resolve these exact paths.
+DESKTOP_STORAGE = Path("apps/desktop/src/athena-storage")
 MOUNTS = {
+    "adapters/dsh/desktop": DESKTOP_STORAGE,
     "client": CLIENT / "src/client",
     "service": HOST / "src",
     "team": HOST / "src/team",
@@ -39,6 +42,7 @@ def relative(source, target):
 def layout():
     mapping = {}
     destinations = set()
+    client_styles = {}
     for source, target in MOUNTS.items():
         for path in sorted((ROOT / source).rglob("*")):
             if not path.is_file() or path.name == ".DS_Store":
@@ -49,6 +53,12 @@ def layout():
             if path.is_symlink() or set(suffix.parts) & {"node_modules", ".git", "lib", ".env"}:
                 raise ValueError(f"Unexpected build input {path}")
             dest = target / suffix
+            # DSH injects styles once per plugin and basename, even across directories.
+            if dest.is_relative_to(CLIENT) and dest.suffix == ".css":
+                previous = client_styles.get(dest.name)
+                if previous is not None:
+                    raise ValueError(f"Duplicate client stylesheet name: {previous} and {path.relative_to(ROOT)}")
+                client_styles[dest.name] = path.relative_to(ROOT)
             if dest in destinations:
                 raise ValueError(f"Duplicate output {dest}")
             destinations.add(dest)
@@ -131,7 +141,7 @@ def assemble(dsh, write):
     changes = []
     for name in sorted(set(prior) | set(outputs)):
         target = dsh / name
-        if not target.resolve().is_relative_to(dsh) or not any(Path(name).is_relative_to(x) for x in (HOST, APP, CLIENT)):
+        if not target.resolve().is_relative_to(dsh) or not any(Path(name).is_relative_to(x) for x in (HOST, APP, CLIENT, DESKTOP_STORAGE)):
             raise ValueError(f"Invalid output path {name}")
         current = digest(target.read_bytes()) if target.exists() else None
         if current == hashes.get(name):
@@ -171,11 +181,29 @@ def prepare(dsh):
     assemble(dsh, True)
 
 
+def test_translation():
+    """Run the application rules without assembling or importing a harness."""
+    with tempfile.TemporaryDirectory(prefix="athena-translation-") as folder:
+        root = Path(folder)
+        for name in ("service/translation", "tests/translation"):
+            shutil.copytree(ROOT / name, root / name)
+        for name in ("contracts/translation.ts", "service/work/schema.ts"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, root / name)
+        suites = sorted(root.glob("tests/translation/*.test.mjs"))
+        if not suites:
+            raise ValueError("No standalone translation tests found")
+        subprocess.run(["node", "--test", *suites], cwd=root, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["prepare", "sync", "check", "test", "build"])
+    parser.add_argument("command", choices=["prepare", "sync", "check", "test", "test-translation", "build"])
     parser.add_argument("--dsh", type=Path, default=ROOT / "vendor/deepseek-harness")
     args = parser.parse_args()
+    if args.command == "test-translation":
+        test_translation()
+        return
     dsh = args.dsh.resolve()
     if args.command == "prepare":
         prepare(dsh)
@@ -197,6 +225,9 @@ def main():
                 raise ValueError("Unexpected pnpm shim")
             os.environ["PATH"] = str(bindir) + os.pathsep + os.environ["PATH"]
     if args.command == "test":
+        test_translation()
+        for suite in ("tests/storage/*.test.mjs", "plugins/memory/tests/*.test.js"):
+            subprocess.run(["node", "--test", *sorted(ROOT.glob(suite))], cwd=ROOT, check=True)
         subprocess.run(["node_modules/.bin/vitest", "run", str(CLIENT / "tests"), str(HOST / "tests"),
                         "apps/desktop/tests/athena-product-profile.spec.ts", "apps/desktop/tests/athena-visibility.spec.ts",
                         "packages/schedule/tool-schedule/tests", "packages/schedule/schedule/tests/delivery.spec.ts",

@@ -67,7 +67,7 @@ export function renderQuickTranscript({
         <span className={css.label}>{t('role.assistant')}</span>
         <ReplyContent t={t} text={tail} streaming />
       </article> : (workingHere || (isNew && newSubmitting)) && !state.approvalIssue
-        && !messages.some(message => message.turnSeq === state.activeTurnSeq && visibleReplies.has(message.id)) ? <ConversationProgress t={t} writing={false}
+        && !messages.some(message => message.turnSeq === state.activeTurnSeq && visibleReplies.has(message.id)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
         pending={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pending}
         pendingFile={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pendingFile} /> : null}
     </>

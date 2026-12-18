@@ -36,9 +36,9 @@ function props(): ContextPanelProps {
 describe('Work detail materials and preferences', () => {
   it('groups preferences, history and continuation settings into closed disclosures', () => {
     const html = renderToStaticMarkup(<WorkContextPanel {...props()} />)
-    expect(html).toContain('这次用到的偏好')
+    expect(html).toContain('这次用到的记忆')
     expect(html).toContain('查看处理记录')
-    expect(html).toContain('继续工作时的助手与偏好')
+    expect(html).toContain('继续工作时的助手与记忆')
     expect(html).not.toMatch(/<details[^>]*\sopen(?:\s|=|>)/u)
     expect(html).not.toContain('基线')
     expect(html).not.toContain('Host')
@@ -49,14 +49,14 @@ describe('Work detail materials and preferences', () => {
   it('shows continuation controls during the first work without a recorded run', () => {
     const html = renderToStaticMarkup(<WorkContextPanel {...props()} baseline={null} />)
     expect(html).toContain('选择助手')
-    expect(html).toContain('由 Athena 选择相关偏好')
+    expect(html).toContain('由 Athena 选择相关记忆')
     expect(html).not.toContain('查看处理记录')
-    expect(html).not.toContain('这次用到的偏好')
+    expect(html).not.toContain('这次用到的记忆')
   })
 
   it('keeps the conversation request view available through the existing context panel', () => {
     const html = renderToStaticMarkup(<ContextPanel {...props()} mode="request" />)
     expect(html).toContain('本次采用内容')
-    expect(html).not.toContain('继续工作时的助手与偏好')
+    expect(html).not.toContain('继续工作时的助手与记忆')
   })
 })

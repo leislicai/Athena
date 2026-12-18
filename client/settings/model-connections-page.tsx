@@ -25,7 +25,7 @@ export function ModelConnectionsPage({ t, store, conversation, selectedProvider 
   const [selected, setSelected] = useState(selectedProvider)
   useEffect(() => { if (selectedProvider !== undefined) setSelected(selectedProvider) }, [selectedProvider])
   const providers = state.providers.filter(provider => provider.row.configured && (provider.state !== 'unconfigured' || provider.row.removable))
-  const provider = providers.find(item => item.provider === selected) ?? providers[0]
+  const provider = providers.find(item => item.provider === selected) ?? providers.find(item => item.provider === state.current?.provider) ?? providers[0]
   const removeProvider = async (item: ProviderConnectionView): Promise<boolean> => {
     setRemoving(true)
     setActionError(null)
@@ -62,15 +62,21 @@ export function ModelConnectionsPage({ t, store, conversation, selectedProvider 
     {adding ? <AddProvider t={t} store={store} onClose={() => setAdding(false)}
       onAdded={(provider) => { setSelected(provider); setAdding(false) }} /> : null}
     <header className={ui.heading}>
-      <h1>{t('settings.models')}</h1>
+      <div><h1>{t('settings.models')}</h1><p>{t('prefs.modelsHint')}</p></div>
       <button type="button" className={ui.primary} onClick={() => setAdding(true)}>{t('connections.add')}</button>
     </header>
+    {state.catalog && state.current && (state.current.provider !== state.catalog.default.provider || state.current.model !== state.catalog.default.model) &&
+      <div className={css.summary}>
+        <span>{t('prefs.activeModel')}<strong>{state.current.provider} / {state.current.model}</strong></span>
+        <span>{t('prefs.defaultModel')}<strong>{state.catalog.default.provider} / {state.catalog.default.model}</strong></span>
+      </div>}
     {actionError === null ? null : <p className={ui.error} role="alert">{t(actionError)}</p>}
     {state.status === 'error' ? <p className={ui.error} role="alert">{t('connections.loadError')}
       <button type="button" onClick={() => { void store.refresh() }}>{t('connections.retry')}</button></p> : null}
     {state.status === 'loading' && providers.length === 0 ? <p>{t('connections.loading')}</p> : null}
     <div className={`${ui.split} ${ui.catalog}`}>
       <nav className={ui.index} aria-label={t('connections.providers')}>
+        <h2>{t('prefs.connected')}</h2>
         {providers.map(item => <CatalogCard key={item.provider} t={t} title={item.row.entry.displayName}
           selected={provider?.provider === item.provider} busy={removing}
           onSelect={() => setSelected(item.provider)}
@@ -120,6 +126,8 @@ function ProviderDetails({ t, store, provider, conversation, editRequest }: {
   const baseURL = typeof value === 'object' && value !== null && 'baseURL' in value && typeof value.baseURL === 'string'
     ? value.baseURL : provider.row.entry.defaultBaseURL ?? ''
   const [editing, setEditing] = useState(false)
+  const [filter, setFilter] = useState('')
+  const models = provider.models.filter(model => `${model.name} ${model.id}`.toLowerCase().includes(filter.trim().toLowerCase()))
   const [endpointDraft, setEndpointDraft] = useState(baseURL)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -162,14 +170,22 @@ function ProviderDetails({ t, store, provider, conversation, editRequest }: {
   }
   return <section className={ui.detail}>
     <header className={ui.row}><h2>{provider.row.entry.displayName}</h2><ProviderStatus t={t} provider={provider} /></header>
+    {!editing && <div className={css.connection}>
+    <div className={ui.row}><h3>{t('prefs.details')}</h3>
+      <button type="button" disabled={!writable || busy} onClick={() => {
+        setEndpointDraft(baseURL); setDraft(''); setError(null); setEditing(true)
+      }}>{t('prefs.edit')}</button>
+    </div>
     <div className={css.field}><span>{t('connections.key')}</span><code>{provider.key?.masked ?? t('connections.missing-key')}</code>
       {provider.key?.writable === false ? <small>{t('connections.envKey')}</small> : null}
     </div>
     <div className={css.field}><span>{t('connections.endpoint')}</span><span className={css.wrap}>{baseURL}</span></div>
+    </div>}
     {!editing ? null : <form className={css.editor} onSubmit={event => { event.preventDefault(); void save() }}>
       <label>{t('connections.endpoint')}<input autoFocus type="url" value={endpointDraft} disabled={busy || !writable} onChange={event => setEndpointDraft(event.target.value)} /></label>
       <label>{t('connections.key')}<input type="password" autoComplete="off" value={draft} placeholder={provider.key?.masked ?? ''}
         disabled={busy || !writable || provider.key?.writable === false} onChange={event => setDraft(event.target.value)} /></label>
+      {provider.key?.writable === false && <small>{t('connections.envKey')}</small>}
       <div className={ui.actions}><button type="submit" className={ui.primary} disabled={busy || !writable}>{t(busy ? 'connections.saving' : 'connections.save')}</button>
         <button type="button" disabled={busy} onClick={() => { setEditing(false); setDraft(''); setError(null) }}>{t('connections.cancel')}</button></div>
     </form>}
@@ -177,18 +193,19 @@ function ProviderDetails({ t, store, provider, conversation, editRequest }: {
     <div className={css.check}><span>{t('connections.checkedAt')}
       <small title={provider.checkedAt === undefined ? undefined : new Date(provider.checkedAt).toLocaleString()}>
         {provider.checkedAt === undefined ? t('connections.neverChecked') : checkedAge(t, provider.checkedAt)}</small>
-    </span><button type="button" disabled={busy || provider.state === 'checking'}
+    </span><button type="button" disabled={busy || editing || provider.state === 'checking'}
       onClick={() => { void store.check(provider.provider) }}>{t(provider.state === 'checking'
         ? 'connections.checking' : 'connections.check')}</button></div>
     <section className={css.models}><h3>{t('connections.models')} · {provider.models.length}</h3>
-      {provider.models.length === 0 ? <p>{t('connections.noModels')}</p> : provider.models.map((model) => {
+      {(provider.models.length > 4 || filter) && <input className={css.filter} type="search" aria-label={t('prefs.providerFilter')} placeholder={t('prefs.providerFilter')} value={filter} onChange={event => setFilter(event.target.value)} />}
+      {models.length === 0 ? <p>{t(provider.models.length ? 'prefs.noResults' : 'connections.noModels')}</p> : models.map((model) => {
         const isDefault = state.catalog?.default.provider === provider.provider && state.catalog.default.model === model.id
         const current = state.current?.provider === provider.provider && state.current.model === model.id
         return <div className={css.model} key={model.id}><span className={css.wrap}>{model.name || model.id}
           {model.name === model.id ? null : <small>{model.id}</small>}</span>
         <div className={css.tags}>{isDefault ? <small>{t('connections.default')}</small> : null}
           {current ? <small>{t('connections.current')}</small> : null}</div>
-        <button type="button" disabled={busy || isDefault || conversationState.sessionId === null} onClick={() => {
+        <button type="button" disabled={busy || editing || isDefault || conversationState.sessionId === null} onClick={() => {
           void conversation.selectModel({ provider: provider.provider, model: model.id,
             ...model.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: model.reasoning.defaultEffort } })
             .then(() => store.refresh())

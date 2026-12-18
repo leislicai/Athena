@@ -1,5 +1,6 @@
 /** Model-facing Athena work tools. */
 
+import { checkPresentation } from '../translation/audit.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -20,7 +21,7 @@ const OPEN: ReadonlySet<AthenaTaskStatus> = new Set(['awaiting_start', 'planning
  * @param runtime - work runtime that owns session bindings and execution dispatch.
  * @param library - library store that freezes and reads execution inputs.
  */
-export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRuntime, library: LibraryStore): void {
+export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRuntime, library: LibraryStore, python?: () => Promise<string>): void {
   ctx.tools.register(defineTool({
     name: 'athena_work_start',
     description: 'Register the work being performed in this turn before changing files or running commands. Simple work executes directly; complex multi-step work must submit a plan and wait for confirmation. In a turn bound to an accepted goal task in awaiting_start, reuse that task and its recorded complexity; otherwise, an open bound task is reused unless startsNew is true.',
@@ -85,6 +86,7 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       const running = store.runningExecution(sessionId)
       if (running !== undefined) throw new Error('athena-work: another task is already running in this conversation')
       const task = store.createTask({ title: args.title, objective: args.objective, complex: args.complex, sessionId, originUserSeq: binding.user_seq ?? undefined })
+      if (binding.origin === 'human' && binding.task_id === null) store.translation.attachTask(sessionId, task.task_id, binding.request_id)
       if (projectSelection !== undefined) store.associateProjectSelection(binding.request_id, sessionId, task.task_id)
       await runtime.prepareTaskWorkspace(exec.agent!, task.task_id, task.title)
       if (projectSelection !== undefined) await ctx.workingDirectory.set(exec.agent!, projectSelection.source_path, exec.signal)
@@ -115,7 +117,7 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       artifactId: { type: 'string', required: true }, fileId: { type: 'string', required: true }, versionId: { type: 'string', required: true },
       versionNumber: { type: 'integer', required: true }, sha256: { type: 'string', required: true }, mimeType: { type: 'string', required: true },
       executionId: { type: 'string', required: true }, workspaceRelativePath: { type: 'string', required: true },
-    } }, render: (_args, value) => [{ type: 'text', text: `Registered ${value.workspaceRelativePath} (${value.sha256}).` }] },
+    } }, render: (_args, value) => [{ type: 'text', text: `Registered ${value.workspaceRelativePath}. artifactId=${value.artifactId} sha256=${value.sha256}` }] },
     async execute(args, exec) {
       const agent = exec.agent
       const sessionId = sessionOf(agent)
@@ -255,31 +257,57 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       status: { type: 'string', required: true, enum: ['done', 'blocked'] },
       summary: { type: 'string', required: true },
       outputs: { type: 'array', items: { type: 'string' } },
-      artifactIds: { type: 'array', items: { type: 'string' }, description: 'Optional stable artifact ids to include in the final result. Omit to include the latest version of every deliverable.' },
+      artifactIds: { type: 'array', items: { type: 'string' }, description: 'Optional artifactId values returned by athena_artifact_register. Never use a SHA-256 digest, path or fileId. Omit to include the latest version of every deliverable.' },
       reasonKind: { type: 'string', enum: ['materials', 'decision'] },
     },
     output: {
-      schema: { type: 'object', additionalProperties: false, properties: { accepted: { type: 'boolean', required: true }, nextText: { type: 'string', required: true } } },
+      schema: { type: 'object', additionalProperties: false, properties: {
+        accepted: { type: 'boolean', required: true }, nextText: { type: 'string', required: true }, checkText: { type: 'string' },
+      } },
       render: (_args, value) => [{ type: 'text', text: value.nextText }],
+      presentationMeta: (_args, value) => value.checkText ? { athenaDeliveryCheck: value.checkText } : null,
     },
     async execute(args, exec) {
       const sessionId = sessionOf(exec.agent)
       const binding = mustBinding(runtime, sessionId)
       const execution = runtime.executionOf(sessionId)
       if (execution === undefined || execution.status !== 'running') throw new Error('athena-work: no running execution for this turn')
-      if (execution.result_ref_json !== null) throw new Error('athena-work: this execution already reported a result')
+      if (execution.result_ref_json !== null || (execution.report_json && process.env.ATHENA_TRANSLATION_AUDIT === '1')) throw new Error('athena-work: this execution already reported a result')
       if (args.status === 'blocked' && args.reasonKind === undefined) throw new Error('athena-work: blocked reports must include reasonKind')
       const artifactVersions = args.status === 'done'
         ? store.resolveReportArtifactVersions(execution.execution_id, args.artifactIds)
         : undefined
+      let checkedSummary: string | undefined
+      if (artifactVersions && process.env.ATHENA_TRANSLATION_AUDIT === '1') {
+        const basis = store.deliveryBasis(sessionId, execution.task_id)
+        const audit = await checkPresentation(store, library, execution.execution_id, artifactVersions,
+          python ?? (async () => { throw new Error('无法读取文件。') }), exec.signal)
+        exec.signal.throwIfAborted()
+        if (runtime.bindingOf(sessionId)?.request_id !== binding.request_id ||
+          store.execution(execution.execution_id)?.status !== 'running') throw new Error('执行已变化，不能用旧结果交付。')
+        if (audit) {
+          if (audit.ok && basis !== store.deliveryBasis(sessionId, execution.task_id)) throw new Error('要求已变化，当前结果不可交付。')
+          const failures = store.translation.noteCheck(execution.execution_id, audit.ok, audit.summary,
+            basis)
+          if (!audit.ok) {
+            if (failures === 1) return { accepted:false, checkText: audit.summary, nextText: audit.summary + '请仅在原授权范围内修正一次，再提交新版本。' }
+            const summary = audit.summary + '已停止自动修正。请确认下一步如何取舍。'
+            store.report(execution.execution_id, {status:'blocked',summary,reasonKind:'decision'}, binding.turn_seq ?? undefined)
+            await runtime.freezeProjectExecution(execution.execution_id)
+            return {accepted:false,nextText:summary,checkText:summary}
+          }
+          checkedSummary = audit.summary
+        }
+      }
       store.report(execution.execution_id, {
-        status: args.status, summary: args.summary,
+        status: args.status, summary: checkedSummary ?? args.summary,
         ...(args.outputs === undefined ? {} : { outputs: args.outputs }),
         ...(artifactVersions === undefined ? {} : { artifactIds: artifactVersions.map(ref => ref.artifactId), artifactVersions }),
         ...(args.reasonKind === undefined ? {} : { reasonKind: args.reasonKind }),
       }, binding.turn_seq ?? undefined)
       await runtime.freezeProjectExecution(execution.execution_id)
-      return { accepted: true, nextText: store.summary(store.task(execution.task_id)!).nextText }
+      return { accepted: true, nextText: checkedSummary ?? store.summary(store.task(execution.task_id)!).nextText,
+        ...(checkedSummary ? { checkText: checkedSummary } : {}) }
     },
   }))
 }

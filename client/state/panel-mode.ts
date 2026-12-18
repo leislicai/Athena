@@ -2,7 +2,7 @@
  * Desktop panel mode for the single Athena window.
  *
  * The Electron preload owns `window.dshDesktop.panel`; this store only narrows
- * the four-method contract in place and falls back to a browser preview query
+ * the panel contract in place and falls back to a browser preview query
  * when no bridge exists. `focusToken` advances on every mode event, including a
  * repeat of the same mode, so reopening the shortcut panel can return to its work list.
  * @module @deepseek-ai/dsh-athena-client/client/state/panel-mode
@@ -13,6 +13,9 @@ export type PanelMode = 'workspace' | 'quick'
 
 /** Bridge exposed by the desktop preload for the current window. */
 export interface DesktopPanelBridge {
+  setIndicators?(value: { pending: number; running: boolean; unread: boolean }): void
+  /** Notify Desktop only after the React workspace has committed. */
+  workspaceReady?(): void
   /** Read the current mode. */
   getMode(): Promise<PanelMode>
   /** Switch modes; resolves with the applied mode. */
@@ -21,7 +24,7 @@ export interface DesktopPanelBridge {
   hide(): Promise<void>
   /** Subscribe to mode broadcasts; the returned function unsubscribes. */
   onModeChange(listener: (mode: PanelMode) => void): () => void
-  onToggleQuick?(listener: () => void): () => void
+  onToggleQuick?(listener: (intent?: 'open') => void): () => void
   onOrbFiles?(listener: (paths: readonly string[]) => void): () => void
 }
 
@@ -43,6 +46,26 @@ declare global {
     /** Desktop preload bridge; absent in a plain browser. */
     dshDesktop?: { panel?: DesktopPanelBridge; workNotifications?: DesktopWorkNotificationsBridge }
   }
+}
+
+/** Allow a paint before revealing the native window, even when hidden frames are throttled. */
+export function signalWorkspaceReady(): (() => void) | undefined {
+  const panel = window.dshDesktop?.panel
+  if (!panel?.workspaceReady) return
+  let frame: number | undefined
+  const cancel = (): void => {
+    window.clearTimeout(timer)
+    if (frame !== undefined) window.cancelAnimationFrame(frame)
+  }
+  const ready = (): void => {
+    cancel()
+    panel.workspaceReady?.()
+  }
+  const timer = window.setTimeout(ready, 250)
+  if (typeof window.requestAnimationFrame === 'function') {
+    frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(ready) })
+  }
+  return cancel
 }
 
 /** Mode plus a focus generation for repeat shows. */

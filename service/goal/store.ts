@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '@athena/platform/session/types'
 import type {
   AthenaGoalAcceptResult,
+  AthenaGoalDeleteRequest,
   AthenaGoalAcceptSuggestionRequest,
   AthenaGoalSuggestionGenerationValue,
   AthenaGoalSuggestionValue,
@@ -184,6 +185,45 @@ export class GoalStore {
     })
   }
 
+  /** Detach only the requested relationship, never the task's current owner by mistake. */
+  unlinkTask(goalId: string, taskId: string, sessionId: SessionId): AthenaGoalValue {
+    return this.work.atomic(() => {
+      const goal = this.require(goalId)
+      this.requireActive(goal)
+      const task = this.work.task(taskId)
+      if (!task || task.goal_id !== goalId || !this.work.canDiscuss(sessionId, task)) {
+        throw new Error('athena-goal: task link changed or unavailable')
+      }
+      this.work.updateTask(taskId, { goal_id: null })
+      this.db.prepare('UPDATE goals SET updated_at = ? WHERE goal_id = ?').run(now(), goalId)
+      this.work.append('goal.task_unlinked', { goalId, taskId, payload: { summary: '已解除工作关联' } })
+      return this.value(this.require(goalId))
+    })
+  }
+
+  /** Delete goal-owned data in one transaction. Do not cancel, delete or move any work or files. */
+  deleteGoal(input: AthenaGoalDeleteRequest, sessionId: SessionId): { goalId: string } {
+    const { goalId, expectedRevision, expectedLinkedTaskCount } = input
+    return this.work.atomic(() => {
+      const goal = this.require(goalId)
+      this.expectRevision(goal, expectedRevision)
+      if (this.db.prepare("SELECT 1 FROM athena_goal_suggestion_generations WHERE goal_id=? AND status='generating'").get(goalId)) {
+        throw new Error('athena-goal: analysis in progress')
+      }
+      const tasks = this.db.prepare('SELECT * FROM tasks WHERE goal_id=?').all(goalId) as unknown as TaskRow[]
+      if (tasks.length !== expectedLinkedTaskCount || tasks.some(task => !this.work.canDiscuss(sessionId, task))) {
+        throw new Error('athena-goal: linked work changed or unavailable')
+      }
+      for (const task of tasks) this.work.updateTask(task.task_id, { goal_id: null })
+      this.db.prepare("DELETE FROM resource_links WHERE target_kind='goal' AND target_id=?").run(goalId)
+      this.db.prepare('DELETE FROM athena_goal_suggestions WHERE goal_id=?').run(goalId)
+      this.db.prepare('DELETE FROM athena_goal_suggestion_generations WHERE goal_id=?').run(goalId)
+      this.db.prepare('DELETE FROM goals WHERE goal_id=?').run(goalId)
+      this.work.append('goal.deleted', { goalId, payload: { title: goal.title, summary: '已删除目标，关联工作已保留' } })
+      return { goalId }
+    })
+  }
+
   /** Explicitly mark an active goal achieved. @param goalId - goal to confirm. @param expectedRevision - current goal revision. @param note - optional confirmation note. @returns the achieved goal. */
   confirmAchieved(goalId: string, expectedRevision: number, note?: string): AthenaGoalValue {
     return this.work.atomic(() => {
@@ -318,7 +358,7 @@ export class GoalStore {
       const goal = this.require(suggestion.goal_id)
       if (suggestion.status === 'accepted' && suggestion.task_id !== null) {
         const task = this.work.task(suggestion.task_id)
-        if (!task || !this.work.canDiscuss(input.sessionId, task)) throw new Error('athena-goal: accepted task is missing')
+        if (!task || task.goal_id !== goal.goal_id || !this.work.canDiscuss(input.sessionId, task)) throw new Error('athena-goal: accepted task is missing or detached')
         return {
           goal: this.value(goal), suggestion: this.suggestionValue(suggestion, goal.revision),
           task: this.work.detail(task), disposition: suggestion.disposition ?? 'linked',

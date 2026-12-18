@@ -13,6 +13,7 @@ import css from './resource-picker.module.css'
 /** A file row projected for display; transport DTOs stay in the owning store. */
 export interface ResourcePickerFileView {
   readonly fileId: string
+  readonly currentVersionId?: string
   readonly fileName: string
   readonly displayPath?: string
   readonly originPath?: string
@@ -32,7 +33,7 @@ export interface ResourcePickerVersionView {
 }
 
 /** Picker scope presented in the prototype information hierarchy. */
-export type ResourcePickerScope = 'folders' | 'recent' | 'work' | 'goal'
+export type ResourcePickerScope = 'all' | 'folders' | 'recent' | 'work' | 'goal'
 
 /** One selectable library location and its user-visible path. */
 export interface ResourcePickerRootView {
@@ -75,6 +76,8 @@ export interface ResourcePickerProps {
   readonly confirmLabel: string
   readonly searchLabel: string
   readonly emptyLabel: string
+  readonly previewOnlyLabel?: string
+  readonly saveNotice?: string
   readonly sourceErrorLabel: string
   readonly versionLabel: string
   readonly locationLabel: string
@@ -128,7 +131,7 @@ function OpenResourcePicker({
   confirmLabel,
   searchLabel,
   emptyLabel,
-  sourceErrorLabel,
+  previewOnlyLabel, saveNotice, sourceErrorLabel,
   versionLabel,
   locationLabel,
   originLabel,
@@ -208,7 +211,7 @@ function OpenResourcePicker({
               key={item.id}
               type="button"
               aria-current={scope === item.id ? 'page' : undefined}
-              onClick={() => onScopeChange(item.id)}
+              disabled={preparing} onClick={() => onScopeChange(item.id)}
             >{item.label}</button>
           ))}
         </nav>
@@ -260,7 +263,8 @@ function OpenResourcePicker({
             ? <p className={css.empty}>{emptyLabel}</p> : null}
           {files.map((file) => {
             const currentVersion = selectedVersion(file.fileId)
-            const checkedVersion = currentVersion ?? file.versions.at(-1)?.versionId
+            const checkedVersion = currentVersion ?? file.currentVersionId ?? file.versions.at(-1)?.versionId
+            const available = file.versions.find(version => version.versionId === checkedVersion)?.readable === true
             const selected = currentVersion !== undefined
             return (
               <article key={file.fileId} className={css.fileRow}>
@@ -268,7 +272,7 @@ function OpenResourcePicker({
                   <input
                     type="checkbox"
                     checked={selected}
-                    disabled={preparing || file.versions.length === 0}
+                    disabled={preparing || (!available && !selected)}
                     onChange={(event) => {
                       if (checkedVersion !== undefined) onToggle(file.fileId, checkedVersion, event.target.checked)
                     }}
@@ -276,6 +280,7 @@ function OpenResourcePicker({
                   <IconDeliverDocRegular size={18} />
                   <span className={css.fileMeta}>
                     <strong>{file.fileName}</strong>
+                    {!available && <small>{previewOnlyLabel}</small>}
                     {file.displayPath === undefined ? null : <small>{locationLabel}：{file.displayPath}</small>}
                     {file.originPath === undefined || file.originPath === file.displayPath ? null : (
                       <small>{originLabel}：{file.originPath}</small>
@@ -334,6 +339,7 @@ function OpenResourcePicker({
             })}
           </div>
         )}
+        {pickedSources.length>0 && saveNotice && <small role="status">{saveNotice}</small>}
         <footer className={css.footer}>
           <span>{sourceError ? <span role="alert">{sourceErrorLabel}</span>
             : selection.length + pickedSources.length > 0 ? `${selection.length + pickedSources.length} ${selectedLabel}` : ''}</span>

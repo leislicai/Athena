@@ -148,7 +148,7 @@
 :is(.detailGroup, .inlineDisclosure) > summary:has(span)::after { margin-left: 4px; }
 :is(.detailGroup, .inlineDisclosure)[open] > summary::after { transform: rotate(45deg); }
 .inlineDisclosure > summary { min-height: 38px; font-size: 13px; }
-.detailContent, .contextContent, .assistantPicker, .snapshotPicker, .contextSnapshot {
+.detailContent, .contextContent, .snapshotPicker, .contextSnapshot {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -184,3 +184,16 @@
   .detailGroup > summary { flex-wrap: wrap; gap: 4px; }
   .drawer textarea { font-size: 16px; }
 }
+
+.workAssistant {margin:8px 0;border:1px solid var(--athena-chat-line);border-radius:15px;background:var(--athena-panel);font-size:13px}
+.workAssistant summary,.workAssistant button {display:flex;align-items:center;gap:9px;padding:10px 12px;cursor:pointer}
+.workAssistant summary {list-style:none}
+.workAssistant summary::-webkit-details-marker {display:none}
+.workAssistant summary span {color:var(--athena-text-secondary);margin-left:auto;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workAssistant[open] summary svg {transform:rotate(180deg)}
+.workAssistant > div {max-height:240px;overflow:auto;border-top:1px solid var(--athena-chat-line);padding:5px}
+.workAssistant button {justify-content:space-between;font:inherit;width:100%;text-align:left;background:transparent;color:inherit;border:none;border-radius:10px}
+.workAssistant button:hover {background:var(--athena-chat-hover)}
+.workAssistant button[aria-pressed=true] {background:var(--athena-choice);color:var(--athena-choice-ink)}
+.workAssistant small {display:block;color:var(--athena-text-secondary);font-size:11px}
+.workAssistant svg {flex:none}

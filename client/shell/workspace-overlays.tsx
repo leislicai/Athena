@@ -8,7 +8,7 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'work' | 'library' | 'assistants'>
-  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'mode' | 'workState' | 'assistantState' | 'artifactContinuation' | 'modalDetails' | 'closeDetails' | 'libraryState' | 'readingDocument' | 'selectedReadVersion' | 'readerFile' | 'readerVersionId' | 'readingAlongside' | 'showOverview' | 'other' | 'view' | 'setView'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'mode' | 'workState' | 'assistantState' | 'artifactContinuation' | 'modalDetails' | 'closeDetails' | 'libraryState' | 'readingDocument' | 'selectedReadVersion' | 'readerFile' | 'readerVersionId' | 'readingAlongside' | 'showOverview' | 'other' | 'view' | 'setView' | 'setSideBySide'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'loadExecutionAssistant' | 'locateMessage' | 'reloadContext' | 'openTask'>
   & Pick<ReturnType<typeof useLibraryNavigation>, 'startTaskDraft'>
   & Pick<ReturnType<typeof useSplitView>, 'parallel' | 'split'>
@@ -18,7 +18,7 @@ export function renderWorkspaceOverlays({
   mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
   artifactContinuation, modalDetails, closeDetails, locateMessage,
   startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
-  readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView
+  readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView, setSideBySide
 }: Inputs) {
   return (
     <>
@@ -58,7 +58,7 @@ export function renderWorkspaceOverlays({
           void work.setMemorySelection(mode, memoryIds, excludedMemoryIds)
         }}
         onSelectContextSnapshot={snapshotId => work.selectContextSnapshot(snapshotId)}
-        onOpenTask={openTask}
+        onOpenTask={view === 'work' || view === 'goals' ? id => { void work.openTask(id, false) } : openTask}
       />
     ) : null}
     {libraryState.selectedFile !== null ? (
@@ -67,6 +67,10 @@ export function renderWorkspaceOverlays({
         key={`${libraryState.selectedFile.fileId}:${libraryState.readVersionId ?? ''}`}
         identity={`${libraryState.selectedFile.fileId}:${libraryState.readVersionId ?? ''}`}
         fileName={libraryState.selectedFile.name}
+        relatedWork={readerFile?.workTitle}
+        previewOnly={readerFile?.supported===false}
+        sourceNotice={readerFile?.sourceStatus==='missing' ? t('library.missing')
+          : readerFile?.sourceChange==='changed' ? t('library.changed') : undefined}
         versionNumber={
           libraryState.versions.find(version => version.versionId === libraryState.readVersionId)?.versionNumber
             ?? libraryState.selectedFile.currentVersionNumber
@@ -101,6 +105,13 @@ export function renderWorkspaceOverlays({
         downloadLabel={t('library.readerDownload')}
         revealLabel={t('library.readerRevealVersion')}
         quoteLabel={t('library.quoteSelection')}
+        {...view==='library' && selectedReadVersion && readerFile?.supported && !readerFile.removedAt && !showOverview ? {
+          onJoin:()=>{
+            library.stageFiles([readerFile],selectedReadVersion)
+            library.closeReader()
+            setSideBySide(true)
+          }
+        } : {}}
         onClose={() => { readingAlongside.current = false; library.closeReader() }}
         onReadMore={() => { void (readingDocument ? library.readDocumentMore() : library.readMore()) }}
         {...mode === 'workspace' && !showOverview ? { onQuote: (excerpt, citation) => {
@@ -122,7 +133,8 @@ export function renderWorkspaceOverlays({
             library.closeReader()
             if (inOther) return
             work.closeDrawer()
-            if (view !== 'conversation' && !split) setView('conversation')
+            if (view === 'library') setSideBySide(true)
+            else if (view !== 'conversation' && !split) setView('conversation')
           })
         } } : {}}
         {...readerFile === null || readerVersionId === null ? {} : { onOpenSource: () => {

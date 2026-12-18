@@ -2,16 +2,18 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
+import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { RemoteError } from '@athena/platform/typert-protocol'
 import type {
   AthenaExecutionFileInputValue, AthenaExecutionFileInputsValue, AthenaLibraryBrowseEntry, AthenaLibraryFileValue,
-  AthenaLibraryRootValue, AthenaLibraryVersionValue,
+  AthenaLibraryListRequest, AthenaLibraryManagedEditRequest, AthenaLibraryOrganizeRequest, AthenaLibraryRootValue, AthenaLibraryVersionValue,
   AthenaDocumentBlockValue, AthenaExtractionState, AthenaLibraryDocumentReadValue,
   AthenaResourceLinkValue, AthenaResourceRef, AthenaResourceTarget,
 } from '../../contracts/types.ts'
+import { editLocalDirectory, writableDirectory } from './local-directories.ts'
+import { catalogFile, catalogRows, organizeFiles, type FileRow } from './catalog.ts'
 import type { WorkStore } from '../work/store.ts'
 import { AthenaWorkingDirectory } from '../working-directory.ts'
 import {
@@ -39,7 +41,6 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
 }
 
 interface RootRow { root_id: string; root_kind: 'managed' | 'external'; display_name: string; absolute_path: string; status: 'online' | 'offline'; attached_at: string }
-interface FileRow { file_id: string; name: string; source_kind: 'imported' | 'external'; current_version_id: string; current_version_number: number; current_mime_type: string; updated_at: string; display_path: string; source_path: string | null; root_id: string | null; relative_path: string | null; source_status: 'online' | 'missing' }
 interface VersionRow {
   version_id: string
   file_id: string
@@ -176,6 +177,7 @@ export class LibraryStore {
     }
     this.relocating = true
     try {
+      await this.saving
       return await this.moveManagedRoot(target, protectedRoots, remove)
     } finally {
       this.relocating = false
@@ -300,21 +302,86 @@ export class LibraryStore {
 
   /** List the virtual managed root and explicitly attached roots. */
   async roots(): Promise<readonly AthenaLibraryRootValue[]> {
-    const rows = this.db.prepare('SELECT * FROM library_roots ORDER BY root_kind, display_name, root_id').all() as unknown as RootRow[]
+    const rows = this.db.prepare(`SELECT r.*, c.checked_at FROM library_roots r
+      LEFT JOIN library_root_checks c USING(root_id) ORDER BY root_kind, display_name, root_id`).all() as unknown as
+      (RootRow & { checked_at: string | null })[]
     const managed = rows.find(row => row.root_kind === 'managed')
+    const preference = this.db.prepare('SELECT label, sidebar_hidden FROM library_local_preferences WHERE id=1').get() as
+      {label:string | null;sidebar_hidden:number} | undefined
     const managedValue: AthenaLibraryRootValue = {
-      rootId: MANAGED_ROOT_ID, kind: 'managed', displayName: 'Athena资料库', displayPath: this.managedRootPath,
+      ...(preference?.sidebar_hidden ? { sidebarHidden:true } : {}),
+      ...(preference?.label ? { customLabel:true } : {}),
+      rootId: MANAGED_ROOT_ID, kind: 'managed', displayName: preference?.label ?? 'Athena资料库', displayPath: this.managedRootPath,
       status: await pathExists(this.managedRootPath) ? 'online' : 'offline', attachedAt: managed?.attached_at ?? '',
     }
-    return [managedValue, ...rows.filter(row => row.root_kind === 'external').map(rootValue)]
+    const external = await Promise.all(rows.filter(row => row.root_kind === 'external').map(async row => {
+      let reason: AthenaLibraryRootValue['unavailableReason']
+      try {
+        if (await realpath(row.absolute_path) !== row.absolute_path) reason = 'redirected'
+        else if (!(await stat(row.absolute_path)).isDirectory()) reason = 'missing'
+        else await access(row.absolute_path, constants.R_OK | constants.X_OK)
+      } catch (error) {
+        reason = ['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '') ? 'permission' : 'missing'
+      }
+      const status = reason ? 'offline' : 'online'
+      if (row.status !== status) this.db.prepare('UPDATE library_roots SET status=? WHERE root_id=?').run(status,row.root_id)
+      return { ...rootValue({ ...row, status }), ...(reason ? { unavailableReason: reason } : {}),
+        ...(row.checked_at ? { lastCheckedAt: row.checked_at } : {}) }
+    }))
+    const totals = this.db.prepare(`SELECT s.root_id, COUNT(DISTINCT s.file_id) files, SUM(v.bytes) bytes
+      FROM library_sources s JOIN library_file_versions v USING(file_id) GROUP BY s.root_id`).all() as unknown as
+      { root_id: string | null; files: number; bytes: number }[]
+    const totalVersionBytes = totals.reduce((sum, item) => sum + item.bytes, 0)
+    return [managedValue, ...external].map(root => {
+      const usage = totals.find(item => item.root_id === root.rootId)
+      return { ...root, savedFiles: usage?.files ?? 0, savedBytes: usage?.bytes ?? 0,
+        ...(root.kind === 'managed' ? { totalVersionBytes } : {}) }
+    })
+  }
+
+  /** Local presentation changes do not require the working directory to be mounted. */
+  editManaged(request: AthenaLibraryManagedEditRequest) {
+    return this.save(async () => {
+      const {action} = request
+      if (action === 'label' || action === 'reset') {
+        const label = action === 'reset' ? null : request.name?.trim() ?? ''
+        if (label !== null && (!label || label.length > 128 || /[\u0000-\u001f\u007f]/.test(label))) {
+          throw new Error('athena-library: invalid label')
+        }
+        this.db.prepare('INSERT INTO library_local_preferences(id,label) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label').run(label)
+      } else if (action === 'hide' || action === 'show') {
+        this.db.prepare('INSERT INTO library_local_preferences(id,sidebar_hidden) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET sidebar_hidden=excluded.sidebar_hidden')
+          .run(action === 'hide' ? 1 : 0)
+      } else {
+        const root = await this.ensureManagedRoot()
+        await editLocalDirectory(this.db, root.absolute_path, MANAGED_ROOT_ID, IMPORT_DIR, request,
+          operation => this.write(operation), () => !!this.work?.activeTaskIds().length)
+      }
+      return this.roots()
+    })
   }
 
   /** Register one user-selected external root without walking its contents. */
-  async attachRoot(sourcePath: string, displayName?: string): Promise<AthenaLibraryRootValue> {
+  async attachRoot(sourcePath: string, displayName?: string, reconnectId?: string): Promise<AthenaLibraryRootValue> {
+    const absolutePath = await this.externalPath(sourcePath)
+    return this.attachExternal(absolutePath,displayName,reconnectId)
+  }
+
+  private async externalPath(sourcePath: string) {
     const absolutePath = await realpath(sourcePath)
     if (!isAbsolute(sourcePath) || !(await stat(absolutePath)).isDirectory()) throw new Error('athena-library: selected root must be an existing directory')
     if (resolve(absolutePath) === resolve(this.managedRootPath)) throw new Error('athena-library: managed library root cannot be attached as an external root')
+    if (isWithin(await this.internalPath(),absolutePath)) throw new Error('athena-library: private folder')
+    await access(absolutePath, constants.R_OK | constants.X_OK)
+    return absolutePath
+  }
+
+  private async attachExternal(absolutePath: string, displayName?: string, reconnectId?: string) {
     const existing = this.db.prepare('SELECT * FROM library_roots WHERE absolute_path = ?').get(absolutePath) as RootRow | undefined
+    if (reconnectId) {
+      if (existing && existing.root_id !== reconnectId) throw new Error('athena-library: location is already connected')
+      return this.save(() => this.reconnect(reconnectId,absolutePath))
+    }
     if (existing !== undefined) {
       if (existing.root_kind !== 'external') throw new Error('athena-library: selected path is the managed library root')
       this.db.prepare("UPDATE library_roots SET status = 'online' WHERE root_id = ?").run(existing.root_id)
@@ -329,6 +396,62 @@ export class LibraryStore {
     return rootValue(root)
   }
 
+  /** A label-only change must also work when the original drive is offline. */
+  updateRoot(rootId: string, displayName: string, sourcePath?: string): Promise<AthenaLibraryRootValue> {
+    return this.save(async () => {
+      const name = displayName.trim()
+      if (!name || name.length > 128 || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('athena-library: invalid folder label')
+      const root = this.root(rootId)
+      if (root.root_kind !== 'external') throw new Error('athena-library: cannot edit managed root')
+      if (sourcePath !== undefined) {
+        const next = await this.externalPath(sourcePath)
+        if (this.db.prepare('SELECT 1 FROM library_roots WHERE absolute_path=? AND root_id<>?').get(next,rootId)) {
+          throw new Error('athena-library: location is already connected')
+        }
+        return this.reconnect(rootId,next,name)
+      }
+      this.db.prepare("UPDATE library_roots SET display_name=? WHERE root_id=? AND root_kind='external'").run(name,rootId)
+      return this.updatedRoot(rootId)
+    })
+  }
+
+  /** Only an explicit edit may replace an online root. Both flows verify every saved source before writing. */
+  private async reconnect(rootId: string, next: string, displayName?: string): Promise<AthenaLibraryRootValue> {
+    const root = this.root(rootId)
+    if (root.root_kind !== 'external' || (displayName === undefined && root.absolute_path !== next && await pathExists(root.absolute_path))) {
+      throw new Error('athena-library: original folder is still connected')
+    }
+    const rows = this.db.prepare(`SELECT s.file_id,s.relative_path,v.sha256 FROM library_sources s
+      JOIN library_files f USING(file_id) JOIN library_file_versions v ON v.version_id=f.current_version_id
+      WHERE s.root_id=?`).all(rootId) as unknown as { file_id: string; relative_path: string; sha256: string }[]
+    const checked = new Map<string,string>()
+    for (const row of rows) {
+      const path = await this.checkedPath({...root,absolute_path:next},row.relative_path)
+      if (!(await stat(path)).isFile() || sha256(await readFile(path))!==row.sha256) {
+        throw new Error('athena-library: file does not match the saved version')
+      }
+      checked.set(row.file_id,path)
+    }
+    this.write(()=>{
+      if (this.root(rootId).absolute_path!==root.absolute_path) throw new Error('athena-library: root has changed')
+      this.db.prepare("UPDATE library_roots SET absolute_path=?,display_name=?,status='online' WHERE root_id=?")
+        .run(next,displayName ?? root.display_name,rootId)
+      this.db.prepare('DELETE FROM library_root_checks WHERE root_id=?').run(rootId)
+      for (const [fileId,path] of checked) {
+        this.db.prepare('UPDATE library_sources SET source_key=?,source_path=?,display_path=? WHERE file_id=? AND root_id=?')
+          .run('external:'+path,path,path,fileId,rootId)
+        this.db.prepare('UPDATE library_preferences SET source_change=NULL WHERE file_id=?').run(fileId)
+      }
+    })
+    return this.updatedRoot(rootId)
+  }
+
+  private async updatedRoot(rootId: string) {
+    const result = (await this.roots()).find(item=>item.rootId===rootId)
+    if (!result) throw new Error('athena-library: disconnected root')
+    return result
+  }
+
   /** Detach one external root without deleting source files or cached versions. */
   detachRoot(rootId: string): void {
     if (rootId === MANAGED_ROOT_ID) throw new Error('athena-library: the managed library root cannot be detached')
@@ -341,12 +464,19 @@ export class LibraryStore {
   }
 
   /** List one direct directory level under a managed or explicitly attached root. */
-  async browse(rootId: string, relativePath = '', cursor?: string, limit = 100): Promise<AthenaLibraryPageValue<AthenaLibraryBrowseEntry>> {
+  async browse(rootId: string, relativePath = '', cursor?: string, limit = 100, excludeRegistered = false, query = ''): Promise<AthenaLibraryPageValue<AthenaLibraryBrowseEntry>> {
     const root = this.root(rootId)
     const base = safeRootJoin(root.absolute_path, relativePath)
     if (!(await pathExists(base))) return { items: [] }
-    const rows = await readdir(base, { withFileTypes: true })
-    const visible = rows.filter(entry => !(root.root_kind === 'managed' && relativePath === '' && entry.name === '.athena'))
+    const directory = await this.checkedPath(root,relativePath)
+    const rows = await readdir(directory, { withFileTypes: true })
+    const registered = new Set((this.db.prepare('SELECT relative_path FROM library_sources WHERE root_id=?').all(rootId) as unknown as
+      { relative_path: string }[]).map(row => row.relative_path))
+    const needle = query.trim().toLowerCase()
+    const visible = rows.filter(entry => entry.name !== '.athena' && !entry.isSymbolicLink()
+      && entry.name.toLowerCase().includes(needle)
+      && (!excludeRegistered || root.root_kind !== 'managed' || entry.isDirectory())
+      && (!excludeRegistered || !registered.has(relativePath ? relativePath + '/' + entry.name : entry.name)))
       .map(entry => ({
         name: entry.name,
         kind: entry.isDirectory() ? 'directory' as const : entry.isFile() ? supportedExtension(entry.name) ? 'file' as const : 'unsupported' as const : 'unsupported' as const,
@@ -355,141 +485,158 @@ export class LibraryStore {
     return page(visible, cursor, limit)
   }
 
-  /** Import a picker-selected source as a visible managed copy plus immutable version blob. */
-  async importFile(sourcePath: string, displayName?: string): Promise<{
-    file: AthenaLibraryFileValue
-    version: AthenaLibraryVersionValue
-    created: boolean
-  }> {
-    const canonicalSource = await realpath(sourcePath)
-    const info = await stat(canonicalSource)
-    if (!info.isFile()) throw new Error('athena-library: selected import must be a regular file')
-    const name = displayName?.trim() || basename(canonicalSource)
-    const bytes = new Uint8Array(await readFile(canonicalSource))
-    const mime = fileMime(name, bytes)
-    const sourceKey = `imported:${canonicalSource}`
-    const existing = this.db.prepare('SELECT file_id FROM library_sources WHERE source_key = ?').get(sourceKey) as { file_id: string } | undefined
-    if (existing !== undefined) {
-      const fileId = existing.file_id
-      const managed = this.db.prepare('SELECT display_path FROM library_sources WHERE file_id=?').get(fileId) as { display_path: string }
-      await replaceVisibleCopy(managed.display_path, bytes)
-      const version = await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
-      return { file: this.file(fileId), version, created: false }
-    }
-    const fileId = randomUUID()
-    const root = await this.ensureManagedRoot()
-    const folder = join(root.absolute_path, IMPORT_DIR)
-    await mkdir(folder, { recursive: true, mode: 0o700 })
-    const physicalName = managedName(name, fileId)
-    const displayPath = join(folder, physicalName)
-    await writeExclusive(displayPath, bytes)
-    this.db.prepare('INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at) VALUES (?,? ,\'imported\',\'\',?,?)')
-      .run(fileId, name, new Date().toISOString(), new Date().toISOString())
-    this.db.prepare('INSERT INTO library_sources(file_id,source_key,display_path,source_path,root_id,relative_path) VALUES (?,?,?,?,?,?)')
-      .run(fileId, sourceKey, displayPath, canonicalSource, root.root_id, `${IMPORT_DIR}/${physicalName}`)
-    const version = await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
-    return { file: this.file(fileId), version, created: true }
+  /** Serialize snapshot commits so concurrent selections share one identity and version. */
+  private saving: Promise<void> = Promise.resolve()
+  private save<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.relocating) return Promise.reject(new Error('athena-library: move in progress'))
+    const result = this.saving.then(operation)
+    this.saving = result.then(() => {}, () => {})
+    return result
   }
 
-  /** Register or explicitly refresh one file inside an external root; preserve its source location. */
-  async registerExternalFile(rootId: string, relativePath: string): Promise<{
-    file: AthenaLibraryFileValue
-    version: AthenaLibraryVersionValue
-    created: boolean
-  }> {
-    const root = this.root(rootId)
-    if (root.root_kind !== 'external') throw new Error('athena-library: file registration requires an external root')
-    const source = safeRootJoin(root.absolute_path, relativePath)
-    const canonicalSource = await realpath(source)
-    if (!isWithin(root.absolute_path, canonicalSource)) throw new Error('athena-library: file is outside the attached root')
-    const info = await stat(canonicalSource)
+  /** Import the chosen file. Never write to its original location. */
+  importFile(sourcePath: string, displayName?: string, origin?: 'schedule' | 'chat', destination?: string) {
+    return this.save(async () => {
+      const source = await realpath(sourcePath)
+      const root = await this.ensureManagedRoot()
+      if (destination !== undefined) writableDirectory(this.db,root.absolute_path,destination)
+      return this.snapshot(root, source, displayName?.trim() || basename(source), origin, destination)
+    })
+  }
+
+  /** The only operation that adopts new bytes from an attached folder. */
+  registerExternalFile(rootId: string, relativePath: string) {
+    return this.save(async () => {
+      const root = this.root(rootId)
+      if (root.root_kind !== 'external') throw new Error('athena-library: file registration requires an external root')
+      const source = await this.checkedPath(root, relativePath)
+      return this.snapshot(root, source, basename(source))
+    })
+  }
+
+  private async snapshot(root: RootRow, source: string, name: string, origin?: 'schedule' | 'chat', destination?: string) {
+    const external = root.root_kind === 'external'
+    const kind = external ? 'external' : 'imported'
+    const key = kind + ':' + source
+    const info = await stat(source)
     if (!info.isFile()) throw new Error('athena-library: selected entry must be a regular file')
-    const name = basename(canonicalSource)
-    const bytes = new Uint8Array(await readFile(canonicalSource))
-    const mime = fileMime(name, bytes)
-    const sourceKey = `external:${canonicalSource}`
-    const sourceRow = this.db.prepare('SELECT file_id FROM library_sources WHERE source_key = ?').get(sourceKey) as { file_id: string } | undefined
-    let created = false
-    let fileId: string
-    if (sourceRow === undefined) {
-      created = true
-      fileId = randomUUID()
-      const versionId = randomUUID()
-      const versionNumber = 1
-      const now = new Date().toISOString()
-      const locator = await this.writeBlob(fileId, versionId, bytes)
-      this.db.prepare('INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at) VALUES (?,?,\'external\',?,?,?)')
-        .run(fileId, name, versionId, now, now)
-      this.db.prepare('INSERT INTO library_sources(file_id,source_key,display_path,source_path,root_id,relative_path) VALUES (?,?,?,?,?,?)')
-        .run(fileId, sourceKey, canonicalSource, canonicalSource, rootId, normalizeRelative(root.absolute_path, canonicalSource))
-      this.db.prepare('INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,source_modified_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(versionId, fileId, versionNumber, sha256(bytes), bytes.byteLength, mime, locator, info.mtime.toISOString(), now)
-    } else {
-      fileId = sourceRow.file_id
-      this.db.prepare('UPDATE library_sources SET root_id = ?, relative_path = ?, display_path = ?, source_path = ? WHERE file_id = ?')
-        .run(rootId, normalizeRelative(root.absolute_path, canonicalSource), canonicalSource, canonicalSource, fileId)
-      await this.addVersion(fileId, name, bytes, mime, info.mtime.toISOString())
+    const bytes = new Uint8Array(await readFile(source))
+    const mime = fileMime(name,bytes)
+    const hash = sha256(bytes)
+    const existing = this.db.prepare('SELECT file_id,display_path FROM library_sources WHERE source_key=?').get(key) as
+      { file_id: string; display_path: string } | undefined
+    const id = existing?.file_id ?? randomUUID()
+    const prior = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id=? AND sha256=?').get(id, hash) as VersionRow | undefined
+    const versionId = prior?.version_id ?? randomUUID()
+    const path = external ? source : existing?.display_path ?? join(root.absolute_path, destination ?? IMPORT_DIR, managedName(name, id))
+    const locator = prior ? undefined : await this.writeBlob(id, versionId, bytes)
+    let createdCopy = false
+    try {
+      if (!external) {
+        if (destination === undefined || existing) await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+        else writableDirectory(this.db,root.absolute_path,destination)
+        await this.checkedPath(root, normalizeRelative(root.absolute_path, dirname(path)))
+        if (existing && await pathExists(path)) {
+          const current = this.file(id)
+          const previous = this.version(id,current.currentVersionId)
+          const visible = sha256(await readFile(await this.checkedPath(root,normalizeRelative(root.absolute_path,path))))
+          if (visible !== hash && visible !== previous.sha256) {
+            throw new Error('athena-library: managed copy contains unsaved edits')
+          }
+          if (visible !== hash) await replaceVisibleCopy(path, bytes)
+        } else { await writeExclusive(path, bytes); createdCopy = true }
+      }
+      this.write(() => {
+        // A folder may have been disconnected while the file was being read.
+        if (this.root(root.root_id).absolute_path !== root.absolute_path) throw new Error('athena-library: location changed')
+        const now = new Date().toISOString()
+        if (!existing) {
+          this.db.prepare('INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+            .run(id,name,kind,versionId,now,now)
+          this.db.prepare('INSERT INTO library_sources(file_id,source_key,display_path,source_path,root_id,relative_path) VALUES (?,?,?,?,?,?)')
+            .run(id,key,path,source,root.root_id,normalizeRelative(root.absolute_path,path))
+        } else {
+          this.db.prepare('UPDATE library_sources SET root_id=?,relative_path=? WHERE file_id=?')
+            .run(root.root_id,normalizeRelative(root.absolute_path,path),id)
+          this.db.prepare('UPDATE library_files SET name=?,current_version_id=?,updated_at=? WHERE file_id=? AND (current_version_id<>? OR name<>?)')
+            .run(name,versionId,now,id,versionId,name)
+        }
+        if (locator !== undefined) {
+          this.db.prepare(`INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,source_modified_at,created_at)
+            VALUES (?,?,(SELECT COALESCE(MAX(version_number),0)+1 FROM library_file_versions WHERE file_id=?),?,?,?,?,?,?)`)
+            .run(versionId,id,id,hash,bytes.byteLength,mime,locator,info.mtime.toISOString(),now)
+        }
+        this.db.prepare(`INSERT INTO library_preferences(file_id,origin) VALUES(?,?)
+          ON CONFLICT(file_id) DO UPDATE SET source_change=NULL,removed_at=NULL,origin=COALESCE(library_preferences.origin,excluded.origin)`).run(id,origin ?? null)
+      })
+    } catch (error) {
+      if (locator) await rm(this.blobPath(locator), { force: true }).catch(() => {})
+      if (createdCopy && !existing) await rm(path, { force: true }).catch(() => {})
+      throw error
     }
-    this.db.prepare("UPDATE library_roots SET status = 'online' WHERE root_id = ?").run(rootId)
-    return { file: this.file(fileId), version: this.currentVersion(fileId), created }
+    return { file: this.file(id), version: this.versionValueFor(id,versionId), created: !existing }
   }
 
-  /** Refresh explicitly selected file or direct child files of one attached root. */
-  async refresh(rootId: string, relativePath?: string): Promise<readonly AthenaLibraryFileValue[]> {
+  /** Resolve links before enumerating a directory or reading a source. */
+  private async checkedPath(root: RootRow, relativePath: string) {
+    const target = safeRootJoin(root.absolute_path, relativePath)
+    const realRoot = await realpath(root.absolute_path)
+    if (root.root_kind === 'external' && realRoot !== root.absolute_path) throw new Error('athena-library: attached location changed')
+    const path = await realpath(target)
+    if (!isWithin(realRoot,path) || isWithin(await this.internalPath(),path)) throw new Error('athena-library: path outside permitted library')
+    return path
+  }
+
+  private async internalPath() {
+    const base = await realpath(this.managedRootPath).catch(() => resolve(this.managedRootPath))
+    return join(base,'.athena')
+  }
+
+  /** Refresh only known files. Never register a directory or advance a version from refresh. */
+  async refresh(rootId: string, relativePath = ''): Promise<readonly AthenaLibraryFileValue[]> {
     const root = this.root(rootId)
     if (root.root_kind !== 'external') throw new Error('athena-library: refresh requires an external root')
-    const targetPath = safeRootJoin(root.absolute_path, relativePath ?? '')
-    const info = await stat(targetPath)
-    const paths: string[] = info.isDirectory()
-      ? (await readdir(targetPath, { withFileTypes: true })).filter(entry => entry.isFile() && supportedExtension(entry.name))
-        .map(entry => join(targetPath, entry.name))
-      : [targetPath]
+    const scope = normalizeLibraryRelativePath(relativePath)
+    const rows = this.db.prepare(`SELECT s.file_id,s.relative_path,v.sha256,v.version_id FROM library_sources s
+      JOIN library_files f USING(file_id) JOIN library_file_versions v ON v.version_id=f.current_version_id
+      LEFT JOIN library_preferences p ON p.file_id=s.file_id WHERE s.root_id=? AND p.removed_at IS NULL`).all(rootId) as unknown as
+      { file_id: string; relative_path: string; sha256: string; version_id: string }[]
     const changed: AthenaLibraryFileValue[] = []
-    for (const path of paths) {
-      if (!supportedExtension(path)) continue
-      const before = this.db.prepare('SELECT s.file_id, f.current_version_id FROM library_sources s JOIN library_files f USING(file_id) WHERE s.source_key = ?')
-        .get(`external:${await realpath(path)}`) as { file_id: string; current_version_id: string } | undefined
-      const registered = await this.registerExternalFile(rootId, normalizeRelative(root.absolute_path, path))
-      if (before === undefined || before.current_version_id !== registered.file.currentVersionId) changed.push(registered.file)
+    for (const row of rows) {
+      const parent = row.relative_path.slice(0,Math.max(0,row.relative_path.lastIndexOf('/')))
+      if (scope !== row.relative_path && scope !== parent) continue
+      this.root(rootId)
+      let status: 'changed' | 'missing' | null
+      try {
+        const path = await this.checkedPath(root,row.relative_path)
+        if (!(await stat(path)).isFile()) throw new Error('athena-library: file unavailable')
+        status = sha256(await readFile(path)) === row.sha256 ? null : 'changed'
+      } catch { status = 'missing' }
+      const file = this.file(row.file_id)
+      if (file.rootId !== rootId || file.currentVersionId !== row.version_id) continue
+      this.db.prepare(`INSERT INTO library_preferences(file_id,source_change) VALUES(?,?)
+        ON CONFLICT(file_id) DO UPDATE SET source_change=excluded.source_change`).run(row.file_id,status)
+      if (status) changed.push(this.file(row.file_id))
     }
+    // Revalidate the attachment after the last asynchronous read. Never resurrect a detached root.
+    if (this.root(rootId).absolute_path !== root.absolute_path) throw new Error('athena-library: location changed')
+    this.db.prepare(`INSERT INTO library_root_checks(root_id,checked_at) VALUES(?,?)
+      ON CONFLICT(root_id) DO UPDATE SET checked_at=excluded.checked_at`).run(rootId, new Date().toISOString())
     return changed
   }
 
-  /** Read one page of registered files by name/root/folder. */
-  async list(request: { view?: 'all' | 'recent'; query?: string; rootId?: string; relativePath?: string; sourceKind?: 'imported' | 'external'; cursor?: string; limit?: number }): Promise<AthenaLibraryPageValue<AthenaLibraryFileValue>> {
-    const where: string[] = []
-    const args: (string | number)[] = []
-    if (request.query?.trim()) { where.push('f.name LIKE ?'); args.push(`%${request.query.trim()}%`) }
-    if (request.rootId !== undefined) { where.push('s.root_id = ?'); args.push(request.rootId) }
-    if (request.sourceKind !== undefined) { where.push('f.source_kind = ?'); args.push(request.sourceKind) }
-    const relativePath = request.relativePath === undefined ? undefined : normalizeLibraryRelativePath(request.relativePath)
-    if (relativePath !== undefined && relativePath !== '') {
-      where.push("(s.relative_path = ? OR s.relative_path LIKE ? ESCAPE '\\')")
-      args.push(relativePath, `${escapeLike(relativePath)}/%`)
-    }
-    const recentJoin = `LEFT JOIN (SELECT file_id,MAX(used_at) AS last_used_at FROM (
-      SELECT file_id,created_at AS used_at FROM resource_links WHERE target_kind='message'
-      UNION ALL SELECT i.file_id,m.frozen_at AS used_at FROM execution_file_inputs i JOIN execution_input_manifests m USING(execution_id)
-    ) GROUP BY file_id) recent USING(file_id)`
-    if (request.view === 'recent') where.push('recent.last_used_at IS NOT NULL')
-    const rows = this.db.prepare(`SELECT f.file_id,f.name,f.source_kind,f.current_version_id,f.updated_at,s.display_path,s.source_path,s.root_id,s.relative_path,
-      CASE WHEN s.root_id IS NULL THEN 'missing' WHEN r.root_kind='managed' THEN 'online' ELSE r.status END AS source_status,
-      v.version_number AS current_version_number,v.mime_type AS current_mime_type,recent.last_used_at
-      FROM library_files f JOIN library_sources s USING(file_id) LEFT JOIN library_roots r USING(root_id)
-      LEFT JOIN library_file_versions v ON v.version_id=f.current_version_id ${recentJoin}
-      ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY COALESCE(recent.last_used_at,f.updated_at) DESC,f.file_id DESC`).all(...args) as unknown as (FileRow & { last_used_at: string | null })[]
-    const files = rows.map(row => ({ ...this.fileValue(row), ...(row.last_used_at === null ? {} : { lastUsedAt: row.last_used_at }) }))
-    return page(files, request.cursor, request.limit ?? 50)
+  organize(request: AthenaLibraryOrganizeRequest) {
+    return this.write(() => organizeFiles(this.db,request))
   }
 
-  /** Read one file and immutable version history. */
+  async list(request: AthenaLibraryListRequest): Promise<AthenaLibraryPageValue<AthenaLibraryFileValue>> {
+    const { rows, ...cursor } = catalogRows(this.db,request,request.relativePath === undefined ? undefined : normalizeLibraryRelativePath(request.relativePath))
+    return { items: rows.map(row => this.fileValue(row)), ...cursor }
+  }
+
   file(fileId: string): AthenaLibraryFileValue {
-    const row = this.db.prepare(`SELECT f.*, s.display_path, s.source_path, s.root_id, s.relative_path,
-      CASE WHEN s.root_id IS NULL THEN 'missing' WHEN r.root_kind = 'managed' THEN 'online' ELSE r.status END AS source_status
-      , v.version_number AS current_version_number, v.mime_type AS current_mime_type
-      FROM library_files f JOIN library_sources s USING(file_id) LEFT JOIN library_roots r USING(root_id)
-      LEFT JOIN library_file_versions v ON v.version_id=f.current_version_id WHERE f.file_id = ?`).get(fileId) as FileRow | undefined
-    if (row === undefined) throw new Error('athena-library: unknown file')
+    const row = catalogFile(this.db,fileId)
+    if (!row) throw new Error('athena-library: unknown file')
     return this.fileValue(row)
   }
 
@@ -502,13 +649,24 @@ export class LibraryStore {
       currentVersionId: row.current_version_id, currentVersionNumber: row.current_version_number, displayPath: row.display_path,
       ...(row.source_path === null ? {} : { sourcePath: row.source_path }),
       ...(row.root_id === null ? {} : { rootId: row.root_id }), ...(row.relative_path === null ? {} : { relativePath: row.relative_path }),
-      sourceStatus: row.source_status, updatedAt: row.updated_at,
+      sourceStatus: row.source_status, updatedAt: row.updated_at, createdAt: row.created_at, bytes: row.bytes, origin: row.origin,
+      ...(row.pinned_at ? { pinnedAt: row.pinned_at } : {}),
+      ...(row.removed_at ? { removedAt: row.removed_at } : {}),
+      ...(row.work_id ? { workId: row.work_id } : {}),
+      ...(row.work_title ? { workTitle: row.work_title } : {}),
+      ...(row.work_status ? { workStatus: row.work_status } : {}),
+      ...(row.source_change ? { sourceChange: row.source_change } : {}),
+      ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
     }
   }
 
   /** Get a file value and all immutable versions, newest first. */
-  async fileDetail(fileId: string): Promise<{ file: AthenaLibraryFileValue; versions: readonly AthenaLibraryVersionValue[] }> {
+  async fileDetail(fileId: string, opened = false): Promise<{ file: AthenaLibraryFileValue; versions: readonly AthenaLibraryVersionValue[] }> {
     const versions = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id = ? ORDER BY version_number DESC').all(fileId) as unknown as VersionRow[]
+    if (opened && versions.length) {
+      this.db.prepare(`INSERT INTO library_preferences(file_id,opened_at) VALUES(?,?)
+        ON CONFLICT(file_id) DO UPDATE SET opened_at=excluded.opened_at`).run(fileId,new Date().toISOString())
+    }
     return { file: this.file(fileId), versions: versions.map(row => this.versionDisplay(row)) }
   }
 
@@ -973,12 +1131,6 @@ export class LibraryStore {
     return row
   }
 
-  private currentVersion(fileId: string): AthenaLibraryVersionValue {
-    const file = this.db.prepare('SELECT current_version_id FROM library_files WHERE file_id=?').get(fileId) as { current_version_id: string } | undefined
-    if (file === undefined) throw new Error('athena-library: unknown file')
-    return this.versionDisplay(this.version(fileId, file.current_version_id))
-  }
-
   private versionDisplay(row: VersionRow): AthenaLibraryVersionValue {
     const value = versionValue(row)
     if (isTextMime(row.mime_type)) return value
@@ -986,29 +1138,6 @@ export class LibraryStore {
       .get(row.file_id, row.version_id) as { extraction_id: string; state: AthenaExtractionState } | undefined
     return { ...value, extractionState: extraction?.state ?? (value.supported ? 'not_extracted' : 'unsupported'),
       ...(extraction === undefined ? {} : { extractionId: extraction.extraction_id }) }
-  }
-
-  private async addVersion(
-    fileId: string,
-    name: string,
-    bytes: Uint8Array,
-    mime: string,
-    mtime: string,
-  ): Promise<AthenaLibraryVersionValue> {
-    const hash = sha256(bytes)
-    const prior = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id=? AND sha256=?').get(fileId, hash) as VersionRow | undefined
-    if (prior !== undefined) {
-      this.db.prepare('UPDATE library_files SET name=?,current_version_id=?,updated_at=? WHERE file_id=?').run(name, prior.version_id, new Date().toISOString(), fileId)
-      return this.versionDisplay(prior)
-    }
-    const next = this.db.prepare('SELECT COALESCE(MAX(version_number),0)+1 AS n FROM library_file_versions WHERE file_id=?').get(fileId) as { n: number }
-    const versionId = randomUUID()
-    const createdAt = new Date().toISOString()
-    const locator = await this.writeBlob(fileId, versionId, bytes)
-    this.db.prepare('INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,source_modified_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run(versionId, fileId, next.n, hash, bytes.byteLength, mime, locator, mtime, createdAt)
-    this.db.prepare('UPDATE library_files SET name=?,current_version_id=?,updated_at=? WHERE file_id=?').run(name, versionId, createdAt, fileId)
-    return this.versionDisplay(this.version(fileId, versionId))
   }
 
   private async writeBlob(fileId: string, versionId: string, bytes: Uint8Array): Promise<string> {
@@ -1137,7 +1266,6 @@ function normalizeLibraryRelativePath(path: string): string {
   }
   return normalized
 }
-function escapeLike(value: string): string { return value.replace(/[\\%_]/g, character => `\\${character}`) }
 function normalizeRelative(root: string, target: string): string { return relative(root, target).split(sep).join('/') }
 function isWithin(root: string, target: string): boolean { const rel = relative(resolve(root), resolve(target)); return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel)) }
 function supportedExtension(path: string): boolean { return Object.hasOwn(MIME_BY_EXTENSION, extname(path).toLowerCase()) }
@@ -1177,7 +1305,7 @@ async function writeExclusive(path: string, bytes: Uint8Array): Promise<void> {
 async function replaceVisibleCopy(path: string, bytes: Uint8Array): Promise<void> {
   const temporary = `${path}.${randomUUID()}.tmp`
   await writeExclusive(temporary, bytes)
-  await rename(temporary, path)
+  try { await rename(temporary, path) } finally { await rm(temporary, { force: true }).catch(() => {}) }
 }
 async function pathExists(path: string): Promise<boolean> { try { await stat(path); return true } catch { return false } }
 function page<T>(rows: readonly T[], cursor: string | undefined, requestedLimit: number): AthenaLibraryPageValue<T> {

@@ -4,7 +4,7 @@ import { Icon, nextAction, primaryLabel, type QuickPanelProps } from './quick-pa
 import type { useQuickRoute } from './use-quick-route.tsx'
 import type { useQuickActions } from './use-quick-actions.tsx'
 
-type Inputs = Pick<QuickPanelProps, 't' | 'feed' | 'onOpenInWorkspace' | 'work' | 'onResume' | 'state' | 'conversation' | 'onDraftChange' | 'assistants' | 'onAddResources'>
+type Inputs = Pick<QuickPanelProps, 't' | 'feed' | 'onOpenInWorkspace' | 'work' | 'onResume' | 'state' | 'conversation' | 'onDraftChange' | 'assistants' | 'onAddResources' | 'library'>
   & Pick<ReturnType<typeof useQuickRoute>, 'route' | 'entering' | 'task' | 'supplementing' | 'closed' | 'isConversation' | 'above' | 'stickToLatest' | 'setAbove' | 'scroll' | 'busyElsewhere' | 'isNew' | 'selected' | 'taskId' | 'workingHere' | 'newSubmitting' | 'newRequests'>
   & Pick<ReturnType<typeof useQuickActions>, 'openNewWork' | 'primaryAction' | 'enterWork' | 'draftId' | 'sendNewWork' | 'draft'>
 
@@ -13,7 +13,7 @@ export function renderQuickFooter({
   route, entering, openNewWork, t, feed, onOpenInWorkspace, task, work, supplementing,
   primaryAction, onResume, closed, state, enterWork, isConversation, draftId, above, stickToLatest,
   setAbove, scroll, busyElsewhere, isNew, conversation, selected, sendNewWork, taskId, workingHere,
-  newSubmitting, draft, onDraftChange, newRequests, assistants, onAddResources
+  newSubmitting, draft, onDraftChange, newRequests, assistants, onAddResources, library
 }: Inputs) {
   return (
     <>
@@ -42,7 +42,7 @@ export function renderQuickFooter({
       {state.phase === 'failed' ? <button type="button" className={css.secondaryButton} onClick={() => { void conversation.open() }}>{t('action.retry')}</button> : null}
       {state.error === 'prompt' ? <p className={css.notice} role="alert">{t('messages.replyFailed')}</p> : null}
       {route.kind === 'chat' && !selected ? <button type="button" className={css.secondaryButton} disabled={closed || entering !== null || state.sending} onClick={() => { void enterWork(route.task) }}>{t('quick.enter')}</button> : null}
-      <Composer compact key={draftId} t={t}
+      <Composer compact assistantTaskId={taskId ?? null} key={draftId} t={t}
         conversation={{
           send: isNew ? sendNewWork : (text, refs, assistant) => conversation.send(text, refs, assistant, undefined, undefined, taskId),
           stop: () => conversation.stop(), setDraft: text => conversation.setDraft(text),
@@ -53,6 +53,8 @@ export function renderQuickFooter({
         onAssistantChoice={assistant => onDraftChange(draftId, { assistant })}
         resources={draft.resources.map(item => item.ref)}
         selectedResources={draft.resources.map(item => ({ ...item.ref, fileName: item.fileName, versionNumber: item.versionNumber }))}
+        {...library ? { library } : {}}
+        onAttach={item => onDraftChange(draftId, { resources: [...draft.resources.filter(file => file.ref.fileId !== item.ref.fileId), item] })}
         onAddResources={() => onAddResources(draftId)}
         onRemoveResource={fileId => onDraftChange(draftId, { resources: draft.resources.filter(item => item.ref.fileId !== fileId) })}
         onClearResources={() => onDraftChange(draftId, { resources: [] })}

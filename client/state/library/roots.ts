@@ -6,8 +6,8 @@ import { isLibraryVersionSelectable, type LibraryDraftResource, type LibraryFold
 type Access = Pick<LibraryStoreAccess, 'fail' | 'invalidateStaleVersionCaches' | 'loadLocation' | 'loadRoots' | 'patch' | 'queryTimer' | 'reloadCurrent' | 'remote' | 'setDraftResources' | 'state'>
 
 /** Attach one directory returned by the existing native directory picker. */
-export async function attachRoot(ctx: Access, sourcePath: string): Promise<boolean> {
-  const result = await ctx.remote.libraryRootAttach({ sourcePath })
+export async function attachRoot(ctx: Access, sourcePath: string, reconnectId?:string): Promise<boolean> {
+  const result = await ctx.remote.libraryRootAttach({ sourcePath, ...reconnectId?{reconnectId}:{} })
   if (!result.ok) {
     ctx.fail('action', result.error.code)
     return false
@@ -16,16 +16,18 @@ export async function attachRoot(ctx: Access, sourcePath: string): Promise<boole
   const roots = ctx.state.roots
   if (ctx.queryTimer !== undefined) clearTimeout(ctx.queryTimer)
   ctx.queryTimer = undefined
-  ctx.patch({ roots: roots.some(item => item.rootId === root.rootId) ? roots.map(item => item.rootId === root.rootId ? root : item) : [...roots, root], query: '' })
+  ctx.patch({ catalogRevision: ctx.state.catalogRevision + 1, roots: roots.some(item => item.rootId === root.rootId) ? roots.map(item => item.rootId === root.rootId ? root : item) : [...roots, root], query: '' })
   await ctx.loadLocation(root.rootId, '')
   return true
 }
 
 /** Import one picker-selected file path into managed library storage. */
-export async function importFile(ctx: Access, sourcePath: string): Promise<void> {
-  const result = await ctx.remote.libraryFilePickImport({ sourcePath })
+export async function importFile(ctx: Access, sourcePath: string, destination?:string): Promise<void> {
+  const result = await ctx.remote.libraryFilePickImport({ sourcePath, ...(destination===undefined?{}:{destination}) })
   if (!result.ok) return ctx.fail('action', result.error.code)
-  await ctx.loadRoots(result.value.file.rootId)
+  if (destination===undefined) await ctx.loadRoots(result.value.file.rootId)
+  else ctx.patch({error:null})
+  ctx.patch({catalogRevision:ctx.state.catalogRevision+1})
 }
 
 /** Import explicitly dropped files and attach their current versions to the conversation draft. */
@@ -33,7 +35,7 @@ export async function stageDroppedFiles(ctx: Access, paths: readonly string[]): 
   const staged: LibraryDraftResource[] = []
   for (const sourcePath of paths) {
     try {
-      const result = await ctx.remote.libraryFilePickImport({ sourcePath })
+      const result = await ctx.remote.libraryFilePickImport({ sourcePath, origin: 'chat' })
       if (!result.ok) { ctx.fail('action', result.error.code); continue }
       const { file, version } = result.value
       if (!isLibraryVersionSelectable(file, version)) { ctx.fail('action', 'unsupported-file'); continue }
@@ -46,6 +48,7 @@ export async function stageDroppedFiles(ctx: Access, paths: readonly string[]): 
   if (staged.length === 0) return
   const draft = new Map(ctx.state.draftResources.map(item => [item.ref.fileId, item]))
   for (const item of staged) draft.set(item.ref.fileId, item)
+  ctx.patch({ catalogRevision: ctx.state.catalogRevision + 1 })
   ctx.setDraftResources([...draft.values()])
 }
 
@@ -74,6 +77,7 @@ export async function registerPickedSources(ctx: Access, sources: readonly Libra
           ...(version.extractionId === undefined ? {} : { sourceExtractionId: version.extractionId }) } })
     }
     ctx.invalidateStaleVersionCaches(registered)
+    if (registered.length) ctx.patch({ catalogRevision: ctx.state.catalogRevision + 1 })
     return selected
   } catch (error: unknown) {
     ctx.fail('action', error)
@@ -85,7 +89,11 @@ export async function registerPickedSources(ctx: Access, sources: readonly Libra
 export async function detachRoot(ctx: Access, rootId: string): Promise<void> {
   const result = await ctx.remote.libraryRootDetach({ rootId })
   if (!result.ok) return ctx.fail('action', result.error.code)
-  await ctx.loadRoots()
+  const remaining = ctx.state.roots.filter(root => root.rootId !== rootId)
+  const active = ctx.state.selectedRootId === rootId
+  ctx.patch({ roots: remaining, catalogRevision: ctx.state.catalogRevision + 1,
+    ...(active ? { selectedRootId: null, relativePath: '', entries: [], entryCursor: undefined, files: [], fileCursor: undefined } : {}) })
+  if (active) await ctx.loadRoots()
 }
 
 /**

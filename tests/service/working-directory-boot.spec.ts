@@ -22,6 +22,8 @@ describe('Athena app-api working directory at start', () => {
   let live: Map<string, object>
   let repointed: { agent: object; path: string }[]
   let repointFails: boolean
+  const readEvents = vi.fn()
+  const stat = vi.fn()
 
   /** Mounts the plugin on a Context whose injected services are recording stubs; session creation is observable. */
   async function start(config: { workingDirectory?: string }): Promise<AthenaAppApi> {
@@ -40,9 +42,10 @@ describe('Athena app-api working directory at start', () => {
       }),
     } as never)
     ctx.provide('sessionController' as never, {
+      events: readEvents,
       create: async (request: { cwd?: string }) => { created.push(request); return { sessionId: `session-${String(created.length)}` } },
     } as never)
-    ctx.provide('sessionPersistence' as never, { stat: async () => undefined } as never)
+    ctx.provide('sessionPersistence' as never, { stat } as never)
     ctx.provide('tools' as never, { register: noop, guard: noop } as never)
     ctx.provide('athenaMemory' as never, {
       setEventSink: () => undefined, setToolProvenanceResolver: () => undefined, attachUserRequestSequence: () => undefined,
@@ -68,6 +71,8 @@ describe('Athena app-api working directory at start', () => {
   beforeEach(() => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'athena-boot-')))
     vi.stubEnv('DSH_HOME', join(base, 'dsh-home'))
+    stat.mockReset()
+    readEvents.mockReset()
     created = []
     pointer = new Map()
     contexts = []
@@ -81,6 +86,31 @@ describe('Athena app-api working directory at start', () => {
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
     await rm(base, { recursive: true, force: true })
+  })
+
+  it('rotates a rejected legacy seed only once, even with concurrent opens and a stale resume id', async () => {
+    const api = await start({ workingDirectory: join(base, 'work') })
+    const { sessionId } = await api.currentConversation({})
+    stat.mockResolvedValue({})
+    readEvents.mockRejectedValueOnce(Object.assign(new Error('invalid seed', {
+      cause: new Error('seed assistant/message at index 8 has invalid settlement fields'),
+    }), { code: 'SESSION_QUERY_CORRUPT_SESSION' }))
+    const open = () => api.currentConversation({ resumeSessionId: sessionId })
+    expect(await Promise.all([open(), open()])).toEqual([{ sessionId: 'session-2' }, { sessionId: 'session-2' }])
+    expect(created).toHaveLength(2)
+    expect(readEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the main pointer on a transient failure or unrelated projection error', async () => {
+    const api = await start({ workingDirectory: join(base, 'work') })
+    const main = await api.currentConversation({})
+    stat.mockResolvedValue({})
+    for (const code of ['EIO', 'SESSION_QUERY_CORRUPT_SESSION']) {
+      readEvents.mockRejectedValueOnce(Object.assign(new Error('read failed'), { code }))
+      await expect(api.currentConversation({})).rejects.toThrow('read failed')
+      expect(await api.currentConversation({})).toEqual(main)
+    }
+    expect(created).toHaveLength(1)
   })
 
   it('previews native bytes without Office and resolves the converter only when installed', async () => {

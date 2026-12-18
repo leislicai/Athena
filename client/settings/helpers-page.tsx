@@ -10,7 +10,7 @@ import type {
 } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import type { AssistantState, AssistantStore } from '../state/assistants.ts'
-import { toolLabel } from './capability-labels.ts'
+import { describeTool, skillGuide, toolLabel } from './capability-labels.ts'
 import { CatalogCard } from './catalog-card.tsx'
 import ui from '../theme/page.module.css'
 import css from './helpers-page.module.css'
@@ -122,9 +122,23 @@ export function HelpersPage({ t, store, state, models }: Props) {
   const options = state.options
   const selectedTools = form?.toolNames
     ?? options?.toolProfiles.find(profile => profile.key === form?.toolProfileKey)?.toolNames ?? []
-  const workTools = options?.tools?.filter(tool => !tool.system) ?? []
-  const matchingTools = workTools.filter(tool => `${(tool.displayName ?? toolLabel(t, tool.name))} ${tool.name}`.toLowerCase().includes(toolQuery.toLowerCase()))
-  const matchingSkills = (options?.skills ?? []).filter(skill => `${skill.displayName ?? skill.name} ${skill.description}`.toLowerCase().includes(skillQuery.toLowerCase()))
+  const workTools = (options?.tools ?? []).filter(tool => !tool.system).map(tool => ({
+    ...tool, description: tool.personal || tool.source === 'plugin' || tool.source === 'mcp'
+      ? tool.description : describeTool(t, tool.name, tool.description),
+  }))
+  const skills = (options?.skills ?? []).map(skill => {
+    const guide = skillGuide(t, skill.name)
+    return guide ? { ...skill, displayName: guide[0], description: guide[1] } : skill
+  })
+  const matchingTools = workTools.filter(tool => `${tool.displayName ?? toolLabel(t, tool.name)} ${tool.name} ${tool.description}`.toLowerCase().includes(toolQuery.trim().toLowerCase()))
+  const matchingSkills = skills.filter(skill => `${skill.displayName ?? ''} ${skill.name} ${skill.description}`.toLowerCase().includes(skillQuery.trim().toLowerCase()))
+  const missingSkills = form?.skillNames.filter(name => !skills.some(skill => skill.name === name)) ?? []
+  const unavailable = [
+    ...(form?.skillNames ?? []).filter(name => !skills.some(skill => skill.name === name && skill.modelInvocable))
+      .map(name => skills.find(skill => skill.name === name)?.displayName ?? name),
+    ...selectedTools.filter(name => !workTools.some(tool => tool.name === name)).map(name => toolLabel(t, name)),
+  ]
+  const resetFilters = () => { setToolQuery(''); setSkillQuery(''); setToolPage(0); setSkillPage(0) }
   const toolPages = Math.max(1, Math.ceil(matchingTools.length / 4))
   const skillPages = Math.max(1, Math.ceil(matchingSkills.length / 4))
   const activeToolPage = Math.min(toolPage, toolPages - 1)
@@ -146,6 +160,7 @@ export function HelpersPage({ t, store, state, models }: Props) {
     }
   }
   const selectAssistant = (assistantId: string): void => {
+    resetFilters()
     setSelectedAssistantId(assistantId)
     setViewedVersionId(null)
     setNewConfig(null)
@@ -159,6 +174,8 @@ export function HelpersPage({ t, store, state, models }: Props) {
     if (!await store.clone(source, source.head.versionId)) return
     const created = store.getSnapshot().detail
     if (created === null) return
+    resetFilters()
+    setNewConfig(null)
     setOrigin('personal')
     setSelectedAssistantId(created.assistant.assistantId)
     setConfig(configFrom(created.head))
@@ -167,6 +184,7 @@ export function HelpersPage({ t, store, state, models }: Props) {
     setTab('basics')
   }
   const beginCreate = (): void => {
+    resetFilters()
     setOrigin('personal')
     setEditing(true); setTab('basics')
     setSelectedAssistantId(null)
@@ -176,7 +194,12 @@ export function HelpersPage({ t, store, state, models }: Props) {
   }
   const save = (): void => {
     if (form === null) return
-    const explicit = { ...form, skillNames: form.skillNames.filter(name => options?.skills.some(skill => skill.name === name)), toolProfileKey: 'custom', toolNames: [...selectedTools] }
+    const explicit = {
+      ...form, name: form.name.trim(), instructions: form.instructions.trim(),
+      description: form.description.trim() || form.instructions.trim().split('\n')[0]!.slice(0, 140),
+      role: form.role.trim() || form.name.trim(),
+      toolProfileKey: 'custom', toolNames: [...selectedTools],
+    }
     if (editingNew) {
       void store.create(explicit).then((saved) => {
         if (saved) {
@@ -204,18 +227,18 @@ export function HelpersPage({ t, store, state, models }: Props) {
       <header className={ui.heading}>
         <div>
           <h1>{t('assistant.title')}</h1>
-          <p className={css.muted}>{t('assistant.subtitle')}</p>
+          <p className={css.muted}>{t('prefs.assistantHint')}</p>
         </div>
-        <button type="button" className={ui.primary} disabled={state.busy || state.loading} onClick={beginCreate}>{t('assistant.new')}</button>
+        <button type="button" className={ui.primary} disabled={state.busy || state.loading || editingNew} onClick={beginCreate}>{t('assistant.new')}</button>
       </header>
       {state.error !== null ? <p className={ui.error} role="alert">{t(state.error === 'load' ? 'assistant.loadError' : 'assistant.actionError')} <button type="button" className={ui.subtle} disabled={state.loading} onClick={() => { void store.load(state.sessionId) }}>{t('capabilities.retry')}</button></p> : null}
       {state.notice !== null ? <p className={css.notice} role="status">{t(`assistant.notice.${state.notice}`)}</p> : null}
       <div className={`${ui.split} ${ui.catalog}`}>
         <aside className={ui.index} aria-label={t('assistant.list')}>
           <h2>{t('assistant.list')}</h2>
-          <nav className={ui.tabs}>{(['default', 'personal'] as const).map(value => <button type="button" key={value} aria-pressed={origin === value} onClick={() => { setOrigin(value); setSelectedAssistantId(null); setNewConfig(null); setConfig(null); setEditing(false) }}>{value === 'default' ? '默认' : '个人'}</button>)}</nav>
+          <nav className={ui.tabs}>{(['default', 'personal'] as const).map(value => <button type="button" key={value} aria-pressed={origin === value} onClick={() => { setTab('basics'); setOrigin(value); setSelectedAssistantId(null); setNewConfig(null); setConfig(null); setEditing(false) }}>{t(value === 'default' ? 'prefs.builtin' : 'prefs.mine')}</button>)}</nav>
           {state.loading && listedAssistants.length === 0 ? <p className={css.muted}>{t('assistant.loading')}</p> : null}
-          {!state.loading && listedAssistants.length === 0 ? <p className={css.muted}>{origin === 'personal' ? '还没有个人助手，可以新建或从默认助手复制。' : '还没有默认助手配置。'}</p> : null}
+          {!editingNew && !state.loading && listedAssistants.length === 0 ? <p className={css.muted}>{t(origin === 'personal' ? 'prefs.emptyHelpers' : 'prefs.noHelpers')}</p> : null}
           <ul className={css.list}>
             {listedAssistants.map(item => (
               <li key={item.assistantId}>
@@ -240,17 +263,22 @@ export function HelpersPage({ t, store, state, models }: Props) {
             <p className={css.muted}>{t(state.loading ? 'assistant.loading' : 'assistant.selectHint')}</p>
           ) : (
             <>
-              {editingNew ? <h2>{t('assistant.new')}</h2> : (
+              {editingNew ? <div><h2>{t('prefs.create')}</h2><p className={css.muted}>{t('prefs.creationHint')}</p></div> : (
                 <div className={ui.row}>
                   <h2>{viewed?.name ?? detail?.assistant.name ?? ''}</h2>
-                  <span className={css.version}>{viewed === null ? '' : `${t('assistant.version')} v${viewed.version}`}</span>
+                  <span className={css.version}>{viewed && versionIsDefault(viewed) && `${t('assistant.default')} · `}v{viewed?.version}</span>
                 </div>
               )}
               <nav className={ui.tabs}>
-                {(['basics', 'skills', 'tools', 'versions'] as const).map(key => <button key={key} type="button"
-                  aria-pressed={tab === key} disabled={editingNew && key === 'versions'} onClick={() => setTab(key)}>
+                {(['basics', 'skills', 'tools', 'versions'] as const).filter(key => editing ? key !== 'versions' : key === 'basics' || key === 'versions').map(key => <button key={key} type="button"
+                  aria-pressed={tab === key} onClick={() => {
+                    if (key === 'basics' && !editing && detail && !editingHead) {
+                      setViewedVersionId(detail.head.versionId); setConfig(configFrom(detail.head))
+                    }
+                    setTab(key)
+                  }}>
                   {t(key === 'basics' ? 'catalog.basics' : key === 'versions' ? 'catalog.versions'
-                    : key === 'skills' ? 'capabilities.skills' : 'capabilities.tools')}</button>)}
+                    : key === 'skills' ? 'assistant.skills' : 'prefs.selectedTools')}{key === 'skills' ? ` · ${form.skillNames.length}` : key === 'tools' ? ` · ${selectedTools.length}` : ''}</button>)}
               </nav>
               {!editingNew && detail !== null && tab === 'versions' ? (
                 <div className={css.history}>
@@ -274,18 +302,42 @@ export function HelpersPage({ t, store, state, models }: Props) {
                   {viewed === null ? null : <button type="button" className={ui.subtle} disabled={state.busy || versionIsDefault(viewed) || detail.assistant.state !== 'active'} onClick={() => setDefault(viewed)}>{versionIsDefault(viewed) ? t('assistant.default') : t('assistant.setDefault')}</button>}
                 </div>
               ) : null}
-              {editingNew && tab === 'basics' ? <label className={css.field}>{t('assistant.category')}
-                <select value={form.category} onChange={event => update({ ...emptyConfig(event.target.value as AthenaAssistantCategory, t), name: form.name, description: form.description, role: form.role, instructions: form.instructions })}>
-                  {CATEGORIES.map(category => <option key={category} value={category}>{t(`assistant.category.${category}`)}</option>)}
-                </select>
-              </label> : null}
               {!editingHead && !editingNew ? <p className={css.muted}>{t('assistant.historyReadOnly')}</p> : null}
-              <fieldset disabled={state.busy} className={css.form}>
+              {!editing ? <article className={css.overview}>
+                {form.description !== form.instructions && <p>{form.description}</p>}
+                {form.inputRequirements.length > 0 && <section><h3>{t('prefs.input')}</h3><p>{form.inputRequirements.join('、')}</p></section>}
+                {form.deliverableRequirements.length > 0 && <section><h3>{t('prefs.output')}</h3><p>{form.deliverableRequirements.join('、')}</p></section>}
+                <section><h3>{t('prefs.steps')}</h3>
+                  {form.role !== form.name && form.role !== form.description && <p>{form.role}</p>}
+                  <p>{form.instructions}</p>
+                  {form.methodSteps.map(step => <p key={step.stepId}><strong>{step.title}</strong> {step.instruction}</p>)}
+                </section>
+                <section><h3>{t('prefs.selectedSkills')}</h3>
+                  <div className={css.tags}>{form.skillNames.length ? form.skillNames.map(name => {
+                    const skill = skills.find(item => item.name === name)
+                    return <span key={name} title={skill?.description}>{skill?.displayName ?? name}{!skill?.modelInvocable && ` · ${t('capabilities.disabled')}`}</span>
+                  }) : t('prefs.unassigned')}</div>
+                </section>
+                <section><h3>{t('prefs.selectedTools')}</h3>
+                  <div className={css.tags}>{selectedTools.length ? selectedTools.map(name => {
+                    const tool = workTools.find(item => item.name === name)
+                    return <span key={name} title={tool?.description}>{tool?.displayName ?? toolLabel(t,name)}{!tool?.enabled && ` · ${t('capabilities.disabled')}`}</span>
+                  }) : t('prefs.unassigned')}</div>
+                </section>
+                <p className={css.muted}>{t('assistant.model')} · {form.modelSelection ? [form.modelSelection.provider, form.modelSelection.model, form.modelSelection.reasoningEffort].filter(Boolean).join(' / ') : t('prefs.inherited')}</p>
+              </article> : <fieldset disabled={state.busy} className={css.form}>
                 <div className={css.basics} hidden={tab !== 'basics'}>
-                <label className={css.field}>{t('assistant.name')}<input readOnly={!editing} value={form.name} onChange={event => update({ name: event.target.value })} /></label>
-                <label className={css.field}>{t('assistant.description')}<textarea rows={2} readOnly={!editing} value={form.description} onChange={event => update({ description: event.target.value })} /></label>
-                <label className={css.field}>{t('assistant.role')}<textarea rows={2} readOnly={!editing} value={form.role} onChange={event => update({ role: event.target.value })} /></label>
-                <label className={css.field}>{t('assistant.instructions')}<textarea rows={4} readOnly={!editing} value={form.instructions} onChange={event => update({ instructions: event.target.value })} /></label>
+                <label className={css.field}>{t('assistant.name')}<input required placeholder={t('prefs.nameHint')} value={form.name} onChange={event => update({ name: event.target.value })} /></label>
+                <label className={css.field}>{t('prefs.steps')}<textarea required placeholder={t('prefs.methodHint')} rows={5} value={form.instructions} onChange={event => update({ instructions: event.target.value })} /></label>
+                <details className={css.advanced}>
+                <summary>{t('prefs.more')}</summary>
+                {editingNew && <label className={css.field}>{t('assistant.category')}
+                  <select value={form.category} onChange={event => update({ category: event.target.value as AthenaAssistantCategory })}>
+                    {CATEGORIES.map(category => <option key={category} value={category}>{t(`assistant.category.${category}`)}</option>)}
+                  </select>
+                </label>}
+                <label className={css.field}>{t('assistant.description')}<textarea rows={2} value={form.description} onChange={event => update({ description: event.target.value })} /></label>
+                <label className={css.field}>{t('assistant.role')}<textarea rows={2} value={form.role} onChange={event => update({ role: event.target.value })} /></label>
                 <label className={css.field}>{t('assistant.model')}
                   <select disabled={!editing} value={modelKey(form.modelSelection)} onChange={event => updateModel(event.target.value)}>
                     <option value="">{t('assistant.modelDefault')}</option>
@@ -297,6 +349,7 @@ export function HelpersPage({ t, store, state, models }: Props) {
                     }))}
                   </select>
                 </label>
+                </details>
                 </div>
                 <fieldset className={css.skillFieldset} hidden={tab !== 'tools'}>
                   <legend>{t('capabilities.toolSelection')}</legend>
@@ -316,7 +369,7 @@ export function HelpersPage({ t, store, state, models }: Props) {
                         toolProfileKey: 'custom', toolNames: event.target.checked ? [...selectedTools, tool.name]
                           : selectedTools.filter(name => name !== tool.name),
                       })} />
-                    <span><strong>{(tool.displayName ?? toolLabel(t, tool.name))}</strong><small>{tool.name}
+                    <span><strong>{(tool.displayName ?? toolLabel(t, tool.name))}</strong><small>{tool.description}
                       {tool.enabled ? '' : ` · ${t('capabilities.disabled')}`}</small></span>
                   </label>)}
                   {selectedTools.filter(name => !workTools.some(tool => tool.name === name)).map(name =>
@@ -324,7 +377,8 @@ export function HelpersPage({ t, store, state, models }: Props) {
                       toolNames: selectedTools.filter(item => item !== name), toolProfileKey: 'custom',
                     })} /><span>{toolLabel(t, name)}<small>{t('capabilities.missingTool')}</small></span></label>)}
                   </div>
-                  <div className={css.pagination}>
+                  {matchingTools.length === 0 && <p>{t('prefs.noResults')}</p>}
+                  <div className={css.pagination} hidden={toolPages < 2}>
                     <button type="button" disabled={activeToolPage === 0} onClick={() => setToolPage(activeToolPage - 1)}>{t('catalog.previous')}</button>
                     <span>{activeToolPage + 1} / {toolPages}</span>
                     <button type="button" disabled={activeToolPage + 1 >= toolPages} onClick={() => setToolPage(activeToolPage + 1)}>{t('catalog.next')}</button>
@@ -344,7 +398,9 @@ export function HelpersPage({ t, store, state, models }: Props) {
                     </label>
                   ))}
                   </div>
-                  <div className={css.pagination}>
+                  {missingSkills.map(name => <label key={name} className={css.checkRow}><input type="checkbox" checked onChange={() => update({skillNames: form.skillNames.filter(id => id !== name)})}/>{name} · {t('capabilities.disabled')}</label>)}
+                  {matchingSkills.length === 0 && skills.length > 0 && <p>{t('prefs.noResults')}</p>}
+                  <div className={css.pagination} hidden={skillPages < 2}>
                     <button type="button" disabled={activeSkillPage === 0} onClick={() => setSkillPage(activeSkillPage - 1)}>{t('catalog.previous')}</button>
                     <span>{activeSkillPage + 1} / {skillPages}</span>
                     <button type="button" disabled={activeSkillPage + 1 >= skillPages} onClick={() => setSkillPage(activeSkillPage + 1)}>{t('catalog.next')}</button>
@@ -352,13 +408,26 @@ export function HelpersPage({ t, store, state, models }: Props) {
                   {(options?.skills.length ?? 0) === 0 ? <p className={css.muted}>{t('assistant.noSkills')}</p> : null}
                 </fieldset>
 
-              </fieldset>
+              </fieldset>}
+              {editing && unavailable.length > 0 && <p className={ui.error} role="alert">{t('prefs.unavailable')} {unavailable.join('、')}</p>}
               <div className={ui.actions}>
-                {editing && !editingNew ? <button type="button" className={ui.subtle} onClick={() => { setEditing(false); if (detail !== null) setConfig(configFrom(detail.head)) }}>{t('catalog.cancel')}</button> : null}
-                {editingNew ? null : detail === null ? null : <button type="button" className={ui.subtle} disabled={state.busy} onClick={() => { void store.setState(detail.assistant, detail.assistant.state === 'active' ? 'disabled' : 'active') }}>{t(detail.assistant.state === 'active' ? 'assistant.disable' : 'assistant.enable')}</button>}
-                {!editing ? null : <button type="button" className={ui.primary} disabled={state.busy || form.name.trim() === '' || (!editingHead && !editingNew)} onClick={save}>{t('assistant.saveVersion')}</button>}
+                {editing ? <>
+                  <button type="button" disabled={state.busy} onClick={() => {
+                    setEditing(false); setTab('basics'); setNewConfig(null)
+                    setConfig(detail ? configFrom(detail.head) : null)
+                  }}>{t('catalog.cancel')}</button>
+                  <button type="button" className={ui.primary} disabled={state.busy || unavailable.length > 0 || !form.name.trim() || !form.instructions.trim() || (!editingHead && !editingNew)} onClick={save}>
+                    {t(editingNew ? 'prefs.create' : 'assistant.saveVersion')}</button>
+                </> : detail && tab === 'basics' && <>
+                  {detail.assistant.origin === 'default'
+                    ? <button type="button" className={ui.primary} disabled={state.busy} onClick={() => { void copyAssistant(detail.assistant.assistantId) }}>{t('prefs.copy')}</button>
+                    : <>
+                      <button type="button" disabled={state.busy || options?.defaults.some(item => item.assistantId === detail.assistant.assistantId)} onClick={() => { void store.setState(detail.assistant, detail.assistant.state === 'active' ? 'disabled' : 'active') }}>{t(detail.assistant.state === 'active' ? 'assistant.disable' : 'assistant.enable')}</button>
+                      {editingHead && <button type="button" className={ui.primary} disabled={state.busy} onClick={() => { resetFilters(); setEditing(true) }}>{t('catalog.edit')}</button>}
+                    </>}
+                </>}
               </div>
-              {viewed?.skillSnapshots.length ? <p hidden={tab !== 'versions'} className={css.muted}>{t('assistant.pinnedSkills')}: {viewed.skillSnapshots.map(item => `${item.name} · ${item.contentSha256.slice(0, 12)}`).join(' · ')}</p> : null}
+              {viewed?.skillSnapshots.length ? <details hidden={tab !== 'versions'} className={css.muted}><summary>{t('assistant.pinnedSkills')}</summary>{viewed.skillSnapshots.map(item => `${item.name} · ${item.contentSha256.slice(0, 12)}`).join(' · ')}</details> : null}
             </>
           )}
         </div>

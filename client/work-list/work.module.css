@@ -1,0 +1,28 @@
+.page { --page-width: 940px; }
+.search { width: min(320px, 100%); }
+.views, .filters { display: flex; align-items: center; flex-wrap: wrap; }
+.views { gap: clamp(12px, 4cqi, 32px); border-bottom: 1px solid var(--athena-chat-line); }
+.views button {
+  padding: 8px 1px 12px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  font-size: 15px;
+  color: var(--athena-text-secondary);
+  background: transparent;
+  margin-bottom: -1px;
+}
+.views button:enabled:hover { color: var(--athena-choice-ink); background: transparent; }
+.views button[aria-pressed=true] { color: var(--athena-choice-ink); font-weight: 500; border-bottom-color: var(--athena-marker); }
+.filters { gap: 8px; margin-block: 16px 20px; }
+.filters button, .filters select { min-height: 34px; padding-block: 6px; }
+.filters button { display: inline-flex; align-items: center; gap: 6px; }
+.filters select { cursor: pointer; border: 0; background: var(--athena-chat-hover); }
+.filters option { color: var(--athena-text); background: var(--athena-panel); }
+.filters :is([aria-pressed=true], [data-active=true]) { background: var(--athena-choice); color: var(--athena-choice-ink); }
+@container (max-width: 460px) {
+  .search { width: 100%; }
+  .views { justify-content: space-between; }
+  .views button { font-size: 14px; }
+  .filters { gap: 6px; }
+  .filters :is(button, select) { padding-inline: 9px; }
+}

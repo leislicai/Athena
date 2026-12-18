@@ -24,3 +24,7 @@
 .dialog > p { margin-block: 12px 22px; }
 .danger { color: var(--athena-danger); }
 .danger:enabled:hover { background: var(--athena-danger-soft); }
+.select {gap:5px;line-height:1.5;border-radius:13px;position:relative}
+.select > strong {font-size:14px;font-weight:540}
+.select[aria-current=true]::before {content:'';position:absolute;left:4px;top:16px;background:var(--athena-marker);border-radius:2px;height:16px;width:3px}
+.card .trigger {z-index:1}

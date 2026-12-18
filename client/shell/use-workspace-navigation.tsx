@@ -45,10 +45,19 @@ export function useWorkspaceNavigation({
   const readerVersionId = libraryState.readVersionId
   const modelState = useSyncExternalStore(modelConnections.subscribe, modelConnections.getSnapshot)
   const [settingsTarget, setSettingsTarget] = useState<{
-    section: 'assistants' | 'models'
+    section: 'assistants' | 'models' | 'workingDirectory'
     provider?: string | undefined
     request: number
   }>({ section: 'assistants', request: 0 })
+  const openPreferences = () => {
+    setSettingsTarget(previous => ({ section: 'assistants', request: previous.request + 1 }))
+    panel.setMode('workspace')
+    navigate('settings')
+  }
+  const openLibrarySettings = () => {
+    setSettingsTarget(previous => ({section:'workingDirectory',request:previous.request+1}))
+    navigate('settings')
+  }
   const openModelSettings = (): void => {
     setSettingsTarget(previous => ({ section: 'models', provider: modelState.current?.provider, request: previous.request + 1 }))
     panel.setMode('workspace')
@@ -68,7 +77,7 @@ export function useWorkspaceNavigation({
     return () => compact.removeEventListener('change', update)
   }, [compact])
   const narrow = useSyncExternalStore(subscribeWidth, () => compact.matches)
-  const modalDetails = detailsOpen && (narrow || view === 'goals')
+  const modalDetails = detailsOpen && (narrow || view === 'goals' || view === 'work')
   const showOverview = overview && mode === 'workspace' && !detailsOpen
   const quickVisible = showOverview || mode === 'quick'
   const quickGeneration = useRef(0)
@@ -78,7 +87,7 @@ export function useWorkspaceNavigation({
     if (quickVisible && current.sessionId === null && !current.sideChatId) shortcut.chat.useSession(null)
     if (mode === 'quick' || detailsOpen) setOverview(false)
   }, [quickVisible, detailsOpen, mode, shortcut])
-  const [libraryMode, setLibraryMode] = useState<LibraryViewMode>('folders')
+  const [libraryMode, setLibraryMode] = useState<LibraryViewMode>('all')
   const [libraryRelationId, setLibraryRelationId] = useState<string | undefined>()
   const [libraryLinkedFiles, setLibraryLinkedFiles] = useState<readonly AthenaResourceLinkValue[]>([])
   const [libraryLinksCursor, setLibraryLinksCursor] = useState<string | undefined>()
@@ -89,12 +98,13 @@ export function useWorkspaceNavigation({
     setArtifactContinuation(null)
     work.closeDrawer()
   }, [work])
-  const toggleQuick = useCallback(() => {
+  const showQuick = useCallback((intent?: 'open') => {
     if (document.querySelector('dialog[open], [aria-modal="true"]')) return
     if (work.getSnapshot().drawerTaskId !== null) closeDetails()
-    setOverview(visible => !visible)
+    setOverview(visible => intent === 'open' || !visible)
   }, [closeDetails, work])
-  useEffect(() => window.dshDesktop?.panel?.onToggleQuick?.(toggleQuick), [toggleQuick])
+  const toggleQuick = useCallback(() => showQuick(), [showQuick])
+  useEffect(() => window.dshDesktop?.panel?.onToggleQuick?.(showQuick), [showQuick])
 
   const navigate = useCallback((next: RootView) => {
     setOverview(false)
@@ -104,7 +114,11 @@ export function useWorkspaceNavigation({
   }, [closeDetails, work])
   const [directoryPickerError, setDirectoryPickerError] = useState(false)
   const [focusTick, setFocusTick] = useState(0)
-  const { selected: topic, choose: chooseTopic, attach, titles, projected, positions, requests, drafts } = useTopics(state, conversation, library)
+  const { selected: topic, choose: switchTopic, attach, titles, projected, positions, requests, drafts } = useTopics(state, conversation, library)
+  const chooseTopic = useCallback((next: Parameters<typeof switchTopic>[0]) => {
+    if (next !== topic && !state.sending) assistants.setRequestChoice(null)
+    return switchTopic(next)
+  }, [topic, state.sending, assistants, switchTopic])
   const other = useAlongside(alongside, drafts)
   const sides = workState.sideChats ?? []
   const sideIdFor = useCallback((taskId: string): string | null => {
@@ -130,6 +144,6 @@ export function useWorkspaceNavigation({
     focusTick, shortcutState, shortcutRecords, closeQuick, directoryPickerError, libraryLinkedFiles,
     libraryLinksCursor, setDirectoryPickerError, settingsTarget, artifactContinuation, modalDetails,
     readingDocument, selectedReadVersion, readerFile, readerVersionId, showOverview, titles, drafts,
-    activeTitle, modelState, openModelSettings, toggleQuick
+    activeTitle, modelState, openPreferences, openModelSettings, openLibrarySettings, toggleQuick
   }
 }

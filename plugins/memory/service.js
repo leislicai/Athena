@@ -1,14 +1,17 @@
+import { personalJson } from './personal-json.js';
+import { classifyMemory } from './classify.js';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { MEMORY_CATEGORIES, pruneRetiredMemories } from './retired-memory.js';
 
 const categories = new Set(MEMORY_CATEGORIES);
 const states = new Set(['active', 'pending', 'archived']);
 
-export function createMemoryService({ backend, databasePath, memoryDatabasePath }) {
+export function createMemoryService({ backend, databasePath, memoryDatabasePath, jsonPath, missingEngine = false }) {
   mkdirSync(dirname(databasePath), { recursive: true });
+  const missingRequests = !existsSync(databasePath);
   const db = new DatabaseSync(databasePath);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(`CREATE TABLE IF NOT EXISTS memory_requests (
@@ -24,7 +27,14 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
     ['source_user_seq', 'INTEGER'], ['source_task_id', 'TEXT'], ['source_task_title', 'TEXT'], ['revision', 'INTEGER NOT NULL DEFAULT 1'], ['updated_at', "TEXT NOT NULL DEFAULT ''"],
   ]) if (!cols.has(name)) db.exec(`ALTER TABLE memory_requests ADD COLUMN ${name} ${ddl}`);
   db.exec("UPDATE memory_requests SET updated_at = created_at WHERE updated_at = ''");
-  pruneRetiredMemories(db, memoryDatabasePath);
+  let publish;
+  try {
+    pruneRetiredMemories(db, memoryDatabasePath);
+    publish = personalJson(db, jsonPath, memoryDatabasePath, { requests: missingRequests, engine: missingEngine });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   // Athena request ids are the stable public memory ids. The meow-memory row id
   // is an internal physical id and may have been rewritten by its legacy migration.
   // Recover only exact, unique marker matches; never guess across ambiguous rows.
@@ -41,17 +51,18 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
       }
     }
   }
+  publish();
   let eventSink = () => {};
   let toolProvenanceResolver = () => ({});
-  const emit = event => { try { eventSink(event); } catch (error) { console.error('[athena-memory] event sink failed', error); } };
+  const emit = event => { publish(); try { eventSink(event); } catch (error) { console.error('[athena-memory] event sink failed', error); } };
 
   function prepare(input, session, saveOrigin, provenance = {}) {
-    if (!categories.has(input.category)) throw new Error('请选择偏好或习惯。');
+    if (input.category !== undefined && !categories.has(input.category)) throw new Error('不支持的记忆类型。');
     const content = input.content?.trim();
     if (!content) throw new Error('请补充需要记住的内容。');
     if (!session?.cwd || !session?.id) throw new Error('请先选择当前工作。');
     const at = new Date().toISOString();
-    return { id: randomUUID(), workspace: session.cwd, session_id: session.id, category: input.category, content,
+    return { id: randomUUID(), workspace: session.cwd, session_id: session.id, category: input.category ?? classifyMemory(content), content,
       state: 'pending', backend_id: null, created_at: at, save_origin: saveOrigin,
       source_user_request_id: provenance.sourceUserRequestId ?? null,
       source_tool_call_id: provenance.sourceToolCallId ?? null,
@@ -65,6 +76,7 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(request.id, request.workspace, request.session_id, request.category, request.content,
       request.state, request.backend_id, request.created_at, request.save_origin, request.source_user_request_id,
       request.source_tool_call_id, request.source_user_seq, request.source_task_id, request.source_task_title, request.revision, request.updated_at);
+    publish();
   }
   function requestRow(row) {
     return { memoryRequestId: row.id, ...(row.backend_id ? { memoryId: row.id } : {}), category: row.category,
@@ -141,8 +153,8 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
       if (request.state !== 'pending') throw new Error('这项记忆已处理。');
       const next = content?.trim(); if (!next) throw new Error('请补充需要记住的内容。');
       const at = new Date().toISOString();
-      const result = db.prepare("UPDATE memory_requests SET content=?,state='committing',save_origin='confirmed',revision=revision+1,updated_at=? WHERE id=? AND state='pending' AND revision=?")
-        .run(next, at, memoryRequestId, expectedRevision);
+      const result = db.prepare("UPDATE memory_requests SET content=?,category=?,state='committing',save_origin='confirmed',revision=revision+1,updated_at=? WHERE id=? AND state='pending' AND revision=?")
+        .run(next, classifyMemory(next, request.category), at, memoryRequestId, expectedRevision);
       if (Number(result.changes) !== 1) throw new Error('memory revision conflict');
       return commit(getRequest(memoryRequestId));
     },
@@ -194,9 +206,24 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
     markContextRows(session, memoryIds) { backend.markContextRows?.(session, memoryIds.map(physicalId)); },
     async update({ memoryId, content, expectedRevision }) {
       const row = rowsWithMeta().find(item => item.memoryId === memoryId); requireExpected(row, expectedRevision);
-      const success = await backend.updateWithRevision(physicalId(memoryId), { content: content.trim() }, expectedRevision); if (!success) throw new Error('memory revision conflict');
+      const next = content.trim();
+      if (!next) throw new Error('请补充需要记住的内容。');
+      const category = next === row.content ? row.category : classifyMemory(next, row.category);
+      const patch = { content: next };
+      if (category !== row.category) {
+        // Keep the stable request marker and the existing keywords for legacy records.
+        const stored = backend.list(row.state).find(entry => entry.id === row.backendId);
+        if (!stored) throw new Error('memory revision conflict');
+        patch.keywords = [category, ...(stored.keywords ?? []).filter(word => !categories.has(word))];
+      }
+      const success = await backend.updateWithRevision(row.backendId, patch, expectedRevision);
+      if (!success) throw new Error('memory revision conflict');
+      if (row.memoryRequestId) {
+        db.prepare("UPDATE memory_requests SET content=?, category=? WHERE id=? AND backend_id=? AND state='saved'")
+          .run(next, category, row.memoryRequestId, row.backendId);
+      }
       const updated = await this.get({ memoryId });
-      emit({ type: 'memory/changed', memoryId, revision: updated.revision, state: updated.state, saveOrigin: updated.item?.saveOrigin ?? 'legacy',
+      emit({ type: 'memory/changed', memoryId, category, revision: updated.revision, state: updated.state, saveOrigin: updated.item?.saveOrigin ?? 'legacy',
         sourceSessionId: updated.item?.sourceSessionId ?? '' });
       return updated;
     },
@@ -224,11 +251,11 @@ export function createMemoryService({ backend, databasePath, memoryDatabasePath 
     },
     pending() { return db.prepare("SELECT id AS memoryRequestId,category,content,created_at,revision FROM memory_requests WHERE state='pending' ORDER BY created_at").all(); },
     list,
-    restoreLegacy(id, session) { return backend.restore(id, session); },
+    async restoreLegacy(id, session) { const result = await backend.restore(id, session); publish(); return result; },
     search(query, session) { return backend.search(query, session); },
     read(id, session) { return backend.read(id, session); },
-    updateLegacy(id, content, session) { return backend.update(id, content, session); },
-    archiveLegacy(id, session) { return backend.archive(id, session); },
+    async updateLegacy(id, content, session) { const result = await backend.update(id, content, session); publish(); return result; },
+    async archiveLegacy(id, session) { const result = await backend.archive(id, session); publish(); return result; },
     context(session) { return backend.context(session); },
     setEventSink(sink) { eventSink = typeof sink === 'function' ? sink : () => {}; },
     setToolProvenanceResolver(resolver) { toolProvenanceResolver = typeof resolver === 'function' ? resolver : () => ({}); },

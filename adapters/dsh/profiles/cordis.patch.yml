@@ -144,3 +144,9 @@
 - id: ui-settings-models
   config:
     credentialOnboarding: false
+
+# Bind the encoding to the migrated dataset. Demo and historical homes remain compressed.
+- id: session-persistence-jsonl
+  config:
+    root: !!js dshHomePath('sessions')
+    compression: !!js "process.env.ATHENA_PERSONAL_HOME && process.env.ATHENA_PERSONAL_HOME === process.env.DSH_HOME ? 'none' : 'zstd'"

@@ -34,6 +34,19 @@ describe('Athena goal runtime routing', () => {
     directory = undefined
   })
 
+  it('labels the reportable artifact id separately from the file digest in model-visible output', () => {
+    type Receipt = { name: string; output: { render(args: object, value: object): { text: string }[] } }
+    const tools: Receipt[] = []
+    installWorkTools({ tools: { register: (tool: Receipt) => { tools.push(tool); return () => undefined } } } as unknown as Context,
+      {} as WorkStore, {} as WorkRuntime, {} as LibraryStore)
+    const registration = tools.find(tool => tool.name === 'athena_artifact_register')!
+    const [block] = registration.output.render({}, {
+      workspaceRelativePath: '03_成果/report.md', artifactId: 'artifact-A', sha256: 'a'.repeat(64),
+    })
+    expect(block?.text).toContain('artifactId=artifact-A')
+    expect(block?.text).toContain('sha256=' + 'a'.repeat(64))
+  })
+
   it('releases the stopped execution without interrupting a later turn or creating a result', async () => {
     db = await openWorkDatabase(':memory:')
     const work = new WorkStore(db)

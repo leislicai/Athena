@@ -12,6 +12,8 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly executionId?: string | undefined
       readonly planId?: string | undefined
       readonly planVersion?: number | undefined
+      readonly summaryReceipt?: { readonly confirmed: string; readonly unknown: string; readonly omitted: string }
+      readonly clarification?: { readonly question: string; readonly options: readonly string[] }
       readonly sections: readonly { readonly name: string; readonly text: string }[]
     }
   }
@@ -38,6 +40,8 @@ export function workMessage(source: Omit<AthenaWorkSource, 'kind' | 'sections'> 
       ...(executionId === undefined ? {} : { executionId }),
       ...(planId === undefined ? {} : { planId }),
       ...(planVersion === undefined ? {} : { planVersion }),
+      ...(source.summaryReceipt ? { summaryReceipt: source.summaryReceipt } : {}),
+      ...(source.clarification ? { clarification: source.clarification } : {}),
       sections,
     },
   })

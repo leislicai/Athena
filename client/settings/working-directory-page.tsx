@@ -10,6 +10,7 @@ import css from './working-directory-page.module.css'
 
 interface Props {
   readonly t: (key: AthenaKey) => string
+  readonly loading?: boolean
   readonly root: AthenaLibraryRootValue | undefined
   readonly relocation: RelocationState
   readonly onPick: () => Promise<string | null>
@@ -43,7 +44,7 @@ function failureKey(pickerFailed: boolean, relocation: RelocationState): AthenaK
  * @param props - current root, move progress, folder picker and move action.
  * @returns the section.
  */
-export function WorkingDirectoryPage({ t, root, relocation, onPick, onRelocate }: Props) {
+export function WorkingDirectoryPage({ t, root, loading, relocation, onPick, onRelocate }: Props) {
   const id = useId()
   const [pending, setPending] = useState<string | null>(null)
   const [pickerFailed, setPickerFailed] = useState(false)
@@ -79,20 +80,26 @@ export function WorkingDirectoryPage({ t, root, relocation, onPick, onRelocate }
       <header className={ui.heading}><div><h1 id={`${id}-title`}>{t('settings.workingDirectory')}</h1>
       <p>{t('settings.workingDirectory.description')}</p></div></header>
       <div className={css.card}>
-        {root === undefined ? null : (
+        {root === undefined ? <p className={css.confirmText}>{t(loading ? 'prefs.loadingRoot' : 'prefs.noRoot')}</p> : (
           <div className={css.location}>
             <span className={css.label}><IconFolderOpenOutlineRegular size={18} />{t('settings.workingDirectory.location')}</span>
             <code className={css.path}>{root.displayPath}</code>
             {root.status === 'offline' ? <span className={css.offline}>{t('settings.workingDirectory.offline')}</span> : null}
           </div>
         )}
+        <aside className={css.advice}>
+          <h3>{t('prefs.storageRules')}</h3>
+          <p>{t('prefs.storageHint')}</p>
+          <p>{t('prefs.emptyFolder')}</p>
+        </aside>
         <div className={css.action}>
           {pending === null || moving ? (
-            <button ref={changeButton} type="button" className={ui.primary} disabled={moving} onClick={pick}>
+            <button ref={changeButton} type="button" className={ui.primary} disabled={moving || loading || !root} onClick={pick}>
               {t(moving ? 'settings.workingDirectory.moving' : 'settings.workingDirectory.change')}
             </button>
           ) : (
             <div className={css.confirm}>
+              <span className={css.label}><IconFolderOpenOutlineRegular size={18}/>{t('prefs.destination')}</span>
               <p id={`${id}-confirm`} className={css.confirmText}>{t('settings.workingDirectory.confirm')}</p>
               <code id={`${id}-target`} className={css.path}>{pending}</code>
               <div className={css.buttons}>

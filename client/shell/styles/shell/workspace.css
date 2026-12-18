@@ -11,45 +11,6 @@
   overscroll-behavior-y: contain;
 }
 
-.scheduledTasks {
-  height: 100%;
-  min-height: 0;
-  --dsh-frame-top-clearance: 0px;
-  --dsw-radius-md: var(--athena-radius-lg);
-  --dsw-radius-lg: var(--athena-radius-xl);
-  --dsw-alias-bg-base: var(--athena-chat-ground);
-  --dsw-alias-bg-elevated: var(--athena-panel);
-  --dsw-alias-label-tertiary: var(--athena-muted);
-  --dsw-alias-label-caption: var(--athena-muted);
-  --dsw-alias-interactive-bg-hover: var(--athena-chat-hover);
-  --dsw-alias-interactive-bg-active: var(--athena-choice);
-  --dsw-alias-button-primary-fill: var(--athena-outgoing);
-  --dsw-alias-button-primary-hover: var(--athena-choice);
-  --dsw-alias-label-primary-foreground: var(--athena-text);
-  --dsw-alias-border-l3: var(--athena-chat-line);
-  --dsw-alias-state-business-primary: var(--athena-marker);
-  --dsw-alias-label-primary: var(--athena-text);
-  --dsw-alias-label-secondary: var(--athena-text-secondary);
-}
-
-.scheduledTasks [role=group]:has(> [aria-pressed]) {
-  background: var(--athena-chat-hover);
-  padding: 4px;
-  border-radius: var(--athena-radius-pill);
-  gap: 2px;
-}
-.scheduledTasks [role=group] > button[aria-pressed=true] {
-  background: var(--athena-panel);
-  box-shadow: var(--athena-float);
-  color: var(--athena-text);
-}
-.scheduledTasks :has(> h1) { padding-top: 16px; }
-.scheduledTasks [role=group] > button:only-child,
-.scheduledTasks [role=status] > button { border-radius: var(--athena-radius-pill); }
-.scheduledTasks :has(> :first-child > input[type=search]) { border-radius: var(--athena-radius-pill); }
-.scheduledTasks h1 { font-size: 24px; line-height: 34px; }
-.scheduledTasks button[aria-expanded=true][aria-controls] { background: var(--athena-choice); }
-
 .placeholder {
   max-width: 520px;
   margin: 12vh auto 0;
@@ -102,8 +63,8 @@
   border-radius: 28px;
   cursor: pointer;
 }
-.identity svg { width: 54px; height: 54px; background: var(--athena-panel); border-radius: 50%; box-shadow: var(--athena-float); }
-.identity span { margin-top: -2px; padding: 6px 10px; border-radius: 20px; font-size: 13px; font-weight: 500; }
+.identity :is(svg,img) { width: 54px; height: 54px; background: var(--athena-panel); border-radius: 50%; box-shadow: var(--athena-float); }
+.identity span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; margin-top: -2px; padding: 6px 10px; border-radius: 20px; font-size: 13px; font-weight: 500; }
 .identity span, .main[data-chat=true] .quickOpen { background: var(--athena-panel); box-shadow: var(--athena-float); color: var(--athena-text); }
 .main[data-chat=true] .quickOpen { min-height: 36px; padding: 0 14px; display: flex; gap: 6px; align-items: center; border: 0; font: inherit; font-size: 14px; }
 .main[data-chat=true] .quickOpen:hover, .identity:hover span { background: var(--athena-raised); }
@@ -118,7 +79,7 @@
 @container (max-width: 740px) {
   .main[data-chat=true] .topbar { position: relative; height: 64px; }
   .main[data-chat=true] .identity span { display: none; }
-  .main[data-chat=true] .identity svg { width: 40px; height: 40px; }
+  .main[data-chat=true] .identity :is(svg,img) { width: 40px; height: 40px; }
 }
 @container (max-width: 620px) {
   .main[data-chat=true] .quickOpen span { display: none; }

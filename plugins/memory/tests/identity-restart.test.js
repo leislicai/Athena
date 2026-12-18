@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, statSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -88,7 +88,11 @@ test('Athena memory ids, provenance, CRUD, and selection survive meow-memory reo
   };
   let selectedPhysicalIds = migratedRows.map(row => row.id);
   let markedPhysicalIds = [];
-  let memory = createMemoryService({ backend, databasePath: metadataPath });
+  const jsonPath = join(directory, 'memories.json');
+  const openService = (missingEngine = false) => createMemoryService({
+    backend, databasePath: metadataPath, memoryDatabasePath: memoryPath, jsonPath, missingEngine,
+  });
+  let memory = openService();
   try {
     const listed = memory.list('active');
     assert.equal(listed.length, requests.length);
@@ -117,11 +121,24 @@ test('Athena memory ids, provenance, CRUD, and selection survive meow-memory reo
     assert.match(freshPhysical[0].id, /^[0-9a-z]{9}-/);
     assert.notEqual(freshPhysical[0].id, fresh.memoryId);
 
+    const manual = await memory.saveFromUser({ content: '输出文档时，日期统一使用 YYYY/MM/DD 格式。' },
+      { cwd: workspace, id: 'session-restart' });
+    assert.equal(manual.item.category, 'preference');
+    const changed = await memory.update({ memoryId: manual.memoryId, content: '开发完成后，先跑测试再交付。', expectedRevision: manual.revision });
+    assert.equal(changed.item.category, 'habit');
+    assert.equal(backend.findByRequestMarker(manual.memoryId).length, 1);
+    assert.equal(backend.findByRequestMarker(manual.memoryId)[0].keywords[0], 'habit');
+    await assert.rejects(() => memory.update({ memoryId: manual.memoryId, content: '统一用中文', expectedRevision: manual.revision }), /revision conflict/);
+
     // A second real close/reopen keeps the physical id and the stable Athena id mapping.
     memory.close();
     memoryDb.close();
     memoryDb = new MemoryDb(memoryPath);
-    memory = createMemoryService({ backend, databasePath: metadataPath });
+    memory = openService();
+    const reopenedManual = await memory.get({ memoryId: manual.memoryId });
+    assert.equal(reopenedManual.item.category, 'habit');
+    assert.equal(reopenedManual.item.content, changed.item.content);
+    assert.equal(reopenedManual.item.memoryId, manual.memoryId);
     const reopenedFresh = await memory.get({ memoryId: fresh.memoryId });
     assert.equal(reopenedFresh.item.memoryId, fresh.memoryId);
     assert.equal(reopenedFresh.item.sourceUserRequestId, 'new-user-request');
@@ -147,6 +164,20 @@ test('Athena memory ids, provenance, CRUD, and selection survive meow-memory reo
     persisted.close();
     const remainingRequest = requests.find(request => request.id !== toDelete.memoryId);
     assert.equal(memory.list('active').find(row => row.memoryId === remainingRequest.id).sourceUserSeq, remainingRequest.source_user_seq);
+
+    const json = readFileSync(jsonPath, 'utf8');
+    assert.equal(statSync(jsonPath).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(json).version, 1);
+    assert.ok(!json.includes(toDelete.memoryId));
+    const before = memory.list('active').sort((a,b) => a.memoryId.localeCompare(b.memoryId));
+    memory.close();
+    memoryDb.close();
+    rmSync(metadataPath);
+    rmSync(memoryPath);
+    memoryDb = new MemoryDb(memoryPath);
+    memory = openService(true);
+    assert.deepEqual(memory.list('active').sort((a,b) => a.memoryId.localeCompare(b.memoryId)), before);
+    assert.equal((await memory.get({ memoryId: manual.memoryId })).item.category, 'habit');
   } finally {
     memory.close();
     memoryDb.close();

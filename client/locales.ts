@@ -1,3 +1,5 @@
+import * as identity from './locales/identity.ts'
+import * as preferences from './locales/preferences.ts'
 import * as assistants from './locales/assistants.ts'
 import * as workspace from './locales/workspace.ts'
 import * as connections from './locales/connections.ts'
@@ -16,6 +18,8 @@ export const NS = 'athena'
 
 /** Simplified Chinese dictionary — the key-set source of truth. */
 export const zh = {
+  ...identity.zh,
+  ...preferences.zh,
   ...assistants.zh,
   ...workspace.zh,
   ...connections.zh,
@@ -32,6 +36,8 @@ export type AthenaKey = keyof typeof zh
 
 /** Minimal English dictionary matching the key set above. */
 export const en: Record<AthenaKey, string> = {
+  ...identity.en,
+  ...preferences.en,
   ...assistants.en,
   ...workspace.en,
   ...connections.en,

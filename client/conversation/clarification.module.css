@@ -1,0 +1,12 @@
+.clarification { display: flex; flex-wrap: wrap; gap: 7px; margin-block: 8px 2px; }
+.clarification button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--athena-text-secondary);
+  background: var(--athena-panel);
+  border: 1px solid var(--athena-border);
+  border-radius: 16px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.clarification button:hover, .clarification button:focus-visible { color: var(--athena-text); background: var(--athena-outgoing); }

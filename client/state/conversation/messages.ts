@@ -1,6 +1,18 @@
+import { DeliveryCheck, SummaryPresentation } from './delivery.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { type ConversationMessage, type StreamingText } from './contracts.ts'
+
+// Old transcripts and remote sessions may not carry the optional work snapshot.
+function questionHint(source: unknown) {
+  if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'plugin:athena-work'
+    || !('requestId' in source) || typeof source.requestId !== 'string' || !('clarification' in source)) return
+  const hint = source.clarification
+  if (!hint || typeof hint !== 'object' || !('question' in hint) || typeof hint.question !== 'string' || !hint.question
+    || !('options' in hint) || !Array.isArray(hint.options) || hint.options.length > 4
+    || !hint.options.every(option => typeof option === 'string' && option.length > 0 && option.length <= 48)) return
+  return { requestId: source.requestId, question: hint.question, options: hint.options as readonly string[] }
+}
 
 /** Extract visible text from message content blocks. */
 function textOf(content: readonly ContentBlock[]): string {
@@ -18,6 +30,13 @@ function textOf(content: readonly ContentBlock[]): string {
  */
 export function messagesOf(entries: readonly SessionEventLikeEntry[]): ConversationMessage[] {
   const messages: ConversationMessage[] = []
+  const scheduleCalls = new Set<string>()
+  let cards: NonNullable<ConversationMessage['scheduleCards']> = []
+  let hint: { requestId: string; question: string; options: readonly string[] } | undefined
+  let requestId: string | undefined
+  let receipt = new SummaryPresentation()
+  let audit = new DeliveryCheck()
+  let shownCheck: string | undefined
   let hasUserMessage = false
   let turnSeq: number | undefined
   let answered = false
@@ -26,6 +45,13 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     if (entry.type !== 'event') continue
     const event = entry.event
     if (event.type === 'turn/start') {
+      receipt = new SummaryPresentation()
+      audit = new DeliveryCheck()
+      shownCheck = undefined
+      hint = undefined
+      requestId = undefined
+      scheduleCalls.clear()
+      cards = []
       hasUserMessage = false
       turnSeq = event.seq
       partial = ''
@@ -34,31 +60,61 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     const turn = turnSeq === undefined ? {} : { turnSeq }
     if (event.type === 'turn/end') {
       const reason = event.data.reason.kind
-      if (hasUserMessage && (reason === 'blocked' || reason === 'aborted' || reason === 'error' || reason === 'interrupted' || reason === 'max-tokens')) {
+      const status = receipt.final() ?? (audit.text !== shownCheck ? audit.text : undefined)
+      if (status) {
+        messages.push({ id: String(event.seq), role: 'assistant', text: status, settled: true, ...turn })
+      } else if (hasUserMessage && (reason === 'blocked' || reason === 'aborted' || reason === 'error' || reason === 'interrupted' || reason === 'max-tokens')) {
         messages.push({ id: String(event.seq), role: 'reply-failed', text: partial, ...turn, ...(reason === 'aborted' ? { stopped: true } : {}) })
       }
       hasUserMessage = false
       turnSeq = undefined
+      receipt = new SummaryPresentation()
+    }
+    if (event.type === 'tool/call') {
+      receipt.call(event.data.callId, event.data.name)
+      audit.call(event.data.callId, event.data.name)
     }
     if (event.type === 'tool/result') {
+      const result = event.data.message
+      audit.result(result.toolCallId, result.isError === false && !event.data.error, event.data.meta)
+      receipt.result(result.toolCallId, result.isError === false && !event.data.error)
+      if (scheduleCalls.delete(result.toolCallId) && !result.isError && !event.data.error) {
+        try {
+          const value = JSON.parse(textOf(result.content))
+          if (value.action === 'create' && Array.isArray(value.items)) {
+            for (const x of value.items) if (typeof x.id === 'string' && typeof x.title === 'string' && Number.isFinite(Date.parse(x.scheduledAt))) {
+              cards = [...cards,{id:x.id,title:x.title,scheduledAt:x.scheduledAt,timing:x.timing,destination:x.destination}]
+            }
+          }
+        } catch { /* Incomplete tool output cannot confirm a schedule. */ }
+      }
       messages.push({ id: String(event.seq), role: 'tool', text: '', ...turn, toolCallId: event.data.message.toolCallId })
       continue
     }
     // Render only the durable delivery. Later admission to model history carries the same message.
     if (event.type === 'agent/inbox/spliced') {
       for (const item of event.data.inserted) {
-        if (item.source.kind !== 'plugin:athena-side-summary') continue
+        if (item.source.kind !== 'plugin:athena-side-summary' && item.source.kind !== 'plugin:athena-schedule-notice') continue
         messages.push({ id: String(event.seq), role: 'assistant', text: textOf(item.content),
-          settled: true, summaryFiles: item.source.files })
+          settled: true, ...(item.source.kind === 'plugin:athena-side-summary'
+            ? { summaryFiles: item.source.files } : { scheduleNotice: true, summaryFiles: [], ...(item.source.file ? {scheduleFile:item.source.file}:{}) }) })
       }
       continue
     }
     if (event.type === 'user/message') {
-      if (event.data.source.kind !== 'user') continue
+      const source = event.data.source
+      if (source.kind !== 'user') {
+        receipt.context(source)
+        hint = questionHint(source) ?? hint
+        continue
+      }
       answered = false
       partial = ''
       hasUserMessage = true
-      const requestId = 'rpcId' in event.data.source ? String(event.data.source.rpcId) : undefined
+      requestId = 'rpcId' in event.data.source ? String(event.data.source.rpcId) : undefined
+      receipt.human(requestId)
+      audit = new DeliveryCheck()
+      shownCheck = undefined
       messages.push({ id: String(event.seq), role: 'user', text: textOf(event.data.content), ...turn, ...(requestId === undefined ? {} : { requestId }) })
       continue
     }
@@ -68,66 +124,120 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     }
     if (event.type === 'assistant/message') {
       partial = ''
-      const text = textOf(event.data.message.content)
+      for (const block of event.data.message.content) {
+        if (block.type !== 'tool-call') continue
+        receipt.call(block.id, block.name)
+        audit.call(block.id, block.name)
+        if (block.name === 'athena_schedule') scheduleCalls.add(block.id)
+      }
+      // In a directed summary, only the correlated host receipt speaks for the delivery.
+      if (receipt.active) continue
+      const intermediate = event.data.message.content.some(block => block.type === 'tool-call')
+      const text = audit.text ? (intermediate || shownCheck === audit.text ? '' : audit.text) : textOf(event.data.message.content)
+      if (!intermediate && audit.text) shownCheck = audit.text
       // Keep the durable assistant seq even for a tool-call-only message so
       // message artifact associations can be queried and rendered by the UI.
       // textOf intentionally excludes tool-call blocks, so no raw tool input
       // becomes transcript text.
+      const choices = hint && hint.requestId === requestId && text.includes(hint.question) ? hint.options : undefined
       messages.push({ id: String(event.seq), role: 'assistant', text, ...turn,
         ...(event.data.message.content.some(block => block.type === 'tool-call') ? { intermediate: true } :
-          { settled: true, ...(answered ? { supplemental: true } : {}) }) })
-      if (text.trim() !== '' && !event.data.message.content.some(block => block.type === 'tool-call')) answered = true
+          { settled: true, ...(choices ? { clarificationOptions: choices } : {}), ...(cards.length ? {scheduleCards: cards}:{}), ...(answered ? { supplemental: true } : {}) }) })
+      if (text.trim() !== '' && !event.data.message.content.some(block => block.type === 'tool-call')) { answered = true; cards=[] }
     }
   }
   return messages
 }
 
 /**
- * Group the window's live text chunks by attempt and block index. The official
- * window removes these rows when the attempt settles, so the tail disappears
- * without local bookkeeping.
- * @param entries - Live window.
- * @returns Visible text of the active question.
+ * Incremental projection of the current human turn. Never retain reasoning
+ * text, tool arguments or chunks from retired attempts in the view model.
  */
-export function streamingOf(entries: readonly SessionEventLikeEntry[]): StreamingText[] {
-  // Ignore retired attempts and synthetic follow-ups without a new human question.
-  const start = entries.findLastIndex(entry => entry.type === 'event' && (entry.event.type === 'turn/start' || entry.event.type === 'turn/end'))
-  const head = entries[start]
-  if (head?.type !== 'event' || head.event.type !== 'turn/start') return []
-  const turn = head.event.data.turn
-  const window = entries.slice(start + 1)
-  const human = window.findLastIndex(entry => entry.type === 'event' && entry.event.type === 'user/message' && entry.event.data.source.kind === 'user')
-  if (human < 0) return []
-  const settled = window.findLastIndex(entry => entry.type === 'event' && (entry.event.type === 'assistant/message' || entry.event.type === 'assistant/attempt'))
-  const prior = window[settled]
-  if (settled > human && prior?.type === 'event' && prior.event.type === 'assistant/message'
-    && !prior.event.data.message.content.some(block => block.type === 'tool-call')) return []
-  const order: string[] = []
-  const blocks = new Map<string, Map<number, string[]>>()
-  for (const entry of window.slice(Math.max(human, settled) + 1)) {
-    if (entry.type !== 'transient' || entry.event.data.turn !== turn) continue
-    const { attemptId, chunk } = entry.event.data
-    if (chunk.type !== 'text-delta') continue
-    const key = String(attemptId)
-    let perBlock = blocks.get(key)
-    if (perBlock === undefined) {
-      perBlock = new Map()
-      blocks.set(key, perBlock)
-      order.push(key)
+export class LiveReply {
+  private turn: number | undefined
+  private accepting = false
+  private attempt: string | undefined
+  private readonly blocks = new Map<number, string>()
+  thinking = false
+
+  private clear(): void {
+    this.attempt = undefined
+    this.blocks.clear()
+    this.thinking = false
+  }
+
+  /** Restore a fresh binding, a repaired history window or an attempt settlement. */
+  constructor(entries: readonly SessionEventLikeEntry[]) {
+    const start = entries.findLastIndex(row => row.type === 'event'
+      && (row.event.type === 'turn/start' || row.event.type === 'turn/end'))
+    const head = entries[start]
+    if (head?.type !== 'event' || head.event.type !== 'turn/start') return
+    this.turn = head.event.data.turn
+    const receipt = new SummaryPresentation()
+    let audit = new DeliveryCheck()
+    for (let i = start + 1; i < entries.length; i++) {
+      const row = entries[i]!
+      if (row.type === 'transient') {
+        this.append(row)
+        continue
+      }
+      const event = row.event
+      if (event.type === 'user/message') {
+        const source = event.data.source
+        if (source.kind !== 'user') {
+          receipt.context(source)
+          continue
+        }
+        receipt.human('rpcId' in source ? source.rpcId : undefined)
+        this.clear()
+        audit = new DeliveryCheck()
+        this.accepting = !receipt.active
+      } else if (event.type === 'tool/call') {
+        audit.call(event.data.callId, event.data.name)
+      } else if (event.type === 'tool/result') {
+        const result = event.data.message
+        audit.result(result.toolCallId, result.isError === false && !event.data.error, event.data.meta)
+        if (audit.text) { this.clear(); this.accepting = false }
+      } else if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+        this.clear()
+        if (event.type === 'assistant/message') {
+          for (const block of event.data.message.content) if (block.type === 'tool-call') audit.call(block.id, block.name)
+        }
+        if (event.type === 'assistant/message' && !event.data.message.content.some(block => block.type === 'tool-call')) {
+          this.accepting = false
+        }
+      }
     }
-    const parts = perBlock.get(chunk.index)
-    if (parts === undefined) perBlock.set(chunk.index, [chunk.text])
-    else parts.push(chunk.text)
   }
-  const rows: StreamingText[] = []
-  for (const key of order) {
-    const perBlock = blocks.get(key)
-    if (perBlock === undefined) continue
-    const text = [...perBlock.entries()]
-      .sort(([left], [right]) => left - right)
-      .map(([, parts]) => parts.join(''))
-      .join('\n')
-    if (text !== '') rows.push({ attemptId: key, text })
+
+  /** Return true only for a visible change. */
+  append(row: Extract<SessionEventLikeEntry, { type: 'transient' }>): boolean {
+    const { turn, attemptId, chunk } = row.event.data
+    if (!this.accepting || turn !== this.turn) return false
+    if (chunk.type !== 'reasoning-delta' && chunk.type !== 'text-delta') return false
+    if (!chunk.text) return false
+    if (this.attempt !== String(attemptId)) {
+      this.clear()
+      this.attempt = String(attemptId)
+    }
+    if (chunk.type === 'reasoning-delta') {
+      if (this.thinking || this.blocks.size > 0) return false
+      this.thinking = true
+      return true
+    }
+    this.thinking = false
+    this.blocks.set(chunk.index, (this.blocks.get(chunk.index) ?? '') + chunk.text)
+    return true
   }
-  return rows.slice(-1)
+
+  /** Only public text is rendered, in provider block order. */
+  snapshot(): StreamingText[] {
+    if (this.attempt === undefined || !this.blocks.size) return []
+    const text = [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, value]) => value).join('\n')
+    return [{ attemptId: this.attempt, text }]
+  }
+}
+
+export function streamingOf(entries: readonly SessionEventLikeEntry[]): StreamingText[] {
+  return new LiveReply(entries).snapshot()
 }

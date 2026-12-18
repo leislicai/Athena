@@ -1,6 +1,6 @@
+import { SchedulePage } from '../schedules/page.tsx'
 import { ActivityPage } from '../activity/page.tsx'
-import { TodayPage } from '../today/page.tsx'
-import { WorkListPage } from '../work-list/page.tsx'
+import { WorkPage } from '../work-list/page.tsx'
 import { GoalsPage } from '../goals/page.tsx'
 import { LibraryPage } from '../library/page.tsx'
 import { MemoryPage } from '../memory/page.tsx'
@@ -16,64 +16,52 @@ import type { useSplitView } from './use-split-view.tsx'
 import type { useWorkspacePanes } from './use-workspace-panes.tsx'
 
 type Inputs = Pick<AthenaRootProps, 'renderSlot' | 't' | 'work' | 'library' | 'goals' | 'conversation' | 'modelConnections' | 'assistants' | 'memory'>
-  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'workState' | 'setView' | 'goalState' | 'directoryPickerError' | 'libraryMode' | 'libraryState' | 'libraryLinkedFiles' | 'libraryRelationId' | 'libraryLinksCursor' | 'setDirectoryPickerError' | 'settingsTarget' | 'assistantState'>
+  & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'openLibrarySettings' | 'setSideBySide' | 'workState' | 'goalState' | 'directoryPickerError' | 'libraryMode' | 'libraryState' | 'libraryLinkedFiles' | 'libraryRelationId' | 'libraryLinksCursor' | 'setDirectoryPickerError' | 'settingsTarget' | 'assistantState'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'openTask'>
   & Pick<ReturnType<typeof useMaterialPicker>, 'chooseGoalMaterials'>
-  & Pick<ReturnType<typeof useLibraryNavigation>, 'startTaskDraft' | 'changeLibraryMode' | 'selectLibraryRelation' | 'startNewWorkFromArtifact' | 'activateLibraryMode' | 'loadLibraryLinks' | 'showMemory'>
+  & Pick<ReturnType<typeof useLibraryNavigation>, 'workEntry' | 'showLinkedGoal' | 'returnToWork' | 'returnToActivity' | 'startTaskDraft' | 'changeLibraryMode' | 'selectLibraryRelation' | 'startNewWorkFromArtifact' | 'activateLibraryMode' | 'loadLibraryLinks' | 'showMemory'>
   & Pick<ReturnType<typeof useSplitView>, 'activityTasks'>
   & Pick<ReturnType<typeof useWorkspacePanes>, 'chat'>
 
 /** workspace content. */
 export function renderWorkspaceContent({
-  view, renderSlot, t, workState, openTask, work, chat, setView, activityTasks, goalState, library,
+  view, workEntry, returnToWork, returnToActivity, showLinkedGoal, renderSlot, t, workState, openTask, work, chat, activityTasks, goalState, library,
   chooseGoalMaterials, goals, startTaskDraft, directoryPickerError, libraryMode, libraryState,
   libraryLinkedFiles, libraryRelationId, libraryLinksCursor, changeLibraryMode,
   selectLibraryRelation, startNewWorkFromArtifact, setDirectoryPickerError, activateLibraryMode,
   loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, assistants,
-  assistantState, memory
+  assistantState, memory, openLibrarySettings, setSideBySide
 }: Inputs) {
-  const openGoalTask = (taskId: string) => openTask(taskId, true, 'goals')
+  const inspectTask = (taskId: string) => { void work.openTask(taskId, false) }
   return (
     <div className={css.view} data-view={view}>
-      {view === 'schedules' ? (
-        <div className={css.scheduledTasks}>
-          {renderSlot('schedule.manager', {}, { fallback: <p className={css.placeholder}>{t('nav.schedulesLoading')}</p> })}
-        </div>
-      ) : view === 'today' ? (
-        <TodayPage
-          t={t}
-          groups={workState.today}
-          error={workState.error === 'load'}
-          onOpen={openTask}
-          onRetry={() => { void work.refresh() }}
-        />
-      ) : view === 'conversation' ? (
-        chat
-      ) : view === 'workList' ? (
-        <WorkListPage
-          t={t}
-          scope={workState.taskListScope}
-          tasks={workState.taskList ?? []}
-          loading={workState.taskListLoading}
-          error={workState.error === 'load' && workState.taskList === null}
-          {...workState.taskListCursor === undefined ? {} : { nextCursor: workState.taskListCursor }}
-          onScopeChange={(scope) => { void work.loadTaskList(scope) }}
-          onOpen={openTask}
-          onSetPinned={(taskId, pinned) => { void work.setPinned(taskId, pinned) }}
-          onLoadMore={() => { void work.loadTaskList(workState.taskListScope, true) }}
-        />
-      ) : view === 'activity' ? (
+      {(view === 'work' || returnToWork) && (
+        <WorkPage key={workEntry.request} initial={workEntry.scope} t={t} hidden={view !== 'work'}
+          goals={goalState.goals} onGoal={showLinkedGoal}
+          groups={workState.today} error={workState.todayError} read={work.queryWork}
+          onRetry={() => { void work.refresh() }} onOpen={inspectTask}
+          onSetPinned={(taskId, pinned) => { void work.setPinned(taskId, pinned) }} />
+      )}
+      {(view === 'activity' || returnToActivity) && (
         <ActivityPage
-          onSchedules={() => setView('schedules')}
-          t={t}
+          t={t} hidden={view !== 'activity'}
+          goals={goalState.goals} onOpenGoal={showLinkedGoal}
+          onOpenFile={(fileId,versionId)=>{void library.openFile(fileId,versionId)}}
+          onRefresh={()=>{void work.loadActivity(workState.activityError==='older')}}
+          readArchive={work.readActivityArchive}
           items={workState.activities ?? []}
           tasks={activityTasks}
           loading={workState.activityLoading}
-          error={workState.error === 'load' && workState.activities === null}
+          error={!!workState.activityError}
           {...workState.activityBeforeSeq === undefined ? {} : { nextBeforeSeq: workState.activityBeforeSeq }}
-          onOpenTask={openTask}
+          onOpenTask={inspectTask}
           onLoadOlder={() => { void work.loadActivity(true) }}
         />
+      )}
+      {view === 'schedules' ? (
+        <SchedulePage t={t} library={library} fallback={renderSlot('schedule.manager', {}, { fallback: <p>{t('nav.schedulesLoading')}</p> })}/>
+      ) : view === 'conversation' ? (
+        chat
       ) : view === 'goals' ? (
         <GoalsPage
           t={t}
@@ -101,18 +89,34 @@ export function renderWorkspaceContent({
           onSelectGoal={(goalId) => { void goals.selectGoal(goalId) }}
           onCreateGoal={(request) => { void goals.createGoal(request) }}
           onUpdateGoal={(request) => { void goals.updateGoal(request) }}
+          onDeleteGoal={request => goals.deleteGoal(request)}
+          onUnlinkTask={request => goals.unlinkTask(request)}
           onLinkTask={(request) => { void goals.linkTask(request) }}
           onLoadMoreLinkedTasks={() => { void goals.loadMoreLinkedTasks() }}
           onLoadMoreTaskChoices={() => { void goals.loadTaskChoices(true) }}
           onSuggest={(goalId) => { void goals.suggest(goalId) }}
-          onAccept={(request) => { void goals.accept(request).then((taskId) => { if (taskId !== null) openGoalTask(taskId) }) }}
+          onAccept={(request) => { void goals.accept(request).then((taskId) => { if (taskId !== null) inspectTask(taskId) }) }}
           onConfirmAchieved={(request) => { void goals.confirmAchieved(request) }}
-          onOpenTask={openGoalTask}
+          onOpenTask={inspectTask}
           onStartDraft={startTaskDraft}
           onRetry={() => { void goals.refresh() }}
         />
       ) : view === 'library' ? (
         <LibraryPage
+          t={t} store={library} onMove={openLibrarySettings} onShowGoal={showLinkedGoal}
+          revision={workState.artifactRevision+libraryState.catalogRevision}
+          opened={libraryState.selectedFile?.fileId}
+          pickRootPath={pickLibraryFolder}
+          onReconnect={async rootId=>{
+            const path=await pickLibraryFolder()
+            if(!path)return true
+            return library.attachRoot(path,rootId)
+          }}
+          onJoin={(files,prompt)=>{
+            if(files.length)library.stageFiles(files)
+            if(prompt)conversation.setDraft([conversation.getSnapshot().draft,prompt].filter(Boolean).join('\n'))
+            setSideBySide(true)
+          }}
           labels={{
             title: t('library.title'), subtitle: t('library.subtitle'), search: t('library.search'),
             folders: t('library.folders'), recent: t('library.recent'), work: t('library.work'), goals: t('library.goals'),
@@ -133,23 +137,19 @@ export function renderWorkspaceContent({
             newWork: t('work.artifacts.newWork'),
           }}
           mode={libraryMode}
-          roots={libraryState.roots.map(root => ({ rootId: root.rootId, kind: root.kind,
-            name: root.displayName, displayPath: root.displayPath, status: root.status }))}
+          roots={libraryState.roots.map(root => ({ ...root,name:root.kind==='managed' && !root.customLabel?t('library.local'):root.displayName }))}
           {...libraryState.selectedRootId === null ? {} : { selectedRootId: libraryState.selectedRootId }}
           relativePath={libraryState.relativePath}
-          entries={libraryMode === 'folders' ? libraryState.entries.map(entry => ({ name: entry.name, kind: entry.kind, relativePath: entry.relativePath })) : []}
-          files={libraryMode === 'folders' || libraryMode === 'recent' ? libraryState.files.map(file => ({
-            fileId: file.fileId, name: file.name, kind: file.kind, sourceKind: file.sourceKind,
-            displayPath: file.displayPath, ...(file.sourcePath === undefined ? {} : { sourcePath: file.sourcePath }),
-            currentVersionNumber: file.currentVersionNumber, sourceStatus: file.sourceStatus,
-          })) : []}
+          entries={libraryMode==='folders'?libraryState.entries:[]}
+          files={libraryMode==='folders'?libraryState.files:[]}
           linkedFiles={libraryLinkedFiles.map(link => ({
             linkId: link.linkId, fileId: link.fileId, fileName: link.fileName,
             versionId: link.versionId, versionNumber: link.versionNumber, purpose: link.purpose,
             ...(link.excerpt === undefined ? {} : { excerpt: link.excerpt }),
             ...(link.sourceExtractionId === undefined ? {} : { sourceExtractionId: link.sourceExtractionId }),
           }))}
-          relatedArtifacts={workState.relationArtifacts}
+          relatedArtifacts={libraryMode === 'goal' && goalState.selectedGoalId !== libraryRelationId
+            ? [] : workState.relationArtifacts}
           artifactVersionsById={workState.artifactVersionsById}
           relatedArtifactsLoading={workState.relationArtifactsLoading}
           relations={libraryMode === 'work'
@@ -168,32 +168,44 @@ export function renderWorkspaceContent({
           canAttachFolder={typeof window !== 'undefined' && window.__DSH_DIRECTORY_PICKER__ !== undefined}
           canImportFile={typeof window !== 'undefined' && window.__DSH_FILE_PICKER__ !== undefined}
           onModeChange={changeLibraryMode}
-          onSelectRoot={(rootId) => { void library.selectRoot(rootId) }}
-          onDetachRoot={(rootId) => { void library.detachRoot(rootId) }}
+          onSelectRoot={(rootId) => { activateLibraryMode('folders'); void library.selectRoot(rootId) }}
+          onDetachRoot={rootId => library.detachRoot(rootId)}
           onOpenDirectory={(relativePath) => {
             if (libraryState.selectedRootId !== null) void library.loadLocation(libraryState.selectedRootId, relativePath)
           }}
           onRegisterFile={(relativePath) => { void library.registerFile(relativePath) }}
+          {...libraryMode === 'work' && workState.taskListCursor !== undefined
+            ? { onMoreRelations: () => { if (!workState.taskListLoading) void work.loadTaskList('all', true) } } : {}}
           onSelectRelation={selectLibraryRelation}
           onOpenLinkedFile={(fileId, versionId, extractionId) => { void library.openFile(fileId, versionId, extractionId) }}
           onOpenFile={(fileId) => { void library.openFile(fileId) }}
           onLoadArtifactVersions={(artifactId) => { void work.loadArtifactVersions(artifactId) }}
-          onOpenRelatedWork={taskId => openTask(taskId)}
+          onOpenRelatedWork={taskId => { void work.openTask(taskId, false) }}
           onOpenArtifactInputs={(taskId, _executionId, snapshotId) => {
             void work.openTask(taskId).then(() => work.selectContextSnapshot(snapshotId))
           }}
           onStartNewWorkFromArtifact={startNewWorkFromArtifact}
           onQueryChange={query => library.setQuery(query)}
-          onPickRoot={() => {
+          onPickRoot={connected => {
             setDirectoryPickerError(false)
             void pickLibraryFolder().then(async (path) => {
-              if (path !== null && await library.attachRoot(path)) activateLibraryMode('folders')
+              if (path !== null && await library.attachRoot(path)) {
+                const id = library.getSnapshot().selectedRootId
+                if (connected && id) connected(id)
+                else activateLibraryMode('folders')
+              }
             }).catch(() => setDirectoryPickerError(true))
           }}
-          onPickFile={() => {
+          onPickFile={(destination,done) => {
+            setDirectoryPickerError(false)
             const picker = window.__DSH_FILE_PICKER__
             if (picker === undefined) return
-            void picker.pick().then((path) => { if (path !== null) void library.importFile(path) })
+            void picker.pick().then(async path => {
+              if (path === null) return
+              await library.importFile(path,destination)
+              if(destination===undefined)activateLibraryMode('all')
+              else done?.()
+            }).catch(()=>setDirectoryPickerError(true))
           }}
           onRefresh={() => { void library.refresh() }}
           onLoadMore={() => {
@@ -204,7 +216,7 @@ export function renderWorkspaceContent({
           }}
         />
       ) : view === 'settings' ? (
-        <SettingsPage onMemory={showMemory} key={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
+        <SettingsPage memoryPage={<MemoryPage t={t} store={memory} onOpenTask={openTask}/>} onMemory={showMemory} request={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
           initialSection={settingsTarget.section} selectedProvider={settingsTarget.provider}
           assistantStore={assistants} assistantState={assistantState}
           libraryStore={library} libraryState={libraryState} pickDirectory={pickDirectory} />

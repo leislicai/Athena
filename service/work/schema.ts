@@ -3,9 +3,27 @@
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Bumped only with a backward-compatible migration step. */
-export const SCHEMA_VERSION = 26
+export const SCHEMA_VERSION = 31
 
 const DDL: readonly string[] = [
+  'CREATE TABLE IF NOT EXISTS athena_delivery_checks (execution_id TEXT PRIMARY KEY, failures INTEGER NOT NULL, result TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS athena_summary_previews (session_id TEXT PRIMARY KEY,value TEXT NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS athena_intent_revisions (
+    session_id TEXT NOT NULL, task_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL,
+    frame TEXT NOT NULL, PRIMARY KEY(session_id,task_id,revision), UNIQUE(session_id,task_id,request_id))`,
+  `CREATE TABLE IF NOT EXISTS athena_report_state (
+    session_id TEXT NOT NULL, task_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    facts TEXT NOT NULL, active INTEGER NOT NULL, PRIMARY KEY(session_id,task_id))`,
+  `CREATE TABLE IF NOT EXISTS athena_summary_receipts (
+    session_id TEXT NOT NULL, destination_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','delivered','unknown')), PRIMARY KEY(session_id,request_id))`,
+  'CREATE TABLE IF NOT EXISTS athena_schedule_plans (id TEXT PRIMARY KEY, plan TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS athena_schedule_runs (id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, destination TEXT, result TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS athena_schedule_history ON athena_schedule_runs(schedule_id)',
+  `CREATE TABLE IF NOT EXISTS athena_schedule_notices (
+    delivery_id TEXT PRIMARY KEY, main_session TEXT NOT NULL, source_session TEXT NOT NULL,
+    completed INTEGER NOT NULL, created_at INTEGER NOT NULL, body TEXT
+  )`,
   'CREATE TABLE IF NOT EXISTS schema_meta (version INTEGER NOT NULL)',
   `CREATE TABLE IF NOT EXISTS athena_tool_directory (name TEXT PRIMARY KEY, definition_json TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS athena_catalog_deleted (kind TEXT NOT NULL, id TEXT NOT NULL, deleted_at TEXT NOT NULL, PRIMARY KEY(kind,id))`,
@@ -83,6 +101,9 @@ const DDL: readonly string[] = [
     goal_revision INTEGER NOT NULL, complexity TEXT NOT NULL, title TEXT NOT NULL,
     objective TEXT NOT NULL, rationale TEXT, status TEXT NOT NULL, source TEXT NOT NULL,
     created_at TEXT NOT NULL, accepted_at TEXT, task_id TEXT, disposition TEXT, match_task_id TEXT, match_kind TEXT)`,
+  'CREATE TABLE IF NOT EXISTS athena_result_reads (id INTEGER PRIMARY KEY CHECK(id=1), through_seq INTEGER NOT NULL)',
+  'INSERT OR IGNORE INTO athena_result_reads SELECT 1, COALESCE(MAX(seq),0) FROM business_events',
+  "CREATE INDEX IF NOT EXISTS business_deliveries ON business_events(seq) WHERE type='task.awaiting_confirm'",
   'CREATE INDEX IF NOT EXISTS business_events_task ON business_events(task_id, seq)',
   'CREATE INDEX IF NOT EXISTS business_events_goal ON business_events(goal_id, seq)',
   'CREATE INDEX IF NOT EXISTS goals_updated ON goals(updated_at DESC, goal_id DESC)',
@@ -93,9 +114,17 @@ const DDL: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS library_roots (
     root_id TEXT PRIMARY KEY, root_kind TEXT NOT NULL, display_name TEXT NOT NULL, absolute_path TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL, attached_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS library_local_preferences (
+    id INTEGER PRIMARY KEY CHECK(id=1), label TEXT, sidebar_hidden INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS library_root_checks (
+    root_id TEXT PRIMARY KEY REFERENCES library_roots(root_id) ON DELETE CASCADE,
+    checked_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS library_files (
     file_id TEXT PRIMARY KEY, name TEXT NOT NULL, source_kind TEXT NOT NULL,
     current_version_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS library_preferences (
+    file_id TEXT PRIMARY KEY REFERENCES library_files(file_id) ON DELETE CASCADE,
+    pinned_at TEXT, opened_at TEXT, removed_at TEXT, source_change TEXT, origin TEXT)`,
   `CREATE TABLE IF NOT EXISTS library_sources (
     file_id TEXT PRIMARY KEY, source_key TEXT NOT NULL UNIQUE, display_path TEXT NOT NULL, source_path TEXT,
     root_id TEXT, relative_path TEXT,
@@ -180,6 +209,7 @@ const DDL: readonly string[] = [
     current_version_id TEXT NOT NULL, description TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(task_id,file_id),
     FOREIGN KEY(task_id) REFERENCES tasks(task_id), FOREIGN KEY(file_id) REFERENCES library_files(file_id),
     FOREIGN KEY(current_version_id) REFERENCES library_file_versions(version_id))`,
+  'CREATE INDEX IF NOT EXISTS library_artifacts_by_file ON athena_artifacts(file_id)',
   `CREATE TABLE IF NOT EXISTS athena_artifact_versions (
     artifact_id TEXT NOT NULL, version_id TEXT NOT NULL, task_id TEXT NOT NULL, execution_id TEXT NOT NULL, kind TEXT NOT NULL,
     plan_id TEXT, plan_version INTEGER, step_id TEXT, request_id TEXT, request_series INTEGER,
@@ -204,6 +234,7 @@ const DDL: readonly string[] = [
     extraction_id TEXT NOT NULL, block_id TEXT NOT NULL, ordinal INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
     location_json TEXT NOT NULL, PRIMARY KEY(extraction_id,block_id), UNIQUE(extraction_id,ordinal),
     FOREIGN KEY(extraction_id) REFERENCES library_document_extractions(extraction_id))`,
+  'CREATE INDEX IF NOT EXISTS library_by_folder ON library_sources(root_id, relative_path)',
   'CREATE INDEX IF NOT EXISTS library_files_updated ON library_files(updated_at DESC, file_id DESC)',
   'CREATE INDEX IF NOT EXISTS resource_links_target ON resource_links(target_kind, target_id, created_at)',
   'CREATE INDEX IF NOT EXISTS resource_links_file ON resource_links(file_id, version_id)',
@@ -221,6 +252,9 @@ const DDL: readonly string[] = [
     revision INTEGER NOT NULL, updated_at TEXT NOT NULL,
     FOREIGN KEY(assistant_id) REFERENCES athena_assistants(assistant_id),
     FOREIGN KEY(version_id) REFERENCES athena_assistant_versions(version_id))`,
+  `CREATE TABLE IF NOT EXISTS plan_assistant_requests (
+    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL, request_id TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS task_assistant_selections (
     task_id TEXT PRIMARY KEY, assistant_id TEXT, version_id TEXT, revision INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL, FOREIGN KEY(task_id) REFERENCES tasks(task_id),
@@ -370,7 +404,7 @@ export async function openWorkDatabase(path: string): Promise<DatabaseSync> {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === 20) {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
-  } else if (meta.version === 21 || meta.version === 22 || meta.version === 23 || meta.version === 24 || meta.version === 25) {
+  } else if (meta.version === 21 || meta.version === 22 || meta.version === 23 || meta.version === 24 || meta.version === 25 || meta.version === 26 || meta.version === 27 || meta.version === 28 || meta.version === 29 || meta.version === 30) {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === SCHEMA_VERSION) {
     // Current schema is ready.

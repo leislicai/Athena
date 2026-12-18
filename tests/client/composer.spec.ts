@@ -40,7 +40,7 @@ describe('resource composer send', () => {
     expect(clearResources).toHaveBeenCalledOnce()
   })
 
-  it('passes the one-shot assistant and clears its choice after a failed send while retaining drafts', async () => {
+  it('keeps the one-shot choice with the draft on failed delivery', async () => {
     const refs: readonly AthenaResourceRef[] = [{ fileId: 'file-a', versionId: 'version-2', purpose: 'conversation-message' }]
     const choice: AssistantChoice = { assistantId: 'assistant-a', versionId: 'version-3' }
     const send = vi.fn<SharedConversation['send']>(async () => false)
@@ -52,7 +52,7 @@ describe('resource composer send', () => {
 
     expect(sent).toBe(false)
     expect(send).toHaveBeenCalledWith('use this file', refs, choice)
-    expect(clearAssistant).toHaveBeenCalledOnce()
+    expect(clearAssistant).not.toHaveBeenCalled()
     expect(setDraft).not.toHaveBeenCalled()
     expect(clearResources).not.toHaveBeenCalled()
   })
@@ -74,10 +74,9 @@ it('shows active assistants by origin and sends the current version of the selec
     onAssistantChoice: vi.fn(),
   }
   render(createElement(Composer, props))
-  expect((screen.getByRole('combobox', { name: '本次对话助手' }) as HTMLSelectElement).value).toBe('personal')
-  expect(screen.getByRole('group', { name: '个人助手' })).toBeTruthy()
-  expect(screen.getByRole('group', { name: '系统助手' })).toBeTruthy()
-  expect(screen.queryByRole('option', { name: '已停用助手' })).toBeNull()
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.getByText('仅本次')).toBeTruthy()
+  expect(screen.getByText(personal.name)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: '发送' }))
   expect(send).toHaveBeenCalledWith('梳理需求', [], { assistantId: 'personal', versionId: 'version-3' })
 })

@@ -53,10 +53,19 @@ describe('Athena library versions, execution manifests, and message bindings', (
       const fileId = item.file.fileId
       const versionId = item.version.versionId
       const artifactId = work.registerArtifact({ taskId, kind: 'deliverable', fileId, versionId, executionId, description: '清单' })
+      expect((await library.list({ view: 'results' })).items).toHaveLength(0)
       work.finalizeResult(executionId, { messageSeq: 10 + version, report: { status: 'done', summary: '清单', artifactVersions: [{ artifactId, versionId }] } })
+      expect(work.activityPage('before', work.lastSeq + 1, 10, true, true).items.map(row => row.files))
+        .toEqual([[{ fileId, versionId, name: '清单.md' }]])
+      const submitted = work.activityPage('before',work.lastSeq+1,50,true).items.filter(row=>row.type==='task.awaiting_confirm')
+      expect(submitted.at(-1)?.files).toEqual([{fileId,versionId,name:'清单.md'}])
+      if(version===2)expect(submitted[0]?.files?.[0]?.versionId).not.toBe(versionId)
       expect(work.summary(work.task(taskId)!).nextText).toBe('清单.md · v' + String(version))
+      expect((await library.list({ view: 'results' })).items).toMatchObject([{fileId, currentVersionId:versionId, workId:taskId}])
       if (version === 1) {
         work.requestChanges(taskId, executionId, '补日期')
+        expect((await library.list({ view: 'results' })).items).toHaveLength(0)
+        expect(work.today().unreadResultSeq).toBe(0)
         expect(() => work.approveResult(taskId, executionId)).toThrow()
         continue
       }
@@ -72,6 +81,12 @@ describe('Athena library versions, execution manifests, and message bindings', (
       expect(() => work.approveResult(taskId, executionId)).toThrow()
       expect(work.detail(work.task(taskId)!).results.map(r => r.accepted)).toEqual([false, true])
       expect(work.artifactVersionRecords(artifactId).rows.map(row => row.version_number)).toEqual([2, 1])
+      writeFileSync(src, 'unsubmitted edits')
+      const edit = await library.importFile(src)
+      expect(edit.version.versionId).not.toBe(versionId)
+      expect((await library.list({ view:'results' })).items).toMatchObject([
+        { currentVersionId:versionId, currentVersionNumber:2, workStatus:'confirmed' }])
+      expect((await library.list({ view:'all' })).items[0]?.currentVersionId).toBe(edit.version.versionId)
     }
   })
 

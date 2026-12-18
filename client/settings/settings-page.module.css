@@ -1,24 +1,24 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-  overflow: clip;
+.frame {height:100%;min-height:0;container:settings / inline-size;color:var(--athena-text)}
+.page {height:100%;min-height:0;display:flex;overflow:hidden;max-width:1410px;margin:auto}
+.content {flex:1;min-width:0;min-height:0;overflow:clip}
+.content[hidden] {display:none}
+.tabs {padding:14px 14px 24px;flex:none;width:183px;box-sizing:border-box;overflow:auto;border-right:1px solid var(--athena-chat-line)}
+.tabs small {display:block;padding:16px 12px 8px;font-size:12px;color:var(--athena-text-secondary)}
+.tabs button {cursor:pointer;border:0;color:inherit;display:flex;align-items:center;gap:10px;width:100%;font:inherit;font-size:14px;line-height:20px;text-align:left;padding:11px 12px;border-radius:13px;background:none;margin-bottom:3px}
+.tabs svg {flex:none}
+.tabs button:hover {background:var(--athena-chat-hover)}
+.tabs button[aria-current=page] {background:var(--athena-choice);color:var(--athena-choice-ink);font-weight:550}
+.tabs button:focus-visible {outline:2px solid var(--athena-marker);outline-offset:-2px}
+.content > :is(section,div) {padding-top:24px}
+@container settings (max-width:980px) {
+ .page {flex-direction:column}
+ .tabs {width:100%;padding:5px 20px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;border-right:none;border-bottom:1px solid var(--athena-chat-line)}
+ .tabs small {display:none}
+ .tabs button {white-space:nowrap;padding:8px 12px;font-size:13px;gap:7px;margin:0}
+ .content > :is(section,div) {padding-top:18px}
 }
-.page > .tabs {
-  max-width: calc(100% - 32px);
-  margin: 8px auto 12px;
-}
-.page > .tabs button { cursor: pointer; border: none; font: inherit; font-size: 14px; border-radius: var(--athena-radius-pill); }
-.page > .tabs button:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: -2px; }
-.content { flex: 1; min-height: 0; overflow: clip; }
-.content[hidden] { display: none; }
-@container (max-width: 710px) {
-  .page > .tabs {
-    display: grid;
-    width: calc(100% - 32px);
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-radius: 19px;
-  }
-  .page > .tabs button { padding: 6px 3px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+@container settings (max-width:730px) {
+ .tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px 10px;gap:2px}
+ .tabs button {justify-content:center;padding:6px 3px;white-space:normal;text-align:center;line-height:17px;font-size:12px}
+ .tabs svg {display:none}
 }

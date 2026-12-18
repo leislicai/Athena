@@ -10,7 +10,6 @@ import type {
   AthenaMemoryGetRequest,
   AthenaMemoryPendingConfirmRequest,
   AthenaMemoryRow,
-  AthenaMemoryRowCategory,
   AthenaMemorySaveRequest,
   AthenaMemoryState as MemoryStateName,
   AthenaMemoryUpdateRequest,
@@ -34,7 +33,6 @@ export interface MemoryRemoteFace {
 /** Current memory page projection; every persisted row is returned by Host. */
 export interface MemoryStoreState {
   readonly state: MemoryStateName
-  readonly category: AthenaMemoryRowCategory | null
   readonly query: string
   readonly items: readonly AthenaMemoryRow[]
   readonly counts: AthenaMemoryListValue['counts']
@@ -48,7 +46,7 @@ export interface MemoryStoreState {
 
 const EMPTY_COUNTS = { active: 0, pending: 0, archived: 0 }
 const INITIAL: MemoryStoreState = {
-  state: 'active', category: null, query: '', items: [], counts: EMPTY_COUNTS,
+  state: 'active', query: '', items: [], counts: EMPTY_COUNTS,
   nextCursor: undefined, loading: false, busyId: null, error: null, notice: null, proposalsByToolCallId: {},
 }
 const PAGE_SIZE = 50
@@ -109,7 +107,6 @@ export class MemoryStore {
     this.patch({ loading: true, error: null, notice: null })
     const request: AthenaMemoryListRequest = {
       state: this.state.state,
-      ...(this.state.category === null ? {} : { category: this.state.category }),
       ...(this.state.query.trim() === '' ? {} : { query: this.state.query.trim() }),
       ...(append && this.state.nextCursor !== undefined ? { cursor: this.state.nextCursor } : {}),
       limit: PAGE_SIZE,
@@ -133,12 +130,6 @@ export class MemoryStore {
   /** Change the visible state group and load its Host projection. */
   async selectState(state: MemoryStateName): Promise<void> {
     this.patch({ state, items: [], nextCursor: undefined })
-    await this.load()
-  }
-
-  /** Change the category filter and reload. */
-  async selectCategory(category: AthenaMemoryRowCategory | null): Promise<void> {
-    this.patch({ category, items: [], nextCursor: undefined })
     await this.load()
   }
 
@@ -263,6 +254,11 @@ export class MemoryStore {
         await this.load()
         this.patch({ error: 'action' })
         return false
+      }
+      if (id === undefined && notice === 'saved') {
+        // Make a newly saved memory visible even when adding from search or archive.
+        if (this.queryTimer !== undefined) clearTimeout(this.queryTimer)
+        this.patch({ state: 'active', query: '', items: [], nextCursor: undefined })
       }
       const resultRow = result.value.item
       const sourceToolCallId = resultRow?.sourceToolCallId

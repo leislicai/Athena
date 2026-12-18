@@ -16,7 +16,7 @@ export function useTranscript({
   tail
 }: Inputs) {
   const firstTime = state.messages.find(message => message.role === 'user' || message.summaryFiles !== undefined)?.id
-  const startedAt = firstTime && state.messageTimes?.get(firstTime)
+  const startedAt = !state.messages[0]?.scheduleNotice && firstTime && state.messageTimes?.get(firstTime)
   const quote = state.draft.match(/^(?:> [^\n]*\n)+\n/u)?.[0]
   const showWorking = state.running || state.sending
   const activeTurn = state.running ? state.activeTurnSeq : undefined

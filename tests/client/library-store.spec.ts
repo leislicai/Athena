@@ -26,7 +26,7 @@ function remote(overrides: Partial<LibraryRemoteFace> = {}): LibraryRemoteFace {
   const unused = async (): Promise<never> => { throw new Error('unexpected library call') }
   return {
     libraryRootList: async () => ok({ roots: [] }),
-    libraryRootAttach: unused, libraryRootDetach: unused, libraryManagedRootRelocate: unused, libraryRootBrowse: unused,
+    libraryRootAttach: unused, libraryRootUpdate: unused, libraryManagedEdit: unused, libraryRootDetach: unused, libraryManagedRootRelocate: unused, libraryRootBrowse: unused,
     libraryManagedBrowse: unused, libraryRootRegisterFile: unused, libraryRefresh: unused,
     libraryFilePickImport: unused, libraryList: unused, libraryFileGet: unused, libraryFileRead: unused,
     libraryLinkAdd: unused, libraryLinkRemove: unused, libraryLinksList: unused,
@@ -508,4 +508,48 @@ it('retains row and empty cell positions from the exact Word version in a chat p
   }))
   expect(await store.previewVersion('doc', 'v1', true)).toBe('|工作|进度|负责人|\n|验证||产品|')
   expect(await store.previewVersion('doc', 'v2', true)).toBe('')
+})
+
+it('keeps a library folder stable while a parallel picker searches and pages all files',async()=>{
+  const root: AthenaLibraryRootValue={rootId:'external',kind:'external',displayName:'Demo',displayPath:'/demo',
+    status:'online',attachedAt:'2026-12-17'}
+  const store=new LibraryStore(remote({
+    libraryRootList:async()=>ok({roots:[root]}),
+    libraryRootBrowse:async()=>ok({items:[]}),
+    libraryList:async request=>ok(request.rootId?{items:[file('local')]}:
+      request.cursor?{items:[file('next')]}:{items:[file('global')],nextCursor:'1'}),
+  }))
+  await store.start()
+  const directory=store.directoryBrowser()
+  await directory.loadLocation(root.rootId,'sub')
+  await store.loadAll()
+  await store.loadMore()
+  expect(store.getSnapshot().files.map(f=>f.fileId)).toEqual(['global','next'])
+  expect(directory.getSnapshot()).toMatchObject({selectedRootId:'external',relativePath:'sub',files:[file('local')]})
+  await store.openFolders()
+  expect(store.getSnapshot().files).toEqual([file('local')])
+  directory.dispose()
+  store.dispose()
+})
+
+it('sends a folder search to both paged sources and discards the earlier response',async()=>{
+  vi.useFakeTimers()
+  try {
+    const root: AthenaLibraryRootValue={rootId:'r',kind:'external',displayName:'Demo',displayPath:'/demo',status:'online',attachedAt:''}
+    const browse=vi.fn<LibraryRemoteFace['libraryRootBrowse']>(async()=>ok({items:[]}))
+    const list=vi.fn<LibraryRemoteFace['libraryList']>(async request=>ok({items:[file(request.query??'initial')]}))
+    const store=new LibraryStore(remote({libraryRootList:async()=>ok({roots:[root]}),libraryRootBrowse:browse,libraryList:list}))
+    await store.start()
+    let resolve!:()=>void
+    list.mockImplementationOnce(()=>new Promise(done=>{resolve=()=>done(ok({items:[file('stale')]}))}))
+    const previous=store.loadLocation('r','')
+    store.setQuery('week')
+    resolve()
+    await previous
+    expect(store.getSnapshot().files).toEqual([])
+    await vi.advanceTimersByTimeAsync(240)
+    expect(browse).toHaveBeenLastCalledWith(expect.objectContaining({rootId:'r',query:'week'}))
+    expect(store.getSnapshot().files).toEqual([file('week')])
+    store.dispose()
+  } finally { vi.useRealTimers() }
 })

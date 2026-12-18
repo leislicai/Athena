@@ -37,7 +37,7 @@ function fixture() {
     },
     conversation: { send, stop: vi.fn(), setDraft: vi.fn(), open: vi.fn(), loadThrough: vi.fn() },
     work: {
-      today: { active: [running], needsYou: [pending], needsMaterials: [], needsResume: [] },
+      todayError: false, today: { active: [running], needsYou: [pending], needsMaterials: [], needsResume: [] },
       index: { sessionId: 'session', tasks: [running, pending], plans: [], results: [], bindings: [
         { taskId: running.taskId, turnSeq: 1, userSeq: 2, requestId: 'report-turn', origin: 'human' },
         { taskId: pending.taskId, turnSeq: 7, requestId: 'notes-turn', origin: 'human' },
@@ -57,11 +57,11 @@ function fixture() {
 it('previews a work without selecting it, enters its conversation and returns through details to the list', async () => {
   const { props, onEnterWork, onReadDetail, send } = fixture()
   const view = render(<QuickPanel {...props} />)
-  expect(view.getByRole('heading', { name: '进行中的工作' })).toBeTruthy()
-  expect(view.getByText('会议纪要')).toBeTruthy()
+  expect(view.getByRole('heading', { name: '正在执行' })).toBeTruthy()
+  expect(view.queryByText('会议纪要')).toBeNull()
   expect(view.queryByRole('textbox')).toBeNull()
 
-  fireEvent.click(view.getByRole('button', { name: /^试点汇报.*正在处理$/ }))
+  fireEvent.click(view.getByRole('button', { name: /^试点汇报.*核对预算/ }))
   expect(await view.findByText('准备试点汇报材料')).toBeTruthy()
   expect(view.getByText('试点汇报初稿已完成')).toBeTruthy()
   expect(view.getByText('核对预算')).toBeTruthy()
@@ -83,7 +83,7 @@ it('previews a work without selecting it, enters its conversation and returns th
   fireEvent.click(view.getByRole('button', { name: '返回工作详情' }))
   expect(view.getByText('试点汇报初稿已完成')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: '返回工作列表' }))
-  expect(view.getByRole('heading', { name: '进行中的工作' })).toBeTruthy()
+  expect(view.getByRole('heading', { name: '正在执行' })).toBeTruthy()
 })
 
 it('opens a fresh work discussion from the list and sends without the previous work selected', async () => {
@@ -102,7 +102,7 @@ it('opens a fresh work discussion from the list and sends without the previous w
   expect(view.queryByText('已整理试点范围')).toBeNull()
   expect(onNewWork).not.toHaveBeenCalled()
   fireEvent.click(view.getByRole('button', { name: '返回工作列表' }))
-  expect(view.getByRole('heading', { name: '进行中的工作' })).toBeTruthy()
+  expect(view.getByRole('heading', { name: '正在执行' })).toBeTruthy()
 
   fireEvent.click(view.getByRole('button', { name: '新建工作' }))
   view.rerender(<QuickPanel {...next} drafts={{ '@new-work': { text: '整理客户拜访纪要', resources: [], assistant: null } }} />)
@@ -125,6 +125,7 @@ it('opens the exact proposed plan from the quick list and confirms it in the pan
     summary: '先阅读上次会议纪要', createdAt: pending.updatedAt, steps: [], inputSelectionRevision: 0 }
   const onReadPlan = vi.fn(async () => plan)
   const view = render(<QuickPanel {...props} onReadPlan={onReadPlan} />)
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
   fireEvent.click(view.getByRole('button', { name: '查看计划：会议纪要' }))
   expect(await view.findByText('先阅读上次会议纪要')).toBeTruthy()
   expect(onReadPlan).toHaveBeenCalledWith('notes', 1)
@@ -139,6 +140,7 @@ it('opens missing materials for the blocked work instead of adding to a chat dra
   const onSupplement = vi.fn(async () => true)
   const view = render(<QuickPanel {...props} onSupplement={onSupplement}
     work={{ ...props.work, today: { active: [], needsYou: [], needsMaterials: [blocked], needsResume: [] } }} />)
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
   await act(async () => { fireEvent.click(view.getByRole('button', { name: '补资料：客户访谈' })) })
   expect(onSupplement).toHaveBeenCalledExactlyOnceWith('materials')
   expect(props.onAddResources).not.toHaveBeenCalled()
@@ -161,6 +163,7 @@ it('reviews v2 once and removes the completed item without rewriting the previou
       today: { needsYou: [item], active: [], needsResume: [], needsMaterials: [] } },
   }
   const view = render(<QuickPanel {...review} />)
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
   fireEvent.click(view.getByRole('button', { name: /查看并确认：试点汇报/ }))
   expect(await view.findByText('日期已补齐')).toBeTruthy()
   expect(view.queryByText('待修改')).toBeNull()
@@ -189,12 +192,155 @@ it('uses the same filters, activity target and workspace action in both presenta
   expect(view.queryByText('正在起草')).toBeNull()
   fireEvent.click(view.getByText('可确认初稿'))
   expect(feed.onOpenTask).toHaveBeenCalledWith('b', 'v2')
-  fireEvent.click(view.getByRole('button', { name: '进行中' }))
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
   expect(view.queryByText('可确认初稿')).toBeNull()
-  expect(view.queryByText('会议纪要')).toBeNull()
-  expect(view.getByText('试点汇报')).toBeTruthy()
+  expect(view.getByText('会议纪要')).toBeTruthy()
+  expect(view.queryByText('试点汇报')).toBeNull()
   fireEvent.click(view.getByRole('button', { name: '全部动态' }))
   expect(view.getByText('正在起草')).toBeTruthy()
   fireEvent.click(view.getByRole('button', { name: '查看全部工作' }))
   expect(feed.onAllWork).toHaveBeenCalledOnce()
+})
+
+it('counts two waiting starts and a review as three pending and zero running in every view', () => {
+  const { props } = fixture()
+  const needsYou = (['awaiting_start', 'awaiting_start', 'awaiting_confirm'] as const)
+    .map((status, i) => ({ ...pending, taskId: String(i), title: '事项' + i, status }))
+  const today = { active: [], needsYou, needsResume: [], needsMaterials: [] }
+  const work = { ...props.work, today }
+  const view = render(<QuickPanel {...props} work={work} />)
+  const count = (name: string) => view.getByRole('heading', { name, level: 2 }).textContent
+  const select = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+  expect(view.queryByRole('button', { name: '进行中' })).toBeNull()
+  expect(view.queryByRole('heading', { name: '正在执行' })).toBeNull()
+  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('3')
+  expect(view.queryByText('事项0')).toBeNull()
+  select('待我处理')
+  expect(count('待我处理')).toBe('待我处理3')
+  expect(view.getAllByText(/^事项/)).toHaveLength(3)
+  view.rerender(<QuickPanel {...props} work={{ ...work, today: { ...today, needsYou: needsYou.slice(1), active: [running] } }} />)
+  expect(count('待我处理')).toBe('待我处理2')
+  select('全部动态')
+  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('2')
+  expect(count('正在执行')).toBe('正在执行1')
+  expect(view.getByText(/1\/3/)).toBeTruthy()
+  expect(view.getByText('试点汇报')).toBeTruthy()
+})
+
+it('includes blocked and paused work in pending, preserves full counts and avoids stale counts on failure', () => {
+  const { props } = fixture()
+  const work: QuickPanelProps['work'] = { ...props.work, today: {
+    active: [running], needsYou: [pending, { ...pending, taskId: 'b', title: '核对' }],
+    needsMaterials: [{ ...pending, taskId: 'c', title: '补资料事项', status: 'blocked', group: 'needs_materials' }],
+    needsResume: [{ ...pending, taskId: 'x', title: '暂停事项', status: 'paused', group: 'needs_resume' }],
+  } }
+  const view = render(<QuickPanel {...props} work={work} />)
+  expect(view.getByRole('button', { name: '待我处理' }).textContent).toBe('4')
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
+  expect(view.getByRole('heading', { name: '待我处理', level: 2 }).textContent).toBe('待我处理4')
+  expect(view.getByText('暂停事项')).toBeTruthy()
+  expect(view.getByText('补资料事项')).toBeTruthy()
+  expect(view.queryByText(running.title)).toBeNull()
+  view.rerender(<QuickPanel {...props} work={{ ...work, todayError: true }} />)
+  expect(view.queryByRole('heading', { level: 2 })).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: zh['action.retry'] }))
+  expect(props.onRefresh).toHaveBeenCalledOnce()
+})
+
+it('groups activity by local date and keeps one result per execution without hiding separate deliveries', () => {
+  const { props } = fixture()
+  const at = new Date().toISOString()
+  const earlier = new Date()
+  earlier.setDate(earlier.getDate() - 1)
+  const feed = { ...props.feed, items: [
+    { seq: 3, at, type: 'task.confirmed', taskId: 'a', executionId: 'v2', summary: '已验收' },
+    { seq: 1, at: earlier.toISOString(), type: 'task.awaiting_confirm', taskId: 'a', executionId: 'v1', summary: '首稿' },
+    { seq: 2, at, type: 'task.awaiting_confirm', taskId: 'a', executionId: 'v2', summary: '修订稿' },
+  ] as const }
+  const view = render(<QuickPanel {...props} feed={feed} />)
+  expect(view.getByText('今天')).toBeTruthy()
+  expect(view.getByText('昨天')).toBeTruthy()
+  expect(view.getByText('修订稿')).toBeTruthy()
+  expect(view.queryByText('定时任务')).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '工作成果' }))
+  expect(view.queryByText('修订稿')).toBeNull()
+  expect(view.getByText('首稿')).toBeTruthy()
+  fireEvent.click(view.getByText('已验收'))
+  expect(feed.onOpenTask).toHaveBeenCalledWith('a', 'v2')
+})
+
+it('loads earlier results separately and retries the same cursor without losing the first page', async () => {
+  const { props } = fixture()
+  const item = { seq: 9, taskId: 'b', type: 'task.confirmed', at: running.updatedAt,
+    executionId: 'done', summary: '已交付', taskTitle: '当前成果' } as const
+  const readResults = vi.fn<NonNullable<QuickPanelProps['feed']['readResults']>>()
+    .mockResolvedValueOnce({ items: [item], nextBeforeSeq: 9 })
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValueOnce({ items: [{ ...item, seq: 5, taskId: 'old', executionId: 'v1', taskTitle: '早期成果' }] })
+  const feed = { ...props.feed, readResults }
+  const view = render(<QuickPanel {...props} feed={feed} />)
+  expect(readResults).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: '工作成果' }))
+  expect(await view.findByText('当前成果')).toBeTruthy()
+  fireEvent.click(view.getByText(zh['quick.olderResults']))
+  expect(await view.findByRole('alert')).toBeTruthy()
+  expect(view.getByText('当前成果')).toBeTruthy()
+  fireEvent.click(view.getByText(zh['action.retry']))
+  fireEvent.click(await view.findByText('早期成果'))
+  expect(readResults.mock.calls).toEqual([[undefined], [9], [9]])
+  expect(feed.onOpenTask).toHaveBeenCalledWith('old', 'v1')
+  expect(view.queryByText(zh['quick.olderResults'])).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
+  expect(view.queryByText('早期成果')).toBeNull()
+})
+
+it('opens existing goals from activity and avoids navigation to removed goals', () => {
+  const { props } = fixture()
+  const feed = { ...props.feed, goals: [{ goalId: 'a', title: '展览准备' }], onOpenGoal: vi.fn(), items: [
+    { seq: 2, at: running.updatedAt, type: 'goal.suggestion_generation.ready', goalId: 'a', summary: '建议已生成' },
+    { seq: 1, at: running.updatedAt, type: 'goal.updated', goalId: 'b', summary: '失效的目标' },
+  ] as const }
+  const view = render(<QuickPanel {...props} feed={feed} />)
+  fireEvent.click(view.getByText('展览准备'))
+  expect(feed.onOpenGoal).toHaveBeenCalledExactlyOnceWith('a')
+  fireEvent.click(view.getByText('失效的目标'))
+  expect(feed.onActivity).toHaveBeenCalledOnce()
+  expect(feed.onOpenGoal).toHaveBeenCalledOnce()
+})
+
+it('remembers preview expansion and collapsed groups independently when changing filters', () => {
+  const { props } = fixture()
+  const active = Array.from({ length: 4 }, (_, i) => ({ ...running, taskId: String(i), title: '事项' + i }))
+  const view = render(<QuickPanel {...props} work={{ ...props.work, today: { ...props.work.today!, active } }} />)
+  fireEvent.click(view.getByText(/展开全部/))
+  const activeGroup = () => view.getByRole('heading', { name: '正在执行' }).closest('details')!
+  activeGroup().open = false
+  fireEvent(activeGroup(), new Event('toggle'))
+  fireEvent.click(view.getByRole('button', { name: '待我处理' }))
+  expect(view.queryByRole('heading', { name: '正在执行' })).toBeNull()
+  fireEvent.click(view.getByRole('button', { name: '全部动态' }))
+  expect(activeGroup().open).toBe(false)
+  expect(view.getByText('事项3')).toBeTruthy()
+})
+
+it('acknowledges only loaded results and opens their pinned file separately from work details', async () => {
+  const { props } = fixture()
+  const onResultsSeen = vi.fn()
+  const readResults = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [
+    { seq: 6, type: 'task.awaiting_confirm', taskId: 'report', taskTitle: running.title, executionId: 'delivery',
+      at: running.updatedAt, summary: '交付预览', files: [{ name: '报告.pdf', fileId: 'file', versionId: 'v2' }] },
+  ] })
+  const feed = { ...props.feed, readResults, onResultsSeen }
+  const view = render(<QuickPanel {...props} feed={feed} work={{ ...props.work, unreadResultSeq: 6 }} />)
+  expect(view.getByTitle('有新成果')).toBeTruthy()
+  expect(onResultsSeen).not.toHaveBeenCalled()
+  fireEvent.click(view.getByRole('button', { name: '工作成果' }))
+  fireEvent.click(await view.findByText(zh['action.retry']))
+  expect(onResultsSeen).not.toHaveBeenCalled()
+  fireEvent.click(await view.findByText('报告.pdf'))
+  expect(onResultsSeen).toHaveBeenCalledExactlyOnceWith(6)
+  expect(props.onOpenFile).toHaveBeenCalledWith('file', 'v2')
+  expect(feed.onOpenTask).not.toHaveBeenCalled()
+  fireEvent.click(view.getByText(/工作详情/))
+  expect(feed.onOpenTask).toHaveBeenCalledWith('report', 'delivery')
 })

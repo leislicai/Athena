@@ -59,14 +59,12 @@
 .textarea::placeholder { color: var(--athena-muted); }
 
 .composerFoot,
-.composerTools,
 .composerSubmit {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.composerTools { min-width: 0; }
 .composerSubmit { margin-inline-start: auto; flex: none; }
 
 .composerIcon {
@@ -75,8 +73,7 @@
   flex: none;
 }
 
-.composerTool,
-.assistantChoice {
+.composerTool {
   min-height: var(--composer-action-size);
   border: 0;
   border-radius: var(--athena-radius-md);
@@ -99,43 +96,7 @@
   white-space: nowrap;
 }
 
-.assistantControl {
-  position: relative;
-  min-width: 0;
-  max-width: 190px;
-  color: var(--athena-text-secondary);
-}
-
-.assistantControl > .composerIcon {
-  position: absolute;
-  inset: 50% 7px auto auto;
-  width: 12px;
-  height: 12px;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.assistantChoice {
-  width: 100%;
-  min-width: 0;
-  appearance: none;
-  padding: 0 24px 0 8px;
-  text-overflow: ellipsis;
-}
-
-.assistantChoice option {
-  background: var(--athena-panel);
-  color: var(--athena-text);
-}
-
-.composer[data-compact='true'] .attachLabel { display: none; }
-
-@container (max-width: 340px) {
-  .attachLabel { display: none; }
-}
-
-.composerTool:disabled,
-.assistantChoice:disabled { opacity: .55; cursor: default; }
+.composerTool:disabled { opacity: .55; cursor: default; }
 
 .actions {
   display: flex;
@@ -231,7 +192,6 @@
 
 @media (hover: hover) {
   .composerTool:hover:not(:disabled),
-  .assistantChoice:hover:not(:disabled),
   .resourceDraft button:hover:not(:disabled),
   .stop:hover {
     background: var(--athena-hover);

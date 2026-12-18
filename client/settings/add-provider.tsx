@@ -120,6 +120,7 @@ export function AddProvider({ t, store, onClose, onAdded }: {
           onClick={() => { setMode('custom'); setError(null) }}>{t('connections.custom')}</button>
       </div>
       <form onSubmit={(event) => { event.preventDefault(); void save() }}>
+        <h3>{t('prefs.identity')}</h3>
         {mode === 'catalog' ? <>
           <label>{t('connections.search')}<input value={search} disabled={busy || committed !== null}
             onChange={event => setSearch(event.target.value)} /></label>
@@ -140,9 +141,11 @@ export function AddProvider({ t, store, onClose, onAdded }: {
           <label>{t('connections.endpoint')}<input type="url" value={endpoint} disabled={busy || committed !== null}
             onChange={(event) => { setEndpoint(event.target.value); setCandidates([]); setSelected([]) }} /></label>
         </>}
+        <h3>{t('prefs.access')}</h3>
         <label>{t('connections.key')}<input type="password" autoComplete="off" value={key} disabled={busy || discovering}
-          onChange={event => setKey(event.target.value)} /></label>
+          onChange={event => { setKey(event.target.value); if (!committed) { setCandidates([]); setSelected([]) } }} /></label>
         {mode === 'custom' ? <>
+          <h3>{t('prefs.discovery')}</h3>
           <button type="button" disabled={busy || discovering || committed !== null} onClick={() => { void discover() }}>
             {t(discovering ? 'connections.discovering' : 'connections.discover')}</button>
           {candidates.length === 0 ? null : <fieldset className={css.candidates}><legend>{t('connections.chooseModels')}</legend>
@@ -152,7 +155,7 @@ export function AddProvider({ t, store, onClose, onAdded }: {
               {model.name ?? model.id}</label>)}</fieldset>}
         </> : null}
         {error === null ? null : <p className={ui.error} role="alert">{t(error)}</p>}
-        <div className={ui.actions}><button type="submit" className={ui.primary} disabled={busy || discovering || !settings.writable}>
+        <div className={`${ui.actions} ${css.footer}`}><button type="submit" className={ui.primary} disabled={busy || discovering || !settings.writable}>
           {t(busy ? 'connections.saving' : 'connections.save')}</button>
         <button type="button" disabled={busy} onClick={onClose}>{t('connections.cancel')}</button></div>
       </form>

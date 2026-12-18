@@ -15,9 +15,16 @@
   box-shadow: var(--athena-shadow-dialog);
   container-type: inline-size;
 }
-.profile { display: flex; align-items: center; gap: 10px; padding: 16px 18px 0; }
-.profile svg { width: 36px; height: 36px; }
-.profile strong { font-size: 17px; font-weight: 500; }
+.profile { display: flex; align-items: center; gap: 6px; padding: 12px 16px 0; }
+.profile { --avatar-size: 36px; }
+.profile > svg { width: var(--avatar-size); height: var(--avatar-size); }
+.profile strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 78%; font-size: 17px; font-weight: 500; }
+@media (min-height: 720px) {
+  .activityPanel:has([data-route=list]) .profile { flex-direction: column; gap: 2px; padding-top: 20px; }
+  .activityPanel:has([data-route=list]) .profile { --avatar-size: clamp(56px, 8vh, 86px); }
+  .activityPanel:has([data-route=list]) .profile strong { font-size: 19px; }
+  .activityPanel:has([data-route=list]) .dismiss { position: absolute; top: 12px; right: 14px; }
+}
 .dismiss {
   margin-left: auto;
   width: 32px;
@@ -30,7 +37,7 @@
   border-radius: 50%;
 }
 .dismiss:hover, .chatPane > header :is(button,select):hover { background: var(--athena-chat-hover); }
-.identity[aria-expanded=true] svg { box-shadow: 0 0 0 3px var(--athena-choice); }
+.identity[aria-expanded=true] :is(svg,img) { box-shadow: 0 0 0 3px var(--athena-choice); }
 .chatPane { container-type: inline-size; }
 .chatPane > header select {
   min-width: 0;
@@ -52,7 +59,7 @@
 /* In split view the toolbar belongs to the entire workspace. */
 .main[data-chat=true][data-split=true] .topbar { position: relative; height: 68px; }
 .main[data-chat=true][data-split=true] .identity { top: 12px; }
-.main[data-chat=true][data-split=true] .identity svg { width: 40px; height: 40px; }
+.main[data-chat=true][data-split=true] .identity :is(svg,img) { width: 40px; height: 40px; }
 .main[data-chat=true][data-split=true] .identity span { display: none; }
 @container (max-width: 880px) {
   .main[data-chat=true] .quickOpen span { display: none; }
@@ -111,3 +118,38 @@
 .chatEditor button:disabled { opacity: .5; cursor: default; }
 .chatEditor button[data-danger], .chatEditor p[role=alert] { color: var(--athena-danger, #c24e43); }
 .chatEditor :focus-visible { outline: 2px solid var(--athena-marker); }
+
+.quickOpen { position: relative; }
+:is(.quickOpen, .identity)[data-pending]::before,
+:is(.quickOpen, .identity)[data-unread]::after {
+  content: attr(data-pending);
+  position: absolute;
+  inset: -5px -5px auto auto;
+  background: var(--athena-marker);
+  color: white;
+  border-radius: 12px;
+  font: 600 11px/16px system-ui;
+  padding: 0 4px;
+  box-sizing: border-box;
+  min-width: 16px;
+  box-shadow: 0 0 0 2px var(--athena-panel);
+}
+:is(.quickOpen, .identity)[data-unread]::after {
+  content: '';
+  top: auto;
+  bottom: 1px;
+  right: 0;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+}
+.identity[data-pending]::before { top: 0; right: 2px; }
+.identity[data-unread]::after { top: 36px; right: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .identity[data-running] :is(svg,img), .quickOpen[data-running] {
+    animation: athenaWorking 2.4s ease-in-out infinite;
+  }
+}
+@keyframes athenaWorking {
+  50% { box-shadow: 0 0 0 4px var(--athena-choice), var(--athena-float); }
+}

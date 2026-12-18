@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { LlmError } from '@deepseek-ai/dsh-llm'
 import { maskSecret } from '../../adapters/dsh/host/model-connections/mask.ts'
 import { modelKeyRefs } from '../../adapters/dsh/host/model-connections/key-refs.ts'
-import { checkModelConnection, connectionReason } from '../../adapters/dsh/host/model-connections/check.ts'
+import { checkModelConnection, connectionReason, probeFinish } from '../../adapters/dsh/host/model-connections/check.ts'
 import { ModelConnectionRegistry } from '../../adapters/dsh/host/model-connections/registry.ts'
 
 describe('model connections', () => {
@@ -16,6 +16,32 @@ describe('model connections', () => {
     ['MISSING_CREDENTIAL', 'missing-key'], ['AUTH', 'invalid-key'], ['ACCOUNT_QUOTA', 'quota'],
     ['RATE_LIMIT', 'rate-limited'], ['TIMEOUT', 'unreachable'], ['NO_ADAPTER', 'unavailable'], ['UNKNOWN', 'service-error'],
   ])('classifies %s', (code, reason) => { expect(connectionReason(code)).toBe(reason) })
+
+  it('distinguishes DSH terminal failures from a completed short probe', () => {
+    const failure = { code: 'HTTP_404', status: 404, message: 'Not Found' }
+    expect(probeFinish({ kind: 'error', failure })).toEqual({ ok: false, reason: 'not-found' })
+    expect(probeFinish({ kind: 'error', failure: { code: 'AUTH', message: 'Rejected' } }))
+      .toEqual({ ok: false, reason: 'invalid-key' })
+    expect(probeFinish({ kind: 'aborted', failure: { code: 'ABORTED', message: 'Cancelled' } }))
+      .toEqual({ ok: false, reason: 'unreachable' })
+    expect(probeFinish({ kind: 'max-tokens' })).toEqual({ ok: true })
+    expect(probeFinish({ kind: 'stop' })).toEqual({ ok: true })
+  })
+
+  it('keeps a turn 404 ahead of an older probe and recovers on successful delivery', async () => {
+    const registry = new ModelConnectionRegistry()
+    const pending = Promise.withResolvers<{ ok: true }>()
+    const checking = registry.check('p', () => pending.promise)
+    registry.observeRequest('s', { provider: 'p' })
+    registry.observeTurnEnd('s', { kind: 'error', error: { code: 'HTTP_404', message: 'Not Found' } })
+    pending.resolve({ ok: true })
+    await checking
+    expect(registry.get('p')).toMatchObject({ state: 'failed', via: 'request', reason: 'not-found' })
+    registry.observeRequest('s', { provider: 'p' })
+    registry.observeTurnEnd('s', { kind: 'completed' })
+    expect(registry.get('p')).toMatchObject({ state: 'available', via: 'request' })
+    expect(registry.get('p').reason).toBeUndefined()
+  })
 
   it('derives provider-only references', () => {
     const refs = modelKeyRefs([

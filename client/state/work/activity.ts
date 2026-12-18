@@ -8,7 +8,7 @@ export async function loadActivity(ctx: Access, older = false): Promise<void> {
   const beforeSeq = older ? ctx.state.activityBeforeSeq : undefined
   if (older && beforeSeq === undefined) return
   const requestId = ++ctx.activityRequestId
-  ctx.patch({ activityLoading: true })
+  ctx.patch({ activityLoading: true, activityError: null })
   try {
     let request: AthenaActivityListRequest = {}
     if (older) {
@@ -20,11 +20,11 @@ export async function loadActivity(ctx: Access, older = false): Promise<void> {
     if (requestId !== ctx.activityRequestId || ctx.disposed) return
     if (!result.ok) {
       console.warn('[athena-client] activityList rejected', result.error.code)
-      ctx.patch({ error: 'load' })
+      ctx.patch({ activityError: older ? 'older' : 'latest' })
       return
     }
     const existing = ctx.state.activities ?? []
-    const merged = ctx.uniqueActivities([...result.value.items, ...existing])
+    const merged = ctx.uniqueActivities([...existing, ...result.value.items])
     const nextBeforeSeq = result.value.nextBeforeSeq
     const currentBeforeSeq = ctx.state.activityBeforeSeq
     const currentActivities = ctx.state.activities
@@ -39,12 +39,12 @@ export async function loadActivity(ctx: Access, older = false): Promise<void> {
             ? currentBeforeSeq
             : currentBeforeSeq === undefined ? nextBeforeSeq : Math.min(currentBeforeSeq, nextBeforeSeq),
       ...nextAfterSeq === undefined ? {} : { activityAfterSeq: Math.max(ctx.state.activityAfterSeq ?? nextAfterSeq, nextAfterSeq) },
-      error: null,
+      activityError: null,
     })
   } catch (error: unknown) {
     if (requestId !== ctx.activityRequestId || ctx.disposed) return
     console.warn('[athena-client] activityList failed', error)
-    ctx.patch({ error: 'load' })
+    ctx.patch({ activityError: older ? 'older' : 'latest' })
   } finally {
     if (!ctx.disposed && requestId === ctx.activityRequestId) ctx.patch({ activityLoading: false })
   }

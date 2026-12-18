@@ -13,6 +13,7 @@ import { TaskMenu } from './task-menu.tsx'
 import { DetailHeader } from '../theme/detail-header.tsx'
 import pane from '../theme/detail.module.css'
 import { ArtifactSection, ReviewActions } from './artifact-section.tsx'
+import { CurrentInstructions } from './current-instructions.tsx'
 import { renderTaskActions } from './task-actions.tsx'
 import { renderPlanSection } from './plan-section.tsx'
 import { renderMaterialsSection } from './materials-section.tsx'
@@ -99,6 +100,7 @@ export function TaskDrawer({
               </section>
             ) : null}
 
+            <CurrentInstructions items={detail.currentInstructions} t={t} onLocate={onLocate} />
             <ArtifactSection {...{latest, outputs, t, onLocate, renderFile, missing, state, work, detail}} />
             {state.error === 'review' ? <p role="alert" className={css.error}>{t('work.reviewFailure')}
               <button type="button" className={css.link} onClick={() => { void work.refresh() }}>{t('action.retry')}</button>

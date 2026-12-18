@@ -1,6 +1,6 @@
 import type { RemoteResult, RemoteStreamHandle } from '@athena/platform/typert-protocol'
 import type {
-  AthenaActivityItem, AthenaActivityListRequest, AthenaActivityListValue,
+  AthenaResultsSeenRequest, AthenaActivityItem, AthenaActivityListRequest, AthenaActivityListValue,
   AthenaContextExecutionSnapshotValue, AthenaContextPreviewValue, AthenaContextPreviewRequest,
   AthenaContextRequestSnapshotGetRequest, AthenaContextRequestSnapshotValue, AthenaMemorySelectionValue,
   AthenaPlanApproveRequest, AthenaPlanGetRequest, AthenaPlanReviseRequest, AthenaPlanValue as PlanValue,
@@ -27,6 +27,7 @@ export type WorkListScope = Extract<AthenaTaskQueryRequest['scope'], 'all' | 'pi
 
 /** Generated work surface consumed by this store. */
 export interface WorkRemoteFace {
+  resultsSeen?(request: AthenaResultsSeenRequest): Promise<RemoteResult<number>>
   workToday(request: AthenaWorkReadRequest): Promise<RemoteResult<AthenaWorkTodayValue>>
   workFocusGet(request: AthenaWorkReadRequest): Promise<RemoteResult<WorkFocusValue>>
   workConversationGet(request: AthenaWorkConversationRequest): Promise<RemoteResult<WorkConversationValue>>
@@ -76,7 +77,9 @@ export type WorkErrorKey = 'load' | 'action' | 'review'
 
 /** Panel-visible work state. */
 export interface WorkState {
+  readonly unreadResultSeq?: number
   readonly today: WorkGroups | null
+  readonly todayError: boolean
   readonly focus: WorkFocusValue | null
   readonly index: WorkConversationValue | null
   readonly sideChats?: WorkConversationValue['sideChats']
@@ -112,6 +115,7 @@ export interface WorkState {
   readonly activityBeforeSeq: number | undefined
   readonly activityAfterSeq: number | undefined
   readonly activityLoading: boolean
+  readonly activityError: 'latest' | 'older' | null
   readonly contextPreview: AthenaContextPreviewValue | null
   readonly memorySelection: AthenaMemorySelectionValue | null
   readonly executionContext: AthenaContextExecutionSnapshotValue | null

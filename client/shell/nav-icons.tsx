@@ -35,22 +35,12 @@ function frame(size: number) {
   }
 }
 
-/** Today's work: a clock face. */
+/** Scheduled tasks: a clock face. */
 export function IconToday({ size = 14 }: NavIconProps) {
   return (
     <svg {...frame(size)}>
       <circle cx="8" cy="8" r="6.1" />
       <path d="M8 4.4V8L10.4 9.6" />
-    </svg>
-  )
-}
-
-/** Scheduled tasks: a calendar. */
-export function IconSchedule({ size = 14 }: NavIconProps) {
-  return (
-    <svg {...frame(size)}>
-      <rect x="2" y="3.5" width="12" height="10.5" rx="2" />
-      <path d="M2 7h12M5 2v3M11 2v3M5.5 10.5h5" />
     </svg>
   )
 }
@@ -68,9 +58,9 @@ export function IconConversation({ size = 14 }: NavIconProps) {
 export function IconWorkList({ size = 14 }: NavIconProps) {
   return (
     <svg {...frame(size)}>
-      <path d="M2.2 4H13.8" />
-      <path d="M2.2 8H13.8" />
-      <path d="M2.2 12H9.4" />
+      <path d="m1.5 3.7 1.1 1.1 2.1-2.3M6.8 3.8h7.5M6.8 8h7.5M6.8 12.2h5.4" />
+      <circle cx="3" cy="8" r="1" />
+      <circle cx="3" cy="12.2" r="1" />
     </svg>
   )
 }

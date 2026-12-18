@@ -63,13 +63,13 @@ export function useWorkspaceActions({
     if ((view === 'activity' || quickVisible) && workState.activities === null) void work.loadActivity()
   }, [view, quickVisible, work, workState.activities])
 
-  const openTask = useCallback((taskId: string, select = true, destination: 'conversation' | 'goals' = 'conversation') => {
+  const openTask = useCallback((taskId: string, select = true) => {
     panel.setMode('workspace')
     setOverview(false)
     setSideBySide(false)
     chooseTopic(sideIdFor(taskId))
     setArtifactContinuation(null)
-    setView(destination)
+    setView('conversation')
     void work.openTask(taskId, select)
   }, [chooseTopic, panel, work, sideIdFor])
 
@@ -87,14 +87,22 @@ export function useWorkspaceActions({
   }, [assistants])
 
   const locateMessage = useCallback((seq: number) => {
-    if (narrow) closeDetails()
+    // Browsing work leaves the selected chat alone until an explicit jump to its source.
+    const taskId = work.getSnapshot().drawerTaskId
+    if (taskId) {
+      if (conversation.getSnapshot().sending) return
+      chooseTopic(sideIdFor(taskId))
+    }
+    if (narrow || taskId) closeDetails()
     setView('conversation')
-    void conversation.loadThrough(seq).then(() => {
+    void conversation.whenReady().then(async ready => {
+      if (!ready) return
+      await conversation.loadThrough(seq)
       requestAnimationFrame(() => {
         document.getElementById(`message-${String(seq)}`)?.scrollIntoView({ block: 'center' })
       })
     })
-  }, [conversation, narrow, closeDetails])
+  }, [conversation, narrow, closeDetails, chooseTopic, sideIdFor, work])
   return {
     continueArtifactWork, openTask, loadExecutionAssistant, locateMessage, reloadContext, visitTopic,
     startNewWork, showWorkspace

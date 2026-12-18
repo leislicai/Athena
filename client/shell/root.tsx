@@ -1,3 +1,10 @@
+import { openWorkSections } from '../state/work/open-sections.ts'
+import { WorkAssistantContext } from '../conversation/work-assistant.tsx'
+import { ScheduleContext } from '../schedules/context.tsx'
+import { zh, en } from '../locales/schedules.ts'
+import { useState, useEffect } from 'react'
+import { signalWorkspaceReady } from '../state/panel-mode.ts'
+import { IdentityProvider } from './identity.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
 import { ApprovalCard, ApprovalNotice } from './approval-card.tsx'
 import { QuickBar } from './quick-bar.tsx'
@@ -20,8 +27,10 @@ export { type AthenaRootInjected, type AthenaRootProps } from './root-types.tsx'
 
 /** Athena application frame. */
 export function AthenaRoot({
-  t, conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, assistants, modelConnections, renderSlot,
+  scheduleAPI, t, conversation, alongside, shortcut, approvals, panel, work, goals, library, memory, identity, assistants, modelConnections, renderSlot,
 }: AthenaRootProps) {
+  const [scheduleId,selectSchedule] = useState('')
+  useEffect(signalWorkspaceReady, [])
   const {
     mode, readingAlongside, panelState, view, quickVisible, sideBySide, state, workState, setOverview,
     setFocusTick, chooseTopic, setSideBySide, setView, sideIdFor, setArtifactContinuation,
@@ -32,11 +41,18 @@ export function AthenaRoot({
     focusTick, shortcutState, shortcutRecords, closeQuick, directoryPickerError, libraryLinkedFiles,
     libraryLinksCursor, setDirectoryPickerError, settingsTarget, artifactContinuation, modalDetails,
     readingDocument, selectedReadVersion, readerFile, readerVersionId, showOverview, titles, drafts,
-    activeTitle, modelState, openModelSettings, toggleQuick
+    activeTitle, modelState, openPreferences, openModelSettings, openLibrarySettings, toggleQuick
   } = useWorkspaceNavigation({
     conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
     shortcut, alongside
   })
+  const sections = workState.today && !workState.todayError ? openWorkSections(workState.today) : null
+  const pendingCount = sections?.pending.length ?? 0
+  const running = Boolean(sections?.active.length)
+  const unread = Boolean(workState.unreadResultSeq)
+  useEffect(() => {
+    window.dshDesktop?.panel?.setIndicators?.({ pending: pendingCount, running, unread })
+  }, [pendingCount, running, unread])
   const {
     setQuickDrafts, setPickerGoalId, setQuickPickerInputsTaskId, setQuickPickerTaskId,
     setQuickPickerSelection, quickDrafts, setQuickPickerScope, setQuickPickerOpen, quickPickerOpen,
@@ -64,7 +80,7 @@ export function AthenaRoot({
     pickerGoalId, quickPickerInputsTaskId, quickPickerTaskId
   })
   const {
-    startNewWorkFromArtifact, showActivity, showWorkList, startTaskDraft, changeLibraryMode,
+    startNewWorkFromArtifact, showActivity, showWorkList, workEntry, returnToWork, returnToActivity, showLinkedGoal, startTaskDraft, changeLibraryMode,
     selectLibraryRelation, activateLibraryMode, loadLibraryLinks, showMemory, showGoals, showLibrary
   } = useLibraryNavigation({
     navigate, work, goals, libraryMode, library, setView, memory, libraryRelationRequestId,
@@ -81,14 +97,18 @@ export function AthenaRoot({
     assistantState, startNewWorkFromArtifact, continueArtifactWork
   })
   const { chat, resize, quickPanel } = useWorkspacePanes({
-    topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
+    view, topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
     goals, library, memory, assistantState, assistants, focusTick, startNewWorkFromArtifact,
     continueArtifactWork, quickVisible, panelState, shortcutState, shortcut, workState,
-    shortcutRecords, activityTasks, mode, closeQuick, openTask, panel, showActivity, showWorkList,
+    shortcutRecords, activityTasks, mode, closeQuick, openTask, panel, showActivity, showWorkList, goalState, showLinkedGoal,
     pending, quickDrafts, patchQuickDraft, openQuickPicker, readQuickDetail, readQuickPlan,
     openQuickMaterials, sideIdFor, setSplitWidth
   })
   return (
+    <WorkAssistantContext.Provider value={assistants}>
+    <ScheduleContext.Provider value={{...(scheduleAPI ? {api:scheduleAPI}:{}),id:scheduleId,labels:t('topics.search') === '搜索' ? zh : en,
+      open:id=>{selectSchedule(id); navigate('schedules')} }}>
+    <IdentityProvider store={identity} memory={memory} onOpenTask={openTask}>
     <div className={css.app} data-mode={mode}>
       {renderSlot('shell.overlay', {}, { only: 'schedule.delete-toast' })}
       {mode === 'workspace' ? (
@@ -96,7 +116,6 @@ export function AthenaRoot({
           t={t}
           view={view}
           inert={modalDetails}
-          onToday={() => navigate('today')}
           onConversation={() => visitTopic(null)}
           topics={[...sideTitles, ...titles]}
           onChangeTopic={async change => {
@@ -117,12 +136,13 @@ export function AthenaRoot({
           selectedTopic={topic}
           selectedTaskId={workState.drawerTaskId ?? workState.focus?.selectedTaskId ?? null}
           onTopic={visitTopic}
-          onSettings={() => navigate('settings')}
+          onSettings={openPreferences}
           recent={workState.recent ?? []}
           pinned={workState.pinned ?? []}
           onOpenTask={openTask}
           onSetPinned={(taskId, pinned) => { void work.setPinned(taskId, pinned) }}
           onWorkList={showWorkList}
+          onSchedules={() => {selectSchedule(''); navigate('schedules')}}
           onActivity={showActivity}
           onGoals={showGoals}
           onLibrary={showLibrary}
@@ -131,18 +151,18 @@ export function AthenaRoot({
       ) : null}
       <main className={css.main} {...(modalDetails ? { inert: '' } : {})} data-chat={mode === 'workspace' && view === 'conversation'} data-split={split}>
         {mode === 'workspace' ? (
-          <Topbar
+          <Topbar indicators={{ pending: pendingCount, running, unread }}
             t={t}
-            title={view === 'today' ? t('nav.today')
+            title={view === 'work' ? t('nav.work')
               : view === 'conversation' ? topic === null ? t('topics.all') : activeTitle ?? t('action.newWork')
                 : view === 'schedules' ? t('nav.schedules')
                   : view === 'settings' ? t('settings.title')
-                  : view === 'workList' ? t('nav.workList') : view === 'goals' ? t('nav.goals')
+                  : view === 'goals' ? t('nav.goals')
                     : view === 'library' ? t('nav.library') : view === 'memory' ? t('nav.memory') : t('nav.activity')}
             models={modelState}
             {...view === 'conversation' ? {} : {
-              backLabel: t(view === 'memory' ? 'nav.settings' : view === 'schedules' ? 'nav.activity' : 'nav.backChat'),
-              onBack: () => navigate(view === 'memory' ? 'settings' : view === 'schedules' ? 'activity' : 'conversation'),
+              backLabel: t(returnToWork ? 'nav.backWork' : returnToActivity ? 'activity.back' : view === 'memory' ? 'nav.settings' : 'nav.backChat'),
+              onBack: () => navigate(returnToWork ? 'work' : returnToActivity ? 'activity' : view === 'memory' ? 'settings' : 'conversation'),
             }}
             onModelSettings={openModelSettings}
             onQuick={toggleQuick} overview={showOverview}
@@ -167,12 +187,12 @@ export function AthenaRoot({
         {mode === 'workspace' ? (
           <div className={css.panes} data-split={split}>
           {renderWorkspaceContent({
-            view, renderSlot, t, workState, openTask, work, chat, setView, activityTasks, goalState, library,
+            view, workEntry, returnToWork, returnToActivity, showLinkedGoal, renderSlot, t, workState, openTask, work, chat, activityTasks, goalState, library,
             chooseGoalMaterials, goals, startTaskDraft, directoryPickerError, libraryMode, libraryState,
             libraryLinkedFiles, libraryRelationId, libraryLinksCursor, changeLibraryMode,
             selectLibraryRelation, startNewWorkFromArtifact, setDirectoryPickerError, activateLibraryMode,
             loadLibraryLinks, showMemory, settingsTarget, conversation, modelConnections, assistants,
-            assistantState, memory
+            assistantState, memory, openLibrarySettings, setSideBySide
           })}
           {split ? <>
             <div role="separator" aria-label={t('topics.resize')} aria-orientation="vertical" aria-valuenow={splitWidth}
@@ -211,7 +231,7 @@ export function AthenaRoot({
           quickPanel
         )}
         {renderWorkspacePicker({
-          quickPickerOpen, t, quickPickerInputsTaskId, quickPickerScope, libraryState, quickPickerFiles,
+          quickPickerOpen, t, pickerGoalId, quickPickerInputsTaskId, quickPickerScope, libraryState, quickPickerFiles,
           quickPickerSelection, setQuickPickerScope, library, setQuickPickerSelection, setQuickPickerOpen,
           confirmQuickPicker
         })}
@@ -220,9 +240,12 @@ export function AthenaRoot({
         mode, workState, t, work, library, assistantState, assistants, loadExecutionAssistant,
         artifactContinuation, modalDetails, closeDetails, locateMessage,
         startTaskDraft, reloadContext, openTask, libraryState, readingDocument, selectedReadVersion,
-        readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView
+        readerFile, readerVersionId, readingAlongside, showOverview, parallel, split, other, view, setView, setSideBySide
       })}
-      {showOverview && <QuickFlyout t={t} onClose={closeQuick}>{quickPanel}</QuickFlyout>}
+      {showOverview && <QuickFlyout t={t} models={modelState} onModelSettings={openModelSettings} onClose={closeQuick}>{quickPanel}</QuickFlyout>}
     </div>
+    </IdentityProvider>
+    </ScheduleContext.Provider>
+    </WorkAssistantContext.Provider>
   )
 }

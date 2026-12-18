@@ -28,7 +28,7 @@ export interface TaskDrawerProps {
   readonly assistantProfiles: AthenaAssistantOptionsValue['toolProfiles']
   readonly assistantBusy: boolean
   readonly assistantError: 'load' | 'action' | null
-  readonly onSetAssistantSelection: (taskId: string, choice: AssistantChoice) => void
+  readonly onSetAssistantSelection: (taskId: string, choice: AssistantChoice | null) => void
   readonly onLoadExecutionAssistant: (executionId: string) => void
   readonly onRetryAssistantSelection: (taskId: string) => void
   readonly modal: boolean

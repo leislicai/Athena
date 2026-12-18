@@ -39,6 +39,11 @@ import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { athenaDomainSpec, CONTINUOUS_SESSION_KEY, type ContinuousSessionRecord } from './domain.ts'
 import { openWorkDatabase } from '../../../service/work/schema.ts'
 import { artifactValue, WorkStore } from '../../../service/work/store.ts'
+import { SchedulePlans } from '../../../service/work/schedule-plans.ts'
+import { ScheduleManager } from './work/schedule-manager.ts'
+import { installScheduleDelivery } from './work/schedule-delivery.ts'
+import { ScheduleNotices } from '../../../service/work/schedule-notices.ts'
+import { summaryReview } from './translation/preview-api.ts'
 import { installMainSummary } from './work/main-summary.ts'
 import { chatExcerpts, containsChatText } from '../../../service/work/chat-search.ts'
 import { WorkRuntime } from './work/runtime.ts'
@@ -61,6 +66,7 @@ import { AssistantStore } from '../../../service/assistant/store.ts'
 import { ToolConnections } from './assistant/tool-connections.ts'
 import type { AthenaSkillsValue, AthenaToolsValue, AthenaToolConnectionConfig, AthenaToolConnectionSaveRequest,
   AthenaToolSourcesValue, AthenaToolConnectionRequest, AthenaToolConnectionProbeValue, AthenaToolPluginInstallRequest } from '../../../contracts/types.ts'
+import { PersonalIdentity } from '../../../service/assistant/identity.ts'
 import { CapabilityStore } from '../../../service/assistant/capabilities.ts'
 import type { AthenaCapabilitiesRequest, AthenaCapabilitiesValue, AthenaSkillGetRequest, AthenaSkillSaveRequest,
   AthenaSkillDetail, AthenaCapabilityStateRequest, AthenaSkillDeleteRequest, AthenaAssistantDeleteRequest } from '../../../contracts/types.ts'
@@ -88,7 +94,7 @@ import type {
   AthenaTaskSelectRequest,
   AthenaWorkActionResult,
   AthenaWorkConversationRequest,
-  AthenaSideChatChange,
+  AthenaSideChatChange, AthenaSummaryReviewRequest, AthenaSummaryReviewValue,
   AthenaWorkConversationValue,
   AthenaWorkEventsRequest,
   AthenaWorkFocusValue,
@@ -96,6 +102,7 @@ import type {
   AthenaWorkTodayValue,
   AthenaTaskQueryRequest,
   AthenaTaskQueryValue,
+  AthenaResultsSeenRequest,
   AthenaActivityListRequest,
   AthenaActivityListValue,
   AthenaTaskPinRequest,
@@ -104,6 +111,7 @@ import type {
   AthenaGoalAcceptResult,
   AthenaGoalAcceptSuggestionRequest,
   AthenaGoalConfirmAchievedRequest,
+  AthenaGoalDeleteRequest,
   AthenaGoalCreateRequest,
   AthenaGoalListValue,
   AthenaGoalLinkTaskRequest,
@@ -120,7 +128,7 @@ import type {
   AthenaLibraryVersionValue,
   AthenaLibraryFileGetRequest,
   AthenaLibraryFileReadRequest,
-  AthenaLibraryListRequest,
+  AthenaLibraryListRequest, AthenaLibraryOrganizeRequest,
   AthenaLibraryLinkAddRequest,
   AthenaLibraryLinkRemoveRequest,
   AthenaLibraryLinksListRequest,
@@ -129,7 +137,7 @@ import type {
   AthenaLibraryRefreshRequest,
   AthenaLibraryRootAttachRequest,
   AthenaLibraryRootBrowseRequest,
-  AthenaLibraryRootDetachRequest,
+  AthenaLibraryRootDetachRequest, AthenaLibraryManagedEditRequest, AthenaLibraryRootUpdateRequest,
   AthenaLibraryRootRegisterFileRequest,
   AthenaLibraryRootsValue,
   AthenaWorkingDirectoryRelocateRequest,
@@ -238,6 +246,7 @@ export class AthenaAppApi extends TypertRemoteService {
   private goalPlanning!: GoalPlanning
   private library: LibraryStore | undefined
   private contextRuntime: import('../../../service/work/context.ts').ContextRuntime | undefined
+  private identity!: PersonalIdentity
   private capabilityStore!: CapabilityStore
   private toolConnections!: ToolConnections
   private assistantStore: AssistantStore | undefined
@@ -465,19 +474,16 @@ export class AthenaAppApi extends TypertRemoteService {
     const capabilities = new CapabilityStore(db, operation => store.atomic(operation))
     this.capabilityStore = capabilities
     this.toolConnections = new ToolConnections(this.ctx)
-    const assistantRuntime = new AssistantRuntime(this.ctx, assistantStore, store, capabilities, () => this.workingDirectory!.root())
-    this.ctx.tools.guard(exec => {
-      if (exec.name !== 'schedule_create') return
-      const args = exec.arguments
-      if (!args || typeof args !== 'object' || !('target' in args) || args.target !== 'this_session') {
-        return '请将提醒发送到本次对话，设置 target 为 this_session。'
-      }
-    })
+    this.identity = new PersonalIdentity(db)
+    const assistantRuntime = new AssistantRuntime(this.ctx, assistantStore, store, capabilities,
+      () => this.workingDirectory!.root(), () => this.identity.guidance())
+    this.ctx.tools.guard(exec => exec.name === 'schedule_create' || exec.name === 'schedule_edit'
+      ? '请通过 athena_schedule 管理定时任务，使用用户指定的资料和投递位置。' : undefined)
     this.ctx.tools.guard(exec => assistantRuntime.isSystemTool(exec.name) || capabilities.enabled('tool', exec.name)
       ? undefined : '该工具已在工具管理中停用')
     this.assistantRuntime = assistantRuntime
     const workingDirectory = new AthenaWorkingDirectory(resolveWorkingDirectory({
-      recorded: LibraryStore.recordedManagedRoot(db), configured: this.config.workingDirectory, home: homedir(),
+      recorded: LibraryStore.recordedManagedRoot(db), configured: this.config.workingDirectory ?? (process.env.ATHENA_PERSONAL_HOME === home ? process.env.ATHENA_DOCUMENTS_ROOT : undefined), home: homedir(),
     }))
     const library = new LibraryStore(db, workingDirectory, store)
     await library.recordManagedRoot()
@@ -513,7 +519,8 @@ export class AthenaAppApi extends TypertRemoteService {
       (executionId, sessionId, taskId, requestId) => {
         assistantRuntime.adoptExecution(executionId, sessionId, taskId, requestId)
         return assistantStore.executionAssistant(executionId)
-      }, (sessionId, requestId) => assistantRuntime.bindingSnapshotForRequest(sessionId, requestId))
+      }, (sessionId, requestId) => assistantRuntime.bindingSnapshotForRequest(sessionId, requestId),
+      process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1')
     this.contextRuntime = contextRuntime
     this.goalPlanning = new GoalPlanning(() => workingDirectory.root(), library, store)
     const goalRuntime = new GoalRuntime(this.ctx, goals, store, this.goalPlanning)
@@ -526,6 +533,10 @@ export class AthenaAppApi extends TypertRemoteService {
       (taskId, sessionId, requestId) => assistantStore.queueTaskSelectionFromRequest(taskId, sessionId, requestId))
     memory.setToolProvenanceResolver((sessionId: string) => runtime.memoryProvenance(sessionId))
     this.runtime = runtime
+    const currentMain = () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId
+    this.scheduleManager = new ScheduleManager(this.ctx, new SchedulePlans(db, store), store, runtime, currentMain, library, () => this.ensureOfficeRuntime())
+    this.scheduleManager.register()
+    installScheduleDelivery(this.ctx, store, new ScheduleNotices(db), runtime, currentMain, this.scheduleManager)
     const disposeRuntime = runtime.install()
     const disposeAssistantSetup = this.ctx.on('agent/step-setup', async (payload, next) => {
       const upstream = await next()
@@ -554,8 +565,8 @@ export class AthenaAppApi extends TypertRemoteService {
         if (adoption !== undefined) store.updateExecutionBaselineAssistant(binding.execution_id, adoption)
       }
     })
-    installWorkTools(this.ctx, store, runtime, library)
-    installMainSummary(this.ctx, store, runtime, () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId)
+    installWorkTools(this.ctx, store, runtime, library, async () => (await this.ensureOfficeRuntime()).python.executable)
+    installMainSummary(this.ctx, store, runtime, currentMain)
     installConversationCreationTools(this.ctx, goals, runtime)
     new ConversationWork(this.ctx, store, goals, library, runtime,
       (taskId, requestId, instruction, sessionId) => this.resumeWork(taskId, requestId, instruction, sessionId),
@@ -586,10 +597,23 @@ export class AthenaAppApi extends TypertRemoteService {
       return result
     })
     this.ctx.tools.guard((exec) => {
-      if (exec.agent === undefined || exec.agent.session.header.origin === 'subagent') return undefined
+      if (exec.agent === undefined || exec.agent.session.header.origin === 'subagent') {
+        if (process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1' && ['athena_memory_suggest','athena_memory_remember_explicit'].includes(exec.name)) {
+          return '保存偏好必须绑定当前用户请求。'
+        }
+        return undefined
+      }
       const name = exec.name
+      if (runtime.isScheduledTurn(exec.agent.session.id)) {
+        return name === 'web_search' || name === 'web_fetch' ? undefined : '定时执行仅使用指定的资料；需要进一步操作时，请在结果中请求用户确认。'
+      }
       if (goalRuntime.isGoalTurn(exec.agent.session.id)) {
         return name === 'athena_goal_suggestions' ? undefined : '当前回合用于提交目标工作建议，只能调用 athena_goal_suggestions。'
+      }
+      const intentRefusal = runtime.guardIntent(exec.agent.session.id, name, exec.arguments)
+      if (intentRefusal) return intentRefusal
+      if (name === 'ask_user_question' && runtime.usesChatClarification(exec.agent.session.id)) {
+        return '请在当前聊天里直接回复，汇报引导无需另开提问窗口。'
       }
       if (name === 'athena_goal_suggestions') return '只能在有效的目标建议生成回合中调用该工具。'
       const mutating = name === 'write' || name === 'edit' || name === 'apply_patch' || name === 'bash'
@@ -669,6 +693,21 @@ export class AthenaAppApi extends TypertRemoteService {
     return { goal: result.goal, task: this.work().summary(result.task) }
   }
 
+  /** Detach a task from the specified goal without changing its business status. */
+  @Remote('goalUnlinkTask')
+  async goalUnlinkTask(request: AthenaGoalLinkTaskRequest): Promise<AthenaGoalValue> {
+    return this.goalStore().unlinkTask(request.goalId, request.taskId, await this.conversationSession())
+  }
+
+  /** Remove the reviewed goal, keeping work, results, library sources and conversations. */
+  @Remote('goalDelete')
+  async goalDelete(request: AthenaGoalDeleteRequest): Promise<{ goalId: string }> {
+    const result = this.goalStore().deleteGoal(request, await this.conversationSession())
+    try { this.goalPlanning.removeAnalysis(result.goalId) }
+    catch { console.warn('[athena] Could not remove the deleted goal analysis document') }
+    return result
+  }
+
   /**
    * Explicitly confirm an active goal achieved.
    * @param request - goal id, expected revision, and optional note.
@@ -744,7 +783,7 @@ export class AthenaAppApi extends TypertRemoteService {
   /** Attach one user-selected source directory without scanning it. */
   @Remote('libraryRootAttach')
   async libraryRootAttach(request: AthenaLibraryRootAttachRequest): Promise<import('../../../contracts/types.ts').AthenaLibraryRootValue> {
-    return this.libraryStore().attachRoot(request.sourcePath, request.displayName)
+    return this.libraryStore().attachRoot(request.sourcePath, request.displayName, request.reconnectId)
   }
 
   /**
@@ -766,6 +805,18 @@ export class AthenaAppApi extends TypertRemoteService {
     return { ...moved, roots: await this.libraryStore().roots() }
   }
 
+  /** Update the label or verified location without modifying the folder on disk. */
+  @Remote('libraryRootUpdate')
+  async libraryRootUpdate(request: AthenaLibraryRootUpdateRequest): Promise<import('../../../contracts/types.ts').AthenaLibraryRootValue> {
+    return this.libraryStore().updateRoot(request.rootId, request.displayName, request.sourcePath)
+  }
+
+  /** Local storage has its own lifecycle and can never be disconnected. */
+  @Remote('libraryManagedEdit')
+  async libraryManagedEdit(request: AthenaLibraryManagedEditRequest): Promise<import('../../../contracts/types.ts').AthenaLibraryRootsValue> {
+    return { roots: await this.libraryStore().editManaged(request) }
+  }
+
   /** Detach an external root while keeping cached file versions. */
   @Remote('libraryRootDetach')
   libraryRootDetach(request: AthenaLibraryRootDetachRequest): { detached: true } {
@@ -780,7 +831,7 @@ export class AthenaAppApi extends TypertRemoteService {
     signal: AbortSignal,
   ): Promise<AthenaLibraryPage<AthenaLibraryBrowseEntry>> {
     signal.throwIfAborted()
-    return this.libraryStore().browse(request.rootId, request.relativePath, request.cursor, request.limit)
+    return this.libraryStore().browse(request.rootId, request.relativePath, request.cursor, request.limit, true, request.query)
   }
 
   /** Browse one direct level of the managed Documents/Athena tree. */
@@ -790,7 +841,7 @@ export class AthenaAppApi extends TypertRemoteService {
     signal: AbortSignal,
   ): Promise<AthenaLibraryPage<AthenaLibraryBrowseEntry>> {
     signal.throwIfAborted()
-    return this.libraryStore().browse('athena-managed-library', request.relativePath, request.cursor, request.limit)
+    return this.libraryStore().browse('athena-managed-library', request.relativePath, request.cursor, request.limit, true, request.query)
   }
 
   /** Register one explicitly selected source file and cache its immutable UTF-8 version. */
@@ -816,7 +867,7 @@ export class AthenaAppApi extends TypertRemoteService {
     version: AthenaLibraryVersionValue
     created: boolean
   }> {
-    return this.libraryStore().importFile(request.sourcePath, request.displayName)
+    return this.libraryStore().importFile(request.sourcePath, request.displayName, request.origin, request.destination)
   }
 
   /** Query registered files by name or an explicit root/folder scope. */
@@ -825,13 +876,19 @@ export class AthenaAppApi extends TypertRemoteService {
     return this.libraryStore().list(request)
   }
 
+  /** Change personal filing metadata without changing any file bytes. */
+  @Remote('libraryOrganize')
+  libraryOrganize(request: AthenaLibraryOrganizeRequest): { updated: number } {
+    return this.libraryStore().organize(request)
+  }
+
   /** Read one logical file and its immutable versions. */
   @Remote('libraryFileGet')
   async libraryFileGet(request: AthenaLibraryFileGetRequest): Promise<{
     file: AthenaLibraryFileValue
     versions: readonly AthenaLibraryVersionValue[]
   }> {
-    return this.libraryStore().fileDetail(request.fileId)
+    return this.libraryStore().fileDetail(request.fileId, request.opened)
   }
 
   /** Read an exact UTF-8 version in a bounded line page. */
@@ -1055,6 +1112,12 @@ export class AthenaAppApi extends TypertRemoteService {
     }
   }
 
+  @Remote('identityGet')
+  identityGet(): M3B.AthenaIdentity { return this.identity.get() }
+
+  @Remote('identitySave')
+  identitySave(request: M3B.AthenaIdentity): M3B.AthenaIdentity { return this.identity.save(request) }
+
   @Remote('memoryList')
   async memoryList(request: M3B.AthenaMemoryListRequest): Promise<M3B.AthenaMemoryListValue> {
     return this.memoryService().listPage(request)
@@ -1146,8 +1209,7 @@ export class AthenaAppApi extends TypertRemoteService {
    * Read or create the single continuous conversation.
    *
    * Calls are serialized inside this process, so two pages opening at once
-   * observe the same pointer instead of creating two sessions. A stored pointer
-   * whose session the persistence layer no longer knows is replaced once; an
+   * observe the same pointer instead of creating two sessions. A missing session or a rejected legacy assistant seed is replaced once. An
    * adopted `resumeSessionId` must exist for the same reason.
    * @param request - fixed request object; `resumeSessionId` is the one-time migration source.
    * @returns the session id the page must retain.
@@ -1182,8 +1244,8 @@ export class AthenaAppApi extends TypertRemoteService {
     }
     const dispose = this.ctx.on('session/event', (session, event) => {
       if (session.id !== sessionId) return
-      const kind = event.type === 'agent/inbox/spliced' && event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary')
-        ? 'assistant-message' : event.type === 'user/message' && event.data.source.kind === 'plugin:athena-side-summary'
+      const kind = event.type === 'agent/inbox/spliced' && event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice')
+        ? 'assistant-message' : event.type === 'user/message' && (event.data.source.kind === 'plugin:athena-side-summary' || event.data.source.kind === 'plugin:athena-schedule-notice')
           ? undefined : KIND_BY_EVENT_TYPE[event.type]
       if (kind === undefined) return
       pending.push({ sessionId, kind, at: new Date().toISOString() })
@@ -1210,6 +1272,13 @@ export class AthenaAppApi extends TypertRemoteService {
   }
 
   /** @returns provider states and masked model credentials. */
+  private scheduleManager!: ScheduleManager
+
+  @Remote('scheduleManage')
+  scheduleManage(request: M3B.AthenaScheduleRequest): Promise<M3B.AthenaScheduleValue> {
+    return this.scheduleManager.manage(request)
+  }
+
   @Remote('modelConnectionsGet')
   modelConnectionsGet(): Promise<AthenaModelConnectionsValue> { return this.modelConnections.get() }
 
@@ -1239,6 +1308,12 @@ export class AthenaAppApi extends TypertRemoteService {
     } finally { dispose(); signal.removeEventListener('abort', wake) }
   }
 
+  /** Record the newest delivery displayed by the personal client. */
+  @Remote('resultsSeen')
+  resultsSeen(request: AthenaResultsSeenRequest): number {
+    return this.work().resultsSeen(request.throughSeq)
+  }
+
   /** Read today's four work groups. */
   @Remote('workToday')
   workToday(): AthenaWorkTodayValue {
@@ -1249,6 +1324,13 @@ export class AthenaAppApi extends TypertRemoteService {
   @Remote('workFocusGet')
   workFocusGet(): AthenaWorkFocusValue {
     return this.work().focus()
+  }
+
+  /** Read or act on a versioned private summary. Only this UI boundary accepts clicks. */
+  @Remote('summaryReview')
+  async summaryReview(request: AthenaSummaryReviewRequest): Promise<AthenaSummaryReviewValue> {
+    return summaryReview({ ctx: this.ctx, store: this.work(), runtime: this.runtimeBridge(),
+      currentMain: () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId }, request)
   }
 
   /** Update one side chat under the current desktop identity. The main chat has no side key. */
@@ -1269,7 +1351,9 @@ export class AthenaAppApi extends TypertRemoteService {
     const store = this.work()
     const main = await this.conversationSession()
     if (store.mainFor(session) !== main || store.isDeletedChat(session)) return '无法访问该聊天。'
-    const remembered = mainOnly ? [] : (await this.memorySearch({ query, state: 'active', limit: 6 })).items
+    // A model-provided search string cannot establish the audience of the current user request.
+    const remembered = mainOnly || process.env.ATHENA_TRANSLATION_SCOPED_MEMORY === '1'
+      ? [] : (await this.memorySearch({ query, state: 'active', limit: 6 })).items
       .filter(row => row.state === 'active' && (row.category === 'preference' || row.category === 'habit'))
       .map(row => ({ category: row.category, text: row.content.slice(0, 400) }))
     const matches = []
@@ -1382,7 +1466,7 @@ export class AthenaAppApi extends TypertRemoteService {
     if (request.scope === 'recent' && request.cursor !== undefined) throw new Error('athena-work: recent scope does not accept a cursor')
     const limit = request.scope === 'recent' ? 20 : Math.max(1, Math.min(100, request.limit ?? 50))
     const main = request.scope === 'goal-link' || request.scope === 'goal' ? await this.conversationSession() : undefined
-    const page = this.work().queryTasks(request.scope, limit, request.goalId, request.cursor, main)
+    const page = this.work().queryTasks(request.scope, limit, request.goalId, request.cursor, main, request.filters)
     return { items: page.rows.map(row => this.work().summary(row)), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
   }
 
@@ -1460,11 +1544,13 @@ export class AthenaAppApi extends TypertRemoteService {
   activityList(request: AthenaActivityListRequest): AthenaActivityListValue {
     if (request.beforeSeq !== undefined && request.afterSeq !== undefined) throw new Error('athena-work: beforeSeq and afterSeq are mutually exclusive')
     const store = this.work()
+    if (request.calendar) return { items: [], calendar: store.activityCalendar() }
+    if (request.day !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(request.day)) throw new Error('athena-work: invalid activity date')
     const limit = Math.max(1, Math.min(100, request.limit ?? 50))
     const initial = request.beforeSeq === undefined && request.afterSeq === undefined
     const before = request.beforeSeq !== undefined || initial
     const cursor = request.beforeSeq ?? request.afterSeq ?? store.lastSeq + 1
-    return store.activityPage(before ? 'before' : 'after', cursor, limit, initial)
+    return store.activityPage(before ? 'before' : 'after', cursor, limit, initial, request.resultsOnly, request.day)
   }
 
   /** Point the discussion at one task, or clear it with null. */
@@ -1780,15 +1866,34 @@ export class AthenaAppApi extends TypertRemoteService {
     const table = this.pointer
     if (table === undefined) throw new Error('athena-app-api: pointer domain was not opened')
     const stored = table.get(CONTINUOUS_SESSION_KEY)
-    if (stored !== undefined && await this.isStoredSession(brandString<SessionId>(stored.sessionId))) {
+    if (stored !== undefined && await this.canResumeMain(brandString<SessionId>(stored.sessionId))) {
       return brandString<SessionId>(stored.sessionId)
     }
     const resume = request.resumeSessionId
-    const sessionId = resume !== undefined && await this.isStoredSession(resume)
+    const sessionId = resume !== undefined && resume !== stored?.sessionId && await this.canResumeMain(resume)
       ? resume
       : (await this.ctx.sessionController.create({ cwd: await this.requireWorkingDirectory().ensure() })).sessionId
     await table.put(CONTINUOUS_SESSION_KEY, { sessionId, updatedAt: new Date().toISOString() })
     return sessionId
+  }
+
+  /** Metadata alone cannot establish that DSH can restore a cold transcript.
+   * Only rotate the pointer for the known invalid legacy seed. Leave the log
+   * intact and propagate I/O, projection and unknown format errors unchanged.
+   */
+  private async canResumeMain(sessionId: SessionId): Promise<boolean> {
+    if (!await this.isStoredSession(sessionId)) return false
+    if (this.ctx.agents.get(sessionId) !== undefined) return true
+    try {
+      await this.ctx.sessionController.events({ address: { kind: 'session', sessionId }, maxMessages: 1 },
+        AbortSignal.timeout(15000))
+      return true
+    } catch (error: unknown) {
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'SESSION_QUERY_CORRUPT_SESSION'
+        || !(error.cause instanceof Error) || !/^seed assistant\/message at index \d+ has invalid settlement fields$/u.test(error.cause.message)) throw error
+      console.warn('[athena] retaining unreadable legacy log and opening a new main session', sessionId)
+      return false
+    }
   }
 
   /**

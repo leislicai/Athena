@@ -26,6 +26,8 @@ const TYPE_KEYS: Readonly<Record<AthenaActivityItem['type'], AthenaKey>> = {
   'goal.created': 'activity.type.goalCreated',
   'goal.updated': 'activity.type.goalUpdated',
   'goal.task_linked': 'activity.type.goalTaskLinked',
+  'goal.task_unlinked': 'activity.type.goalTaskUnlinked',
+  'goal.deleted': 'activity.type.goalDeleted',
   'goal.achieved': 'activity.type.goalAchieved',
   'goal.suggestion_generation.started': 'activity.type.goalSuggestionStarted',
   'goal.suggestion_generation.ready': 'activity.type.goalSuggestionReady',

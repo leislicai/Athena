@@ -6,6 +6,8 @@ import type { AthenaGoalAction } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import { statusLabelKey } from '../state/work-status.ts'
 import type { GoalContent, GoalOverlay } from './types.ts'
+import { GoalMenu } from './goal-menu.tsx'
+import { LinkedWork } from './linked-work.tsx'
 import { Analysis } from './analysis.tsx'
 import css from './goals.module.css'
 
@@ -58,36 +60,6 @@ function Concerns({ props, open }: Section) {
   </section>
 }
 
-function Work({ props, open }: Section) {
-  const { t, linkedTasks, goal, busy } = props
-  return <section className={css.section}>
-    <div className={css.row}>
-      <h3>{t('goal.linked')} <small>{goal.progress.linkedTaskCount}</small></h3>
-      {goal.status === 'active' && props.overview && <button className={css.link} onClick={() => open('link')} disabled={busy}>
-        <IconPlusOutlineRegular size={15} />{t('goal.link')}</button>}
-    </div>
-    {!linkedTasks.length && <p className={css.muted}>{t('goal.noLinkedTasks')}</p>}
-    {linkedTasks.map(task => {
-      const source = props.suggestions.find(s => s.taskId === task.taskId && s.status === 'accepted')
-      const status = t(statusLabelKey(task.status))
-      return <div key={task.taskId}>
-        <button className={css.entry} title={t('work.drawer.title')} onClick={() => props.onOpenTask(task.taskId)}>
-          <IconChecklistOutlineRegular size={18} />
-          <span><strong>{task.title}</strong><small>{status}
-            {task.nextText && task.nextText !== status ? ` · ${task.nextText}` : ''}
-            {task.resultCount > 0 ? ` · ${t('work.results')} ${task.resultCount}` : ''}</small></span>
-          <IconChevronRightOutlineRegular size={14} />
-        </button>
-        {goal.status === 'active' && source && task.status === 'awaiting_start' &&
-          <button className={css.link} onClick={() => props.onStartDraft(task.taskId,
-            `${source.disposition && source.disposition !== 'created' ? t('goal.decision.startExisting') : source.objective}\n\n${t(task.complexity === 'complex' ? 'goal.startComplexHint' : 'goal.startSimpleHint')}`)}>
-            {t('goal.toConversation')}</button>}
-      </div>
-    })}
-    {props.linkedTaskCursor !== undefined && <button className={css.link} onClick={props.onLoadMoreLinkedTasks}>{t('goal.moreLinkedTasks')}</button>}
-  </section>
-}
-
 function Materials({props}: Section) {
   const {goal, materials, t, busy, onChooseMaterials, onRemoveMaterial} = props
   return <section className={css.section}>
@@ -136,7 +108,10 @@ export function GoalWorkspace({ props, open }: Section) {
       <div>
         <h2 title={goal.title}>{goal.title}</h2>
         <span className={css.status} data-status={goal.status}>{t(goal.status === 'active' ? 'goal.active' : 'goal.achieved')}</span>
-        {goal.status === 'active' && <button disabled={props.busy} onClick={() => open('edit')}>{t('goal.edit')}</button>}
+        <div className={css.headerActions}>
+          {goal.status === 'active' && <button disabled={props.busy} onClick={() => open('edit')}>{t('goal.edit')}</button>}
+          <GoalMenu props={props} />
+        </div>
       </div>
       <div>
         {goal.expectedOutcome && goal.expectedOutcome !== goal.title && <span className={css.subtitle}>{goal.expectedOutcome}</span>}
@@ -150,7 +125,7 @@ export function GoalWorkspace({ props, open }: Section) {
     </div>
     <aside className={css.rail}>
       <div className={css.attention}><Concerns props={props} open={open} /></div>
-      <div className={css.related}><Work props={props} open={open} /><Materials props={props} open={open} /></div>
+      <div className={css.related}><LinkedWork props={props} open={open} /><Materials props={props} open={open} /></div>
     </aside>
   </article>
 }

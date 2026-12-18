@@ -3,9 +3,10 @@ import type {
   AthenaLibraryLinksListRequest, AthenaLibraryListRequest, AthenaLibraryPage,
   AthenaLibraryVersionValue, AthenaMessageResourcesGetRequest,
   AthenaMessageResourcesBatchGetRequest, AthenaResourceLinkValue, AthenaResourceRef,
-  AthenaDocumentLocation, AthenaLibraryVersionActionRequest
+  AthenaDocumentLocation, AthenaLibraryVersionActionRequest, AthenaLibraryManagedEditRequest, AthenaLibraryRootUpdateRequest
 } from '@athena/contracts'
 import * as browse from './library/browse.ts'
+import { isLibraryVersionSelectable } from './library/contracts.ts'
 import * as roots from './library/roots.ts'
 import * as reader from './library/reader.ts'
 import * as draft from './library/draft.ts'
@@ -19,7 +20,7 @@ export type LibraryStoreAccess = ReturnType<LibraryStore['createAccess']>
 
 
 const INITIAL: LibraryState = {
-  roots: [], selectedRootId: null, relativePath: '', entries: [], entryCursor: undefined, files: [], fileCursor: undefined, listView: 'all',
+  catalogRevision: 0, roots: [], selectedRootId: null, relativePath: '', entries: [], entryCursor: undefined, files: [], fileCursor: undefined, listView: 'all',
   query: '', selectedFile: null, versions: [], versionsByFileId: {}, draftResources: [], draftQuoteRevision: 0, readVersionId: null, readText: '', readLines: 0,
   readOffset: 1, readEof: true, readBlocks: [], readExtractionId: null, readExtractionState: null,
   readBlockCursor: undefined, readErrorMessage: null,
@@ -90,9 +91,111 @@ export class LibraryStore {
     this.listeners.clear()
   }
 
+  /** Isolated catalog queries do not move an active picker to a different directory. */
+  async catalog(request: AthenaLibraryListRequest) {
+    const response = await this.remote.libraryList(request)
+    if (!response.ok) throw new Error(response.error.code)
+    return response.value
+  }
+
+  async organize(request: import('@athena/contracts').AthenaLibraryOrganizeRequest) {
+    const response = await this.remote.libraryOrganize?.(request)
+    if (!response?.ok) throw new Error('library-organize')
+  }
+
+  async adopt(rootId: string, relativePath: string) {
+    const response = await this.remote.libraryRootRegisterFile({rootId, relativePath})
+    if (!response.ok) throw new Error(response.error.code)
+    this.invalidateStaleVersionCaches([response.value.file])
+    this.patch({ catalogRevision: this.state.catalogRevision + 1 })
+    return response.value.file
+  }
+
+  /** Keep the picker and the library on the same root identity after editing. */
+  async updateRoot(request: AthenaLibraryRootUpdateRequest) {
+    const result = await this.remote.libraryRootUpdate(request)
+    if (!result.ok) throw new Error(result.error.code)
+    const root = result.value
+    this.patch({ roots: this.state.roots.map(item => item.rootId === root.rootId ? root : item),
+      catalogRevision: this.state.catalogRevision + 1 })
+    if (request.sourcePath && this.state.selectedRootId === root.rootId) await this.loadLocation(root.rootId, '')
+  }
+
+  async editManaged(request: AthenaLibraryManagedEditRequest) {
+    const result = await this.remote.libraryManagedEdit(request)
+    if (!result.ok) throw new Error(result.error.code)
+    this.patch({ roots: result.value.roots, catalogRevision: this.state.catalogRevision + 1 })
+    if (['rename','deleteEmpty','moveFile','create'].includes(request.action) &&
+      this.state.roots.some(root => root.kind === 'managed' && root.rootId === this.state.selectedRootId)) {
+      const path = this.state.relativePath
+      if (request.relativePath && (path === request.relativePath || path.startsWith(request.relativePath + '/')) &&
+          (request.action === 'rename' || request.action === 'deleteEmpty')) {
+        await this.selectDirectory(this.state.selectedRootId!,this.state.roots)
+      } else await this.reloadCurrent()
+    }
+  }
+
+  /** Update usage and availability without resetting a picker or its directory. */
+  async refreshRoots() {
+    const result = await this.remote.libraryRootList()
+    if (!result.ok) throw new Error(result.error.code)
+    this.patch({ roots: result.value.roots })
+  }
+
+  /** Compare only the selected external source. Existing citations stay pinned to their version. */
+  async checkSource(file: AthenaLibraryFileValue): Promise<AthenaLibraryFileValue> {
+    if (file.sourceKind !== 'external' || !file.rootId || !file.relativePath || file.removedAt) return file
+    const result = await this.remote.libraryRefresh({ rootId: file.rootId, relativePath: file.relativePath })
+    if (!result.ok) throw new Error(result.error.code)
+    const changed = result.value.changed.find(item => item.fileId === file.fileId)
+    if (changed) return changed
+    const { sourceChange, ...current } = file
+    return current
+  }
+
+  /** Folder navigation in the library is independent from the picker in a parallel chat. */
+  selectDirectory(rootId: string, roots: LibraryState['roots']) {
+    if (this.queryTimer !== undefined) clearTimeout(this.queryTimer)
+    this.patch({ roots, query: '' })
+    return this.selectRoot(rootId)
+  }
+
+  async syncDirectory(roots: LibraryState['roots']) {
+    this.patch({ roots })
+    await this.reloadCurrent()
+  }
+
+  async refreshDirectory(owner: LibraryStore) {
+    try {
+      await this.refresh()
+      await owner.refreshRoots()
+    } catch (error) {
+      this.fail('load', error)
+    }
+  }
+
+  directoryBrowser() {
+    const browser = new LibraryStore(this.remote)
+    browser.patch({ roots: this.state.roots })
+    return browser
+  }
+
+  /** A global picker query has no folder constraint. Keep roots available for switching back. */
+  async loadAll() {
+    if (this.queryTimer !== undefined) clearTimeout(this.queryTimer)
+    this.patch({ selectedRootId: null, relativePath: '', entries: [], entryCursor: undefined, listView: 'all', files: [], fileCursor: undefined })
+    await this.loadFiles(false, 'all')
+  }
+
   /** Load attached roots then the default managed library view. */
   start(): Promise<void> {
     return browse.start(this.access)
+  }
+
+  async openFolders() {
+    const id = this.state.selectedRootId ?? this.state.roots[0]?.rootId
+    if (id) await this.selectRoot(id)
+    else await this.start()
   }
 
   /** Select one visible root and reset to its top-level directory. */
@@ -126,13 +229,30 @@ export class LibraryStore {
   }
 
   /** Attach one directory returned by the existing native directory picker. */
-  attachRoot(sourcePath: string): Promise<boolean> {
-    return roots.attachRoot(this.access, sourcePath)
+  attachRoot(sourcePath: string, reconnectId?:string): Promise<boolean> {
+    return roots.attachRoot(this.access, sourcePath,reconnectId)
+  }
+
+  /** Return one pinned reference to the calling pane, without mutating another draft. */
+  async importChatFile(sourcePath: string): Promise<LibraryDraftResource> {
+    const result = await this.remote.libraryFilePickImport({ sourcePath, origin: 'chat' })
+    if (!result.ok) throw new Error(result.error.code)
+    const { file, version } = result.value
+    this.patch({ catalogRevision: this.state.catalogRevision + 1 })
+    if (!isLibraryVersionSelectable(file, version)) throw new Error('unsupported-file')
+    return { fileName: file.name, versionNumber: version.versionNumber,
+      ref: { fileId: file.fileId, versionId: version.versionId, purpose: 'conversation-message' } }
   }
 
   /** Import one picker-selected file path into managed library storage. */
-  importFile(sourcePath: string): Promise<void> {
-    return roots.importFile(this.access, sourcePath)
+  importFile(sourcePath: string, destination?:string): Promise<void> {
+    return roots.importFile(this.access, sourcePath, destination)
+  }
+
+  async managedChildren(relativePath:string,cursor?:string) {
+    const result=await this.remote.libraryManagedBrowse({relativePath,limit:50,...cursor?{cursor}:{}})
+    if(!result.ok)throw new Error(result.error.code)
+    return result.value
   }
 
   /** Import explicitly dropped files and attach their current versions to the conversation draft. */
@@ -187,6 +307,15 @@ export class LibraryStore {
   }
 
   /** Update the unsent composer selection only; no reference is written yet. */
+  stageFiles(files: readonly AthenaLibraryFileValue[], version?: AthenaLibraryVersionValue): void {
+    const draft = new Map(this.state.draftResources.map(value=>[value.ref.fileId,value]))
+    for (const file of files) draft.set(file.fileId, {
+      fileName:file.name,versionNumber:version?.versionNumber ?? file.currentVersionNumber,
+      ref:{fileId:file.fileId,versionId:version?.versionId ?? file.currentVersionId,purpose:'conversation-message'},
+    })
+    this.patch({draftResources:[...draft.values()],draftQuoteRevision:this.state.draftQuoteRevision+1})
+  }
+
   setDraftResources(draftResources: readonly LibraryDraftResource[]): void {
     return draft.setDraftResources(this.access, draftResources)
   }

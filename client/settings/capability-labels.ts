@@ -1,4 +1,5 @@
 /** Human-readable names for common connected operations. */
+import { skillGuides, toolGuides } from '../locales/capability-guides.ts'
 import type { AthenaKey } from '../locales.ts'
 
 const names: Readonly<Record<string, AthenaKey>> = {
@@ -17,4 +18,14 @@ const names: Readonly<Record<string, AthenaKey>> = {
 export function toolLabel(t: (key: AthenaKey) => string, name: string): string {
   const key = Object.hasOwn(names, name) ? names[name] : undefined
   return key === undefined ? name : t(key)
+}
+
+type Translate = (key: AthenaKey) => string
+
+export function skillGuide(t: Translate, id: string) {
+  return t('activity.locale') === 'zh-CN' && Object.hasOwn(skillGuides,id) ? skillGuides[id] : undefined
+}
+
+export function describeTool(t: Translate, name: string, original: string) {
+  return t('activity.locale') === 'zh-CN' && Object.hasOwn(toolGuides,name) ? toolGuides[name] ?? original : original
 }

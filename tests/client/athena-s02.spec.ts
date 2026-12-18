@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { describe, expect, it, vi } from 'vitest'
+import { MutableSessionEventSource, type SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { AthenaTaskStatus, AthenaTaskSummary } from '@athena/contracts'
-import { approvalIssueOf, messagesOf, streamingOf } from '../../client/state/shared-conversation.ts'
+import { SharedConversation, approvalIssueOf, messagesOf, streamingOf } from '../../client/state/shared-conversation.ts'
 import { workPresentation } from '../../client/state/work-status.ts'
 import { finalReplyIds } from '../../client/conversation/turn-presentation.ts'
 import { quickWorkMessages } from '../../client/shell/quick-work.ts'
@@ -22,6 +22,56 @@ const settle = (seq: number, text: string) => event(seq, 'assistant/message', {
   turn: 6, step: 1, message: { content: [{ type: 'text', text }] }, stream: [],
 })
 const end = (kind: string) => event(419, 'turn/end', { turn: 6, reason: { kind } })
+
+it('publishes the first public delta immediately and does not replay queued frames after settlement', async () => {
+  const events = new MutableSessionEventSource()
+  events.replace(start, false)
+  const binding = {
+    sessionId: 'stream',
+    eventSource: events,
+    session: {
+      getSnapshot: () => ({ openState: 'open', running: true }),
+      subscribe: (listener: () => void) => events.subscribe(listener),
+      projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+    },
+  }
+  const chat = new SharedConversation({
+    sessions: { retain: () => ({ ready: Promise.resolve(binding), release: () => {} }), refresh: async () => {} } as never,
+    athena: { currentConversation: async () => ({ ok: true, value: { sessionId: 'stream' } }) } as never,
+    remoteSession: {} as never,
+  })
+  const frames = new Map<number, FrameRequestCallback>()
+  vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { frames.set(1, fn); return 1 })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  try {
+    await chat.open()
+    const history = chat.getSnapshot().messages
+    events.append(delta('private', 'first', 'reasoning-delta'))
+    const thinking = chat.getSnapshot()
+    expect(thinking).toMatchObject({ thinking: true, streaming: [] })
+    expect(JSON.stringify(thinking)).not.toContain('private')
+    events.append(delta('private', 'first', 'reasoning-delta'))
+    expect(chat.getSnapshot()).toBe(thinking)
+    events.append(delta('首'))
+    expect(chat.getSnapshot()).toMatchObject({ thinking: false, streaming: [{ text: '首' }] })
+    events.append(delta('段'))
+    events.append(delta('。'))
+    expect(frames.size).toBe(1)
+    frames.get(1)!(10)
+    frames.clear()
+    expect(chat.getSnapshot().streaming[0]?.text).toBe('首段。')
+    expect(chat.getSnapshot().messages).toBe(history)
+    events.append(delta('末段'))
+    events.append(settle(406, '首段。末段'))
+    expect(frames.size).toBe(0)
+    expect(chat.getSnapshot().streaming).toEqual([])
+    expect(chat.getSnapshot().messages.filter(row => row.role === 'assistant').map(row => row.text))
+      .toEqual(['首段。末段'])
+  } finally {
+    await chat.dispose()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('publishes each new segment without waiting for completion and hides other data', () => {
   const frames = [...start, delta('secret', 'first', 'reasoning-delta'), delta('args', 'first', 'tool-call-delta')]

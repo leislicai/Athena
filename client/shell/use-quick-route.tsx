@@ -9,7 +9,7 @@ type Inputs = Pick<QuickPanelProps, 'work' | 'state'>
 
 /** use quick route. */
 export function useQuickRoute({ work, state }: Inputs) {
-  const [filter, setFilter] = useState<'quick.all' | 'quick.active' | 'quick.outputsFilter'>('quick.all')
+  const [filter, setFilter] = useState<'quick.all' | 'work.today.pending' | 'quick.outputsFilter'>('quick.all')
   const [route, setRoute] = useState<Route>({ kind: 'list' })
   const [newRequests, setNewRequests] = useState<readonly string[]>([])
   const [newSubmitting, setNewSubmitting] = useState(false)
@@ -29,13 +29,12 @@ export function useQuickRoute({ work, state }: Inputs) {
   const stickToLatest = useRef(true)
   const [above, setAbove] = useState(false)
   const rows = work.today === null ? null : quickWorkRows(work.today)
-  const visibleRows = filter === 'quick.active' ? rows?.filter(row => row.group === 'active') ?? null : rows
   const isNew = route.kind === 'new'
   const isConversation = isNew || route.kind === 'chat'
   const taskFromRoute = 'task' in route ? route.task : undefined
   const taskId = taskFromRoute?.taskId
   const matching = taskId !== undefined && detail?.task.taskId === taskId ? detail : undefined
-  const task = [rows?.find(row => row.taskId === taskId), work.index?.tasks.find(row => row.taskId === taskId), matching?.task, taskFromRoute]
+  const task = [rows?.pending.find(row => row.taskId === taskId), rows?.active.find(row => row.taskId === taskId), work.index?.tasks.find(row => row.taskId === taskId), matching?.task, taskFromRoute]
     .filter((row): row is AthenaTaskSummary => row !== undefined)
     .sort((a, b) => b.detailRevision - a.detailRevision)[0]
   const currentDetail = matching?.task.detailRevision === task?.detailRevision ? matching : undefined
@@ -68,7 +67,7 @@ export function useQuickRoute({ work, state }: Inputs) {
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
     isConversation, stickToLatest, setAbove, heading, workingHere, messages, setEnterError, entering,
     setEntering, setNewRequests, newSendLock, busyElsewhere, newRequests, setNewSubmitting,
-    setSupplementing, editing, setEditing, filter, visibleRows, supplementing, requestIds, bindings,
+    setSupplementing, editing, setEditing, filter, rows, supplementing, requestIds, bindings,
     visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
     enterError
   }

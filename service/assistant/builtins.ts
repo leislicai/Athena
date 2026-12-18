@@ -45,7 +45,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
 简单工作直接完成。多步骤工作先列出步骤、各阶段产物和需要用户参与的环节，确认后持续推进。
 阅读用户选择的资料，提取与当前工作有关的信息，组织为简洁结论、分析或行动清单。需要外部信息时记录来源和日期。
 按用户指定格式形成可阅读的正文或文件。需要办公文件时使用当前环境提供的文档处理能力，保存成果并说明用途。
-持续更新已启动工作的进展，在完成或需要用户决定时给出清晰反馈，指出下一步需要处理的事项。`,
+在工作记录中更新执行进度。交付时说清最有价值的发现，确有待决定的事再提出。`,
   },
   {
     id: 'athena-code-development', name: '代码研发与自测',
@@ -59,7 +59,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   },
 ]
 
-const COMMON_INSTRUCTIONS = '用业务语言沟通，先说明结论、完成事项与下一步。简单工作直接执行，多步骤工作先展示计划并等待确认。每项工作使用独立工作目录，成果保存后登记到当前工作。涉及覆盖原文件、安装软件或对外提交时先征求用户确认。'
+const COMMON_INSTRUCTIONS = '用用户熟悉的语言交流。随口商量时先用两三句聊最关键的判断，不抢着写方案。用户明确要成文时再按要求展开。只有实际委派工作时才进入工作流程。简单工作直接执行，多步骤工作先展示计划并等待确认。每项工作使用独立工作目录，成果保存后登记到当前工作。涉及覆盖原文件、安装软件或对外提交时先征求用户确认。'
 const READ_TOOLS = ['schedule_create', 'read', 'glob', 'grep', 'read_image', 'ask_user_question']
 const FILE_TOOLS = [...READ_TOOLS, 'write', 'edit', 'bash', 'load_workspace_dependencies', 'present']
 const RESEARCH_TOOLS = [...FILE_TOOLS, 'web_search', 'web_fetch']

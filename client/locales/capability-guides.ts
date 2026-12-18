@@ -1,0 +1,33 @@
+/** Display copy only. The host keeps canonical IDs, skill bodies, schemas and checksums. */
+export const skillGuides: Readonly<Record<string, readonly [string,string,string]>> = {
+  office:['办公文档处理','创建、编辑、检查和转换 Word、Excel、PowerPoint 与 PDF 文件。','先确认输入文件和交付格式，再按文档、表格或演示文稿选择处理方法。修改后检查内容是否完整，按需预览或导出。'],
+  'office-docx':['Word 文档编辑','阅读、新建、修改和检查 Word 文档（.docx）。','先查看原文的标题层级、段落、表格和样式。编辑时沿用现有格式，交付前核对分页、表格和图片位置。'],
+  'office-xlsx':['Excel 表格处理','读取和编辑工作簿，分析数据，检查公式与计算结果。','先核对工作表、列名、数据类型和单位。保留公式与引用关系，修改后重新计算，检查错误值与合计。'],
+  'office-pptx':['PowerPoint 演示文稿','创建、阅读、编辑和检查演示文稿（.pptx）。','先梳理每页要表达的结论，查看母版与现有布局。生成后逐页预览，检查文字溢出、图表标注和遮挡。'],
+  'office-export-pdf':['导出 PDF','将办公文档转换为可分享的 PDF 文件。','使用 LibreOffice 转换指定文件，保留源文件。核对输出页数、字体、分页和图表后再交付。'],
+  'office-render':['文档渲染与版式检查','把文档页面或幻灯片转成图片，检查实际显示效果。','使用 LibreOffice 渲染需要检查的页面。查看实际预览，检查文字、图片与页边距，修正后重新渲染。'],
+  'office-recalculate':['表格公式重算','刷新工作簿中的公式结果，验证计算值。','使用 LibreOffice 重新计算并保存公式缓存。检查关键单元格与错误值，确认公式和引用仍然有效。'],
+  'agent-experience':['智能体工具设计','设计和检查模型看到的工具名称、参数及使用说明。','明确工具的适用条件、输入输出和失败处理，核对参数定义与提示中的示例。'],
+  'cordis-composition-reference':['Cordis 配置参考','查阅组件组合、加载顺序和 YAML 补丁语法。','核对配置路径及组件标识，按加载器约定读取和修改组合文件。'],
+  'cordis-plugin-development':['Cordis 插件开发','开发、配置和调试插件、功能模块及页面。','确认插件职责和依赖关系，按所属模块实现功能并验证加载、运行和卸载。'],
+  'editing-cordis-compositions':['Cordis 组件编排','创建和修改智能体预设及组件组合。','区分宿主与会话作用域，调整配置和依赖顺序，检查修改后的预设能否正常加载。'],
+  'diagnose-windows-sandbox-acl':['Windows 沙箱权限诊断','排查沙箱中文件访问权限异常。','核对路径、用户身份和访问控制列表，定位导致拒绝访问的规则。'],
+  'preview-tour':['预览导览','通过预览检查页面和交互流程。','依次查看关键界面，核对操作前后的状态变化。'],
+}
+export const toolGuides:Readonly<Record<string,string>> = {
+  read:'读取指定文件的内容，可按范围查看。',read_image:'查看本地图片的内容。',write:'创建文件或覆盖指定文件的内容。',edit:'在现有文件中查找并替换指定文本。',apply_patch:'通过补丁新增、修改或删除文件。',glob:'按文件名或路径模式查找文件。',grep:'按关键词或正则表达式搜索文件内容。',str_replace_editor:'查看文件，按指定文本替换或插入内容。',
+  run_code:'运行一段代码，按需组合调用可用工具并返回执行结果。',
+  bash:'在本地命令行执行 Shell 命令并返回输出。',pwsh:'在 PowerShell 中执行命令并返回结果。',load_workspace_dependencies:'加载工作区提供的运行环境与依赖，供文档处理等任务使用。',
+  present:'向用户展示生成的文件或成果。',ask_user_question:'工作中遇到需要用户决定的问题时，请用户补充信息或选择方案。',todo_write:'创建或更新任务清单及各步骤的完成状态。',
+  web_search:'在互联网上搜索关键词，返回相关网页和摘要。',web_fetch:'读取指定网址的页面内容，供整理和核对信息。',skill:'读取指定技能的操作说明和参考资料。',lsp:'借助语言服务查询代码定义、引用和诊断信息。',
+  job_list:'列出后台任务及运行状态。',job_output:'读取指定后台任务的执行输出。',job_kill:'停止指定的后台任务。',
+  terminal_list:'列出已打开的终端会话。',terminal_open:'启动一个交互式终端会话。',terminal_send:'向指定终端发送命令或输入。',terminal_read:'读取终端中最近的输出。',terminal_signal:'向终端中的进程发送控制信号。',terminal_close:'关闭指定终端会话。',
+  schedule:'创建或管理定时任务。',schedule_create:'创建一次性或周期执行的定时任务。',schedule_list:'列出已有定时任务和执行状态。',schedule_edit:'修改定时任务的内容、时间或启用状态。',schedule_view:'查看指定定时任务的配置与执行信息。',
+  session_search:'根据关键词查找历史对话。',session_event_read:'读取会话中指定的历史事件。',session_event_search:'搜索会话记录中的事件和消息。',session_event_trace:'追溯会话事件的上下游关系。',session_trace:'追溯会话执行过程和相关记录。',
+  subagent:'分配一项独立任务给子助手。',spawn_agent:'启动子助手处理指定任务。',list_subagent_models:'查看子助手可用的模型和运行选项。',list_agents:'列出参与协作的子助手及状态。',interrupt_agent:'中断指定子助手的当前任务。',send_message:'向协作中的助手发送消息。',wait_agent:'等待子助手返回进度或结果。',wait:'等待正在执行的操作返回结果。',
+  team_task_create:'新建团队任务并记录分工。',team_task_get:'查看一项团队任务的详情。',team_task_list:'列出团队任务及进度。',team_task_update:'更新团队任务的状态或负责人。',
+  create_goal:'创建一个目标并记录完成条件。',get_goal:'查看当前目标及其进度。',update_goal:'更新目标或完成状态。',working_directory:'查看或切换工作使用的目录。',create_worktree:'为独立修改创建 Git 工作树。',workflow:'运行已定义的工作流程。',ralph:'按指定条件循环执行任务并检查是否完成。',
+  cordis_inspect_list:'列出可检查的 Cordis 服务和组件。',cordis_inspect_query:'查询指定 Cordis 组件的运行信息。',
+  athena_work_start:'登记一项新工作并开始处理。',athena_work_plan:'为当前工作提交或更新执行计划。',athena_step_update:'更新计划中某一步的进度。',athena_work_report:'报告工作成果、待确认事项或阻塞原因。',athena_artifact_register:'将生成的文件登记为工作成果，保留版本和来源。',athena_send_to_main:'把旁聊中的摘要或成果发到主聊天。',
+  athena_memory_suggest:'根据用户的长期需求，保存值得记住的信息。',athena_memory_remember_explicit:'保存用户明确要求记住的信息。',athena_conversation_work:'查看或调整本次对话关联的工作。',athena_conversation_create_goal:'根据对话创建长期目标。',athena_conversation_create_task:'根据对话创建一项工作。',athena_goal_suggestions:'根据长期目标整理可执行的工作建议。',athena_schedule:'管理 Athena 的定时任务与提醒。',
+}

@@ -9,7 +9,7 @@ type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'readDocumentMore' | '
 /** Read file metadata and begin reading its exact current version. */
 export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string): Promise<void> {
   const readerRequestId = ++ctx.readerRequestId
-  const result = await ctx.remote.libraryFileGet({ fileId })
+  const result = await ctx.remote.libraryFileGet({ fileId, opened: true })
   if (readerRequestId !== ctx.readerRequestId) return
   if (!result.ok) return ctx.fail('read', result.error.code)
   const selectedVersionId = versionId ?? result.value.file.currentVersionId
