@@ -11,6 +11,8 @@ export type LabConfig = Record<typeof required[number],boolean> & {personalize?:
 const daily:Readonly<Record<Flag,boolean>>=Object.freeze({
   guide:true, continuity:true, parse:false, audit:false, compare:false, personalize:false,
 })
+// Input hashes from the old pre-execution decision flow are not comparable to loop decisions.
+const comparisonVersion='agent-loop-v3'
 const patterns = { A:'0000', B:'1000', C:'1100', D:'1110', E:'1101' } as const
 export function groupOf(settings:LabConfig) {
   const bits=modes.map(k=>Number(settings[k])).join('')
@@ -91,10 +93,10 @@ export class TranslationLab {
     const compare=first || !!pinned
     const config:LabConfig=compare ? selected : daily
     const style=pinned ? pinned.style??'balanced'
-      : compare && (!config.personalize || (!config.guide && !config.parse)) ? 'balanced' : this.preferences.read().effective
+      : compare && (!config.personalize || !config.guide) ? 'balanced' : this.preferences.read().effective
     const actual:LabConfig={...config,compare,style,...(first?{count:refs.length,isolation:2 as const}:{})}
     if (first) {
-      const digest=createHash('sha256').update(JSON.stringify(['isolated-v2',text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')
+      const digest=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')
       this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,digest)
     }
     this.db.prepare('INSERT INTO tr_run(session,request,config) VALUES(?,?,?)').run(session,request,JSON.stringify(actual))
@@ -109,7 +111,7 @@ export class TranslationLab {
     if(config?.isolation!==2)return
     if(refs.length!==config.count || (refs.length>0 && !material.trim()))
       throw new Error('本次对照未完整读取所选材料，请重新选择资料。')
-    const hash=createHash('sha256').update(JSON.stringify(['isolated-v2',text,refs,material,route])).digest('hex')
+    const hash=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs,material,route])).digest('hex')
     this.db.prepare('UPDATE tr_experiment SET input_digest=? WHERE session=? AND first_request=?').run(hash,session,request)
   }
 

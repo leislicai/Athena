@@ -225,7 +225,7 @@ export class AthenaAppApi extends TypertRemoteService {
    * the `agents` → `agentPresets` dependency has no path back to Athena.
    */
   static inject = [
-    'typert', 'systemPrompt', 'userQuestions', 'storageDomain', 'sessionController', 'sessionPersistence', 'sessions', 'tools', 'athenaMemory',
+    'typert', 'systemPrompt', 'storageDomain', 'sessionController', 'sessionPersistence', 'sessions', 'tools', 'athenaMemory',
     'llm', 'workingDirectory', 'skills', 'agentPresets', 'agents', 'credentials', 'settings', 'mcpManager', 'pluginManager',
   ]
 

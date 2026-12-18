@@ -13,6 +13,7 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly planId?: string | undefined
       readonly planVersion?: number | undefined
       readonly summaryReceipt?: { readonly confirmed: string; readonly unknown: string; readonly omitted: string }
+      /** Legacy transcripts only. New turns never publish a pre-execution decision. */
       readonly labPlan?: { readonly action:'direct'|'assume'|'ask'; readonly detail?:string }
       readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
       readonly labReview?: { readonly outcome: string; readonly detail?: string }
@@ -46,7 +47,6 @@ export function workMessage(source: Omit<AthenaWorkSource, 'kind' | 'sections'> 
       ...(planId === undefined ? {} : { planId }),
       ...(planVersion === undefined ? {} : { planVersion }),
       ...(source.summaryReceipt ? { summaryReceipt: source.summaryReceipt } : {}),
-      ...(source.labPlan ? {labPlan:source.labPlan} : {}),
       ...(source.labReader ? {labReader:source.labReader} : {}),
       ...(source.labReview ? {labReview:source.labReview} : {}),
       ...(source.reviewDraft ? { reviewDraft: true } : {}),

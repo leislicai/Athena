@@ -23,7 +23,6 @@ import { isScheduledRun } from './schedule-delivery.ts'
 import { workBrief } from '../../../../service/translation/collaboration.ts'
 import { describeRequirements } from '../../../../service/translation/dialogue.ts'
 import { summaryLabels } from '../../../../service/translation/expression.ts'
-import type { Clarification } from '../translation/interpret.ts'
 import { humanText, TranslationRuntime } from '../translation/runtime.ts'
 import { includeDeliveredSummaries, mainSummaryPrompt } from './main-summary.ts'
 import { isWorkSource, workMessage, type AthenaWorkSource } from './message.ts'
@@ -571,30 +570,11 @@ export class WorkRuntime {
     const libraryDecision = this.libraryRuntime === undefined ? workDecision
       : await this.libraryRuntime.augmentContext(binding, workDecision)
     const translated = human && !payload.signal.aborted
-      ? await this.translations.prepare(binding,libraryDecision,this.ctx.llm,payload.modelSelection,payload.signal,
-          payload.agent, choice=>this.askForDirection(payload.agent,payload.signal,choice))
+      ? await this.translations.prepare(binding,libraryDecision,this.ctx.llm,payload.modelSelection,payload.signal,payload.agent)
       : libraryDecision
     if (isolated || this.contextRuntime === undefined) return translated
     return this.contextRuntime.augmentContext(binding, translated,
       { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
-  }
-
-  private async askForDirection(agent:Agent,signal:AbortSignal,{question,options}:Clarification) {
-    const id='clarify'
-    // The host injects the native service. Keep the dependency at the DSH boundary.
-    const service=(this.ctx as unknown as {userQuestions:{
-      ask(input:{agent:Agent;signal:AbortSignal;questions:(Clarification & {id:string;multiSelect:false})[]}):
-        Promise<{answers:readonly {id:string;selected:readonly string[];custom?:string}[]}>
-    }}).userQuestions
-    const {answers}=await service.ask({agent,signal,
-      questions:[{id,question,options,multiSelect:false}]})
-    const response=answers[0]
-    if(answers.length===1 && response?.id===id){
-      if(!response.selected.length && response.custom?.trim())return response.custom.trim()
-      const selected=response.selected[0]
-      if(selected && response.selected.length===1 && !response.custom && options.some(o=>o.label===selected))return selected
-    }
-    throw new Error('没有收到有效选择，本次未继续执行。')
   }
 
   private async routeWorkingDirectory(agent: Agent, binding: BindingRow, task: TaskRow | undefined, signal: AbortSignal): Promise<void> {

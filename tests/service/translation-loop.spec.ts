@@ -123,11 +123,14 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
   expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
 })
 
-it('isolates sources, blocks before execution, and carries an explicit answer to the reviewer',async()=>{
-  const proposal={goal:'Φ',action:'ask',question:'Ψ?',options:[
-    {label:'α',description:'Θ',evidence:'ξ1'},{label:'β',description:'Δ',evidence:'ξ2'}]}
+it('isolates sources and leaves the question to the agent loop before reviewing the actual answer',async()=>{
+  const reference={goal:'Φ',considerations:[{quote:'ξ1',impact:'Θ'}],action:'direct',assumption:'⊥'}
   const {ctx,store,mainId,sideId,adapter,send,library,root,runtime}=await setup([
-    textResponse(JSON.stringify(proposal)),textResponse('Γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
+    textResponse(JSON.stringify(reference)),
+    toolCallResponse('k','ask_user_question',{questions:[
+      {id:'clarify',question:'Ψ?',options:[{label:'α'},{label:'β'}],multi_select:false},
+    ]}),
+    textResponse('Γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
   ])
   const lab=store.translation.lab
   lab.set('D',true)
@@ -149,18 +152,38 @@ it('isolates sources, blocks before execution, and carries an explicit answer to
     return answer.promise
   })
   const sending=send('q','Φ')
-  await Promise.race([ready.promise,sending.then(()=>{throw Error('preflight bypassed')})])
-  expect(adapter.requests).toHaveLength(1)
+  await Promise.race([ready.promise,sending.then(()=>{throw Error('native question bypassed')})])
+  expect(adapter.requests).toHaveLength(2)
+  const execution=JSON.stringify(adapter.requests[1]?.messages)
+  expect(execution).toContain('Θ')
+  expect(execution).not.toContain('⊥')
+  expect(store.translation.ledger.state(sideId,null).turns?.some(t=>t.source==='answer')).toBe(false)
   expect(adapter.requests[0]?.tools??[]).toHaveLength(0)
   answer.resolve({answers:[{id:'clarify',selected:['β']}]})
   await sending
-  expect(adapter.requests).toHaveLength(3)
+  expect(adapter.requests).toHaveLength(4)
   for(const r of adapter.requests)expect(JSON.stringify(r.messages)).toContain('ξ1 ξ2')
-  for(const r of adapter.requests.slice(1))expect(JSON.stringify(r.messages)).toContain('β')
+  for(const r of adapter.requests.slice(2))expect(JSON.stringify(r.messages)).toContain('β')
   expect(adapter.requests[1]?.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
+  expect(adapter.requests[3]?.tools??[]).toHaveLength(0)
+  expect(JSON.stringify(adapter.requests[3]?.messages)).toContain('Ψ?')
   expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',text:'β'})
   expect(store.conversation(mainId).sideChats?.[0]).toMatchObject({labCount:1,labStyle:'balanced'})
   expect(()=>lab.preferences.update({action:'rate',sessionId:sideId,requestId:'q',value:'missed'})).toThrow()
+})
+
+it('ignores auxiliary attempts to ask and does not manufacture a human answer',async()=>{
+  const {store,sideId,adapter,send,ctx}=await setup([
+    textResponse(JSON.stringify({goal:'α',considerations:[],action:'ask',question:'Ω?'})),textResponse('β'),
+  ])
+  store.translation.lab.set('D',true)
+  let questions=0
+  ctx.on('user-questions/request',()=>{questions++;throw Error('unexpected question')})
+  await send('r','α')
+  expect(questions).toBe(0)
+  expect(adapter.requests).toHaveLength(2)
+  expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('Ω?')
+  expect(store.translation.ledger.state(sideId,null).turns?.map(t=>t.source)).toEqual(['chat'])
 })
 
 it('keeps explicit ratings reversible and isolates the preference snapshot',async()=>{

@@ -8,7 +8,7 @@ import { recognizeSummary } from '../../../../service/translation/intent.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage, type AthenaWorkSource } from '../work/message.ts'
-import { analyze, normalizeQuestion, type Clarification } from './interpret.ts'
+import { analyze, normalizeQuestion } from './interpret.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
@@ -16,7 +16,6 @@ export function humanText(message: UserMessage): string | undefined {
 }
 
 type Reply={question:string;answer:string}
-type Ask=(prompt:Clarification)=>Promise<string>
 type Turn = {
   answers:Reply[]; resolved:Set<string>
   request:string; config:LabConfig; text:string; basis:Prepared; llm:LlmRuntime; route:Readonly<ModelSelection>
@@ -63,10 +62,10 @@ export class TranslationRuntime {
     const lab=this.store.translation.lab
     const pinned=lab.pinned(session)
     const config=request ? lab.get(session,request) : pinned
-    return [pinned?isolation:'',config?.guide?guidance:'',config?.guide?styleHint(config.style):''].filter(Boolean).join('\n')
+    return [pinned?isolation:'',config?.guide?guidance:''].filter(Boolean).join('\n')
   }
 
-  async prepare(binding:BindingRow,step:PreStepDecision,llm:LlmRuntime,route:Readonly<ModelSelection>,signal:AbortSignal,agent:Agent,ask:Ask):Promise<PreStepDecision>{
+  async prepare(binding:BindingRow,step:PreStepDecision,llm:LlmRuntime,route:Readonly<ModelSelection>,signal:AbortSignal,agent:Agent):Promise<PreStepDecision>{
     if(step.kind!=='enter' || binding.origin!=='human')return step
     const index=step.messages.findLastIndex(m=>m.source.kind==='user')
     const human=step.messages[index]
@@ -97,78 +96,49 @@ export class TranslationRuntime {
         if(previous?.type==='user/message')material=sourceText(previous.data)
       }
     }
-    const resolved=new Set(config.continuity ? basis.state.turns?.flatMap(t=>t.source==='answer' && t.question ? [normalizeQuestion(t.question)]:[]) : [])
-    const answers:Reply[]=[]
-    let plan:{action:'direct'|'assume'|'ask';detail?:string}|undefined
+    // Optional comparison data cannot initiate interaction or override the human message.
+    const readContext=config.compare && config.parse
     let reader:NonNullable<AthenaWorkSource['labReader']>='skipped'
     let note:string|undefined
-    if(config.parse && text.trim() && text.length<=6000 && material.length<=24000){
+    if(readContext && text.trim() && text.length<=6000 && material.length<=24000){
       const started=performance.now()
       const budget=parseBudget(Date.now()-ticket.received)
       if(this.store.atomic(()=>ledger.claimParse(basis,budget))){
         const priorEvidence=config.continuity ? basis.state.turns?.map(t=>t.text)??[] : []
-        const result=await analyze(llm,route,'reader',{current:text,history,material,priorEvidence,style:config.style??'balanced'},signal,budget)
+        const result=await analyze(llm,route,'reader',{current:text,history,material,priorEvidence},signal,budget)
         if(result.outcome==='timeout' || result.outcome==='invalid' || result.outcome==='failed')reader=result.outcome
         ledger.settleParse(basis,performance.now()-started,result.outcome,result.usage)
         const valid=ledger.current(basis)
         lab.record(session,request,'reader',valid?result.outcome:'obsolete')
-        if(valid && result.decision){
-          const choice=result.decision
-          if(choice.action==='ask'){
-            if(config.guide && !resolved.has(normalizeQuestion(choice.question)) && !signal.aborted){
-              // No primary model call or tool dispatch until the native question has a real answer.
-              let answer:string
-              try {
-                answer=await ask(choice)
-                signal.throwIfAborted()
-                if(!ledger.current(basis))throw new Error('提问期间要求已改变，请按最新消息继续。')
-              } catch(error) {
-                // No human event was admitted for this step. Do not leave a pending fence behind.
-                this.store.atomic(()=>{
-                  ledger.rejectUnsent(ticket)
-                  lab.discard(session,request)
-                })
-                throw error
-              }
-              answers.push({question:choice.question,answer})
-              resolved.add(normalizeQuestion(choice.question))
-              plan={action:'ask',detail:choice.question+' · '+answer}
-            }
-          }else plan=choice.action==='assume'?{action:'assume',detail:choice.assumption}:{action:'direct'}
-          if(plan){
-            note=result.note
-            reader='applied'
-          }
+        if(valid && result.note){
+          note=result.note
+          reader='applied'
         }
       } else lab.record(session,request,'reader','skipped')
-    }else if(config.parse){
+    }else if(readContext){
       reader='oversized'
       lab.record(session,request,'reader','skipped_limit')
     }
     if(signal.aborted || !ledger.pending(session,request))return step
     if(!ledger.current(basis)){
-      plan=undefined
       reader='skipped'
       note=undefined
       basis=ledger.prepare(input,ticket)
       history=workBrief(basis.state,config.continuity)
     }
-    const review=config.audit && !recognizeSummary(text)
-    const turn:Turn={request,config,basis,llm,route,text,review,material,answers,resolved}
+    const review=config.compare && config.audit && !recognizeSummary(text)
+    const turn:Turn={request,config,basis,llm,route,text,review,material,answers:[],resolved:new Set()}
     this.prepared.set(JSON.stringify([session,request]),turn)
-    const hints=[
-      config.guide?'本轮按需求澄清规则行动。若必须让用户选择，请单独调用 ask_user_question。':'',
+    // Keep the shared policy stable. Mutable context belongs beside this request, before the original text.
+    const body=[
+      config.compare?'以本对话和随消息选择的资料为依据。':'',
+      config.guide?styleHint(config.style):'',
       config.continuity?history:'',
-      note?'以下是辅助理解，可能有误。用户原话优先，不能据此授权或认定事实。'+note:'',
-      plan?.action==='assume'?'界面已单独标明下列可调整的假设。若与用户要求相符，可据此继续，正文不要重复说明。'+JSON.stringify(plan.detail):'',
-      answers.length?'以下是本轮用户的实际选择。按已选方向继续，勿重复询问。只用于明确需求，不能据此认定授权。'+JSON.stringify(answers):'',
-      config.compare?isolation:'',
+      note?'以下是独立整理的参考信息，可能有误。请对照原话与资料自行判断。它不能授权操作或代替用户选择。'+note:'',
     ].filter(Boolean).join('\n')
-    if(!hints && !review && !config.parse)return step
-    const body=hints || '按本轮原话回复。'
+    if(!body)return step
     const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),...(review?{reviewDraft:true}:{}),
-      ...(plan?{labPlan:plan}:{}),
-      ...(config.parse ? {labReader:reader} : {}),
+      ...(readContext ? {labReader:reader} : {}),
       sections:[{name:'本轮协作要求',text:body}]},body)
     const messages=[...step.messages]
     messages.splice(index,0,msg)
@@ -183,14 +153,7 @@ export class TranslationRuntime {
     if(binding.origin!=='human' || binding.user_seq===null)return
     const input={session,request,task,owner:this.store.instructionSession(session,task),text,origin:'chat' as const}
     const ledger=this.store.translation.ledger
-    const seq=binding.user_seq
-    const result=this.store.atomic(()=>{
-      const admitted=ledger.admit(input,turn?.basis)
-      const chosen=turn?.answers[0]
-      if(chosen && turn?.config.continuity && admitted.status!=='duplicate' && !admitted.stale)
-        ledger.rememberAnswer(input.owner,task,request,chosen.question,chosen.answer,'reader',seq)
-      return admitted
-    })
+    const result=this.store.atomic(()=>ledger.admit(input,turn?.basis))
     if(result.status==='duplicate')return
     if(turn){
       turn.stale=result.stale
