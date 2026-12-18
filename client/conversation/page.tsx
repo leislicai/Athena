@@ -1,3 +1,4 @@
+import { usePendingQuestion } from './question-panel.tsx'
 import { ComparisonNote } from './consultation.tsx'
 import { SummaryPreview } from './summary-preview.tsx'
 import { PlanEditor } from './plan-editor.tsx'
@@ -51,6 +52,7 @@ export function ConversationPage({
     setPickerLinks, setPickerLinksCursor, setPickerSelection, draftFiles, library, setPickerOpen,
     work, goals, setDraftFiles, pickerRelationId, pickerLinksCursor
   })
+  const question = usePendingQuestion(state.sessionId)
   const comparison=workState.sideChats?.find(chat=>chat.sessionId===state.sessionId)
   return (
     <section data-chat-page="" className={css.page} data-empty={!hasTranscript && !failed}>
@@ -90,7 +92,7 @@ export function ConversationPage({
             {tail !== undefined ? <article className={css.assistantMessage} data-streaming="true" aria-busy="true">
               <span className={css.role}>{t('role.assistant')}</span>
               <ReplyContent t={t} text={tail.text} streaming />
-            </article> : showWorking && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
+            </article> : showWorking && !question && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
               pending={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pending}
               pendingFile={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pendingFile}
               title={currentWork === undefined ? undefined : cards.tasks.get(currentWork.taskId)?.title} /> : null}
