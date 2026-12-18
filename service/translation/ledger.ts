@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Collaboration, IntentChange, IntentFrame, WorkInput } from '../../contracts/translation.ts'
 import { advanceIntent } from './dialogue.ts'
-import { acceptOutput, holds, outputBasis, rememberTurn, advanceWork, fingerprint, importFrame, protection, BLOCK_SEND, BLOCK_WRITE, BLOCK_FILES } from './collaboration.ts'
+import { acceptOutput, holds, outputBasis, fingerprint, importFrame, protection, BLOCK_SEND, BLOCK_WRITE, BLOCK_FILES } from './collaboration.ts'
 
 type Ticket = {
   seq: number; work: string; view: number; received: number; status: string; digest: string
@@ -14,7 +14,6 @@ export type Prepared = {
   owner: string; task: string | null; phase: 'primary' | 'supplement'
 }
 type Projection = {
-  lab: import('./lab.ts').TranslationLab
   intent(owner: string,task: string | null): IntentFrame | undefined
   rememberIntent(owner: string,task: string | null,request: string,frame: IntentFrame): void
 }
@@ -31,7 +30,10 @@ export class WorkLedger {
   private at(work: string, revision: number): Collaboration {
     const row = this.db.prepare('SELECT snapshot FROM tr_revision WHERE work=? AND revision=?').get(work,revision)
     if (!row) throw new Error('当前工作缺少对应的要求记录，暂不能继续修改。')
-    return JSON.parse(String(row.snapshot)) as Collaboration
+    // Before v5, work snapshots duplicated chat and question history. Ignore it on read and on every future save.
+    const state=JSON.parse(String(row.snapshot)) as Collaboration & {turns?:unknown}
+    delete state.turns
+    return state
   }
   state(owner: string,task: string | null) {
     const w=this.find(owner,task)
@@ -111,36 +113,23 @@ export class WorkLedger {
       return 'basis_changed'
   }
   current(p: Prepared) { return !this.expired(p) }
-  rememberAnswer(owner:string,task:string|null,request:string,question:string,text:string,callId:string,seq:number) {
-    const work=this.find(owner,task)
-    if(!work || !this.db.prepare("SELECT 1 FROM tr_input WHERE work=? AND request=? AND status IN ('applied','unchanged','needs_resolution')").get(work.id,request))return
-    const state=this.at(work.id,work.head)
-    const token=request+'/'+callId
-    if (state.turns?.some(t=>t.request===token))return
-    rememberTurn(state,{request:token,source:'answer',question:question.slice(0,500),text,seq})
-    const revision=this.save(work,state,'answer/'+token)
-    // A task started immediately after the answer must inherit this same request.
-    // Leave a superseded request on its old revision.
-    this.db.prepare("UPDATE tr_input SET revision=? WHERE work=? AND request=? AND origin='chat' AND revision=?")
-      .run(revision,work.id,request,work.head)
-  }
   admit(input: WorkInput, prepared?: Prepared) {
     const ticket=this.receive(input)
     if (ticket.status!=='queued') return {status:'duplicate' as const}
     const fresh=this.prepare(input,ticket)
     const stale=!!prepared && (prepared.ticket.seq!==ticket.seq || !this.current(prepared))
-    const keep=input.origin!=='chat' || this.legacy.lab.get(input.session,input.request).continuity
-    const state=advanceWork(fresh.state,input,ticket.seq,keep)
+    // A new input cannot answer a form left behind by an older build.
+    const {question,skipQuestions,...state}=fresh.state
     const previous=this.legacy.intent(input.owner,input.task)
     const intent: IntentChange | undefined=advanceIntent(input,previous)
-    const applied={state,intent}
     const changed=intent && !intent.transient && intent.frame.revision!==(previous?.revision ?? 0)
     if (changed) this.legacy.rememberIntent(input.owner,input.task,input.request,intent.frame)
-    const update=changed || fingerprint(fresh.state)!==fingerprint(applied.state)
-    const revision=update ? this.save(this.find(input.owner,input.task)!,applied.state,'input/'+String(ticket.seq)) : fresh.head
-    const status: "needs_resolution"|"applied"|"unchanged"=applied.state.pending.length ? 'needs_resolution' : update ? 'applied' : 'unchanged'
+    // Explicit task/review edits must invalidate an in-flight import. The original text lives in task_requirements.
+    const update=changed || input.origin!=='chat' || question!==undefined || skipQuestions!==undefined
+    const revision=update ? this.save(this.find(input.owner,input.task)!,state,'input/'+String(ticket.seq)) : fresh.head
+    const status=state.pending.length ? 'needs_resolution' : update ? 'applied' : 'unchanged'
     this.db.prepare("UPDATE tr_input SET status=?,revision=? WHERE seq=? AND status='queued'").run(status,revision,ticket.seq)
-    return {status,revision,stale,...applied} as const
+    return {status,revision,stale,state,intent} as const
   }
 
   basis(owner:string,task:string|null) {

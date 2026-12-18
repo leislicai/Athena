@@ -105,7 +105,7 @@ it('round-trips one blocking question through the native loop and keeps chat set
   expect(adapter.requests).toHaveLength(2)
   expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))).toContain(guidance.split('\n')[0]!)
   expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('Ω')
-  expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',question:'Φ?',text:'Ω'})
+  expect(store.translation.ledger.state(sideId,null)).not.toHaveProperty('turns')
   const chat=store.conversation(mainId).sideChats?.[0]
   expect(chat).toMatchObject({labGroup:'smart'})
   store.addSideSession(mainId,'b','b')
@@ -116,20 +116,22 @@ it('round-trips one blocking question through the native loop and keeps chat set
   expect(peer).toMatchObject({labGroup:'native',labInput:chat?.labInput})
   expect(lab.get(sideId).guide).toBe(true)
   store.translation.attachTask(sideId,'t','r')
-  expect(store.translation.ledger.state(sideId,'t').turns?.at(-1)?.text).toBe('Ω')
+  expect(store.translation.ledger.sources(sideId,'t','r')).toMatchObject([{source:sideId,request:'r'}])
+  expect(store.translation.currentInstructions(sideId,'t')).toEqual([])
 })
 
 it('keeps ordinary chat on the everyday policy when another pane starts or stops comparing',async()=>{
   const {store,adapter,send,db,sideId,mainId}=await setup([textResponse('α'),textResponse('β'),textResponse('γ')])
   const lab=store.translation.lab
-  await send('x','X')
+  await send('x','first-only-ξ')
   lab.preferences.update({action:'set',mode:'fewer'})
   lab.set('compare',true)
   await send('y','Y')
   const second=adapter.requests[1]!.messages
+  expect(second.filter(m=>m.role==='user' && JSON.stringify(m).includes('first-only-ξ'))).toHaveLength(1)
   expect(JSON.stringify(second.find(m=>m.role==='system'))).not.toContain(styleHint('fewer'))
   expect(JSON.stringify(second.filter(m=>m.role==='user'))).toContain(styleHint('fewer'))
-  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,continuity:true,personalize:true,audit:false})
+  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,personalize:true,audit:false})
   lab.set('native',true,'comparison')
   await send('z','Z')
   expect(adapter.requests).toHaveLength(3)
@@ -139,7 +141,7 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
     .toEqual(Array.from({length:3},()=>({reader:null,reviewer:null})))
   lab.set('compare',false)
   store.addSideSession(mainId,'new','new')
-  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,continuity:true,personalize:true,audit:false})
+  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,personalize:true,audit:false})
 })
 
 it('isolates sources and leaves the decision to the loop without any auxiliary call',async()=>{
@@ -172,7 +174,6 @@ it('isolates sources and leaves the decision to the loop without any auxiliary c
   const sending=send('q','Φ')
   await Promise.race([ready.promise,sending.then(()=>{throw Error('native question bypassed')})])
   expect(adapter.requests).toHaveLength(1)
-  expect(store.translation.ledger.state(sideId,null).turns?.some(t=>t.source==='answer')).toBe(false)
   answer.resolve({answers:[{id:'clarify',selected:['β']}]})
   await sending
   expect(adapter.requests).toHaveLength(2)
@@ -181,7 +182,7 @@ it('isolates sources and leaves the decision to the loop without any auxiliary c
     expect(r.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
   }
   expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('β')
-  expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',text:'β'})
+  expect(store.translation.ledger.state(sideId,null)).not.toHaveProperty('turns')
   expect(store.conversation(mainId).sideChats?.[0]).toMatchObject({labCount:1,labStyle:'balanced'})
   expect(()=>lab.preferences.update({action:'rate',sessionId:sideId,requestId:'q',value:'missed'})).toThrow()
 })
@@ -192,7 +193,7 @@ it('native omits added guidance and stored turns, file checks never review ordin
   lab.set('native',true)
   await send('r','α')
   expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain(guidance.split('\n')[0]!)
-  expect(ledger.state(sideId,null).turns??[]).toHaveLength(0)
+  expect(ledger.state(sideId,null)).not.toHaveProperty('turns')
   lab.set('custom',true)
   lab.set('audit',true)
   await send('q','Ω')

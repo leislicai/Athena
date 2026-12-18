@@ -7,7 +7,7 @@ import { ReviewBook } from './review.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { DeliveryState, IntentFrame } from '../../contracts/translation.ts'
 
-/** Local record of instructions, optional bounded conversation excerpts, and receipts. */
+/** Local record of explicit instructions and receipts. */
 export class TranslationStore {
   private readonly db: DatabaseSync
   readonly lab: TranslationLab
@@ -35,12 +35,13 @@ export class TranslationStore {
     this.db.prepare('INSERT INTO tr_check_required VALUES (?,?) ON CONFLICT(execution) DO UPDATE SET basis=excluded.basis').run(execution,basis)
   }
 
-  checkCurrent(execution: string, currentBasis: () => string): boolean {
+  checkCurrent(execution: string, currentBasis: () => string, legacyBasis?: () => string | undefined): boolean {
     const row = this.db.prepare('SELECT result FROM athena_delivery_checks WHERE execution_id=?').get(execution)
     const required=this.db.prepare('SELECT basis FROM tr_check_required WHERE execution=?').get(execution)
     if (!row) return !required
     const check = JSON.parse(String(row.result))
-    return check.ok === true && (!required || required.basis===check.basis) && check.basis === currentBasis()
+    if (check.ok !== true || typeof check.basis !== 'string' || (required && required.basis !== check.basis)) return false
+    return check.basis === currentBasis() || check.basis === legacyBasis?.()
   }
 
   /** Carry restrictions only when the initiating chat was bound to this task. */

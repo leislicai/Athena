@@ -1150,23 +1150,39 @@ export class WorkStore {
 
   /** Capture only delivery-relevant facts. Asking about progress must not invalidate a correct draft. */
   deliveryBasis(sessionId: string, taskId: string): string {
+    const owner = this.instructionSession(sessionId, taskId)
+    return this.deliveryHash(owner, taskId, this.translation.ledger.state(owner,taskId))
+  }
+
+  deliveryCheckCurrent(execution: ExecutionRow, session = execution.session_id): boolean {
+    const task = execution.task_id
+    return this.translation.checkCurrent(execution.execution_id, () => this.deliveryBasis(session,task), () => {
+      // An older receipt may hash the original snapshot including excerpts. Match only the
+      // current head with today's requirements and files, never search past revisions.
+      const owner = this.instructionSession(session,task)
+      const row = this.db.prepare(`SELECT r.snapshot FROM tr_work w JOIN tr_revision r ON r.work=w.id AND r.revision=w.head
+        WHERE w.owner=? AND w.task=? AND json_type(r.snapshot,'$.turns')='array'`).get(owner,task)
+      return row ? this.deliveryHash(owner,task,JSON.parse(String(row.snapshot))) : undefined
+    })
+  }
+
+  private deliveryHash(owner: string, taskId: string, state: object): string {
     const task = this.task(taskId)
     const files = this.db.prepare('SELECT selection_revision FROM task_file_input_selections WHERE task_id=?').get(taskId)
-    const owner = this.instructionSession(sessionId, taskId)
     const frame = this.translation.intent(owner, taskId)
     return createHash('sha256').update(JSON.stringify({
       objective: task?.objective, plan: task?.plan_id, version: task?.plan_version, files,
       requirements: this.requirements(taskId).filter(row => row.status === 'open'),
       active: frame?.active ?? {},
       conditions: frame?.conditions,
-      collaboration: { ...this.translation.ledger.state(owner,taskId), asked: undefined, question: undefined, skipQuestions: undefined },
+      collaboration: { ...state, asked: undefined, question: undefined, skipQuestions: undefined },
     })).digest('hex')
   }
 
   approveResult(taskId: string, executionId: string): void {
     this.requirePendingResult(taskId, executionId)
     const execution = this.execution(executionId)!
-    if (!this.translation.checkCurrent(executionId, () => this.deliveryBasis(execution.session_id, taskId))) throw new Error('要求已变化，请重新核对后再验收。')
+    if (!this.deliveryCheckCurrent(execution)) throw new Error('要求已变化，请重新核对后再验收。')
     this.markResultAccepted(executionId, true)
     this.setExecution(executionId, { status: 'confirmed', ended_at: now() })
     this.updateTask(taskId, { status: 'confirmed' })

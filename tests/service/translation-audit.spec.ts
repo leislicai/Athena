@@ -7,6 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { LibraryStore } from '../../service/library/store.ts'
 import { slideManifest } from '../../service/library/slide-manifest.ts'
 import { WorkStore } from '../../service/work/store.ts'
+import { fingerprint } from '../../service/translation/collaboration.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { installWorkTools } from '../../adapters/dsh/host/work/tools.ts'
 import type { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
@@ -70,6 +71,42 @@ async function setup(explicitRequirements=true, audit=true) {
   }
   return { root, submit, register, textFile, checked:()=>store.translation.hasRequiredCheck(executionId), change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
 }
+
+it('uses formal requirements for file checks and ignores chat excerpts in old snapshots',async()=>{
+  const db=await openWorkDatabase(':memory:')
+  onTestFinished(()=>db.close())
+  const store=new WorkStore(db)
+  const task=store.createTask({title:'T',objective:'X',sessionId:'s',complex:false}).task_id
+  const {ledger}=store.translation
+  const basis=()=>store.deliveryBasis('s',task)
+  const initial=basis()
+  const chat={session:'s',owner:'s',task,origin:'chat' as const}
+  ledger.admit({...chat,request:'a',text:'α'})
+  expect(basis()).toBe(initial)
+  db.prepare("UPDATE tr_revision SET snapshot=json_set(snapshot,'$.turns',json(?))")
+    .run(JSON.stringify([{source:'answer',text:'β',request:'a/k',seq:1}]))
+  expect(ledger.state('s',task)).not.toHaveProperty('turns')
+  expect(store.translation.currentInstructions('s',task)).toEqual([])
+  expect(basis()).toBe(initial)
+  // Simulate the exact hash stored by an older client, without asking the new check to create it.
+  const execution=store.startExecution({taskId:task,sessionId:'s'})
+  const raw=JSON.parse(String(db.prepare('SELECT snapshot FROM tr_revision').get()?.snapshot))
+  const old=fingerprint({objective:'X',plan:null,version:null,requirements:[],active:{},collaboration:{...raw,asked:undefined}})
+  expect(old).not.toEqual(initial)
+  store.translation.requireCheck(execution.execution_id,old)
+  store.translation.noteCheck(execution.execution_id,true,'ok',old)
+  expect(store.deliveryCheckCurrent(execution)).toBe(true)
+  store.updateTask(task,{objective:'Y'})
+  expect(store.deliveryCheckCurrent(execution)).toBe(false)
+  store.updateTask(task,{objective:'X'})
+  const before=ledger.basis('s',task)
+  store.addRequirement(task,'γ','user')
+  expect(store.deliveryCheckCurrent(execution)).toBe(false)
+  expect(basis()).not.toBe(initial)
+  expect(ledger.basis('s',task)).not.toBe(before)
+  const latest=db.prepare('SELECT snapshot FROM tr_revision ORDER BY revision DESC LIMIT 1').get()
+  expect(JSON.parse(String(latest?.snapshot))).not.toHaveProperty('turns')
+})
 
 it('reads the ordered slide list, identifies hidden pages and rejects invalid input',async()=>{
   const { root, register, submit }=await setup()

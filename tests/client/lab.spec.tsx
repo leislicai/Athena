@@ -10,11 +10,11 @@ import { QuestionQueue } from '../../client/state/questions.ts'
 import { LabPage } from '../../client/settings/lab-page.tsx'
 
 const t=(key:AthenaKey)=>zh[key]
-const off = {mode:'custom' as const,compareMode:'native' as const,compare:false,personalize:false,audit:false,guide:false,continuity:false}
+const off = {mode:'custom' as const,compareMode:'native' as const,compare:false,personalize:false,audit:false,guide:false}
 const ok=(value:AthenaLabSettings)=>({ok:true as const,value})
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 
-it('writes the correct field for all four switches and reads the host again on return',async()=>{
+it('writes the correct field for all three switches and reads the host again on return',async()=>{
   let value = {...off,compare:true}
   const get=vi.fn(async()=>ok(value))
   const set=vi.fn(async({key,enabled}:AthenaLabUpdate)=>{
@@ -23,18 +23,18 @@ it('writes the correct field for all four switches and reads the host again on r
   })
   const store=new LabStore({get,set})
   const view=render(<LabPage t={t} store={store}/>)
-  await screen.findAllByRole('switch')
-  for(const key of ['personalize','audit','guide','continuity'] as const) {
+  expect(await screen.findAllByRole('switch')).toHaveLength(3)
+  for(const key of ['personalize','audit','guide'] as const) {
     const field=screen.getByRole('switch',{name:t(`lab.${key}`)})
     expect(field.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(field)
     await waitFor(()=>expect(field.getAttribute('aria-checked')).toBe('true'))
     expect(set).toHaveBeenLastCalledWith({key,enabled:true})
   }
-  expect(set).toHaveBeenCalledTimes(4)
+  expect(set).toHaveBeenCalledTimes(3)
   view.unmount()
   render(<LabPage store={new LabStore({get,set})} t={t}/>)
-  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(4)
+  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(3)
   expect(get).toHaveBeenCalledTimes(2)
 })
 
@@ -131,7 +131,7 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
     }
     disconnect(){}
   })
-  let value:AthenaLabSettings={...off,mode:'smart',guide:true,continuity:true,personalize:true}
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,personalize:true}
   const set=vi.fn(async({key,enabled,scope}:AthenaLabUpdate)=>{
     if(key==='native'||key==='smart'||key==='custom'){
       value=scope?{...value,compareMode:key}:{...value,mode:key}
@@ -143,8 +143,8 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
   expect(screen.getAllByRole('radio')).toHaveLength(3)
   for(const sw of screen.getAllByRole('switch'))expect(sw).toHaveProperty('disabled',true)
   const details=screen.getAllByRole('button',{name:/查看说明/})
-  expect(details).toHaveLength(4)
-  fireEvent.focus(details[3]!)
+  expect(details).toHaveLength(3)
+  fireEvent.focus(screen.getByRole('button',{name:t('lab.audit')+' · '+t('lab.help')}))
   expect((await screen.findByRole('tooltip')).textContent).toBe(t('lab.auditHint'))
   fireEvent.keyDown(document,{key:'Escape'})
   expect(screen.queryByRole('tooltip')).toBeNull()

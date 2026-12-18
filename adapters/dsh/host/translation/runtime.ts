@@ -2,7 +2,6 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import type { Prepared } from '../../../../service/translation/ledger.ts'
-import { workBrief } from '../../../../service/translation/collaboration.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
@@ -72,7 +71,6 @@ export class TranslationRuntime {
     const body=[
       config.compare?'以本对话和随消息选择的资料为依据。':'',
       config.guide && config.personalize ? styleHint(config.style) : '',
-      config.continuity ? workBrief(basis.state) : '',
     ].filter(Boolean).join('\n')
     if(!body)return step
     const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),
@@ -117,7 +115,7 @@ export class TranslationRuntime {
     }
   }
 
-  result(binding:BindingRow|undefined,data:unknown,seq:number) {
+  result(binding:BindingRow|undefined,data:unknown) {
     if(!binding)return
     const session=binding.session_id
     const turn=this.active.get(session)
@@ -128,12 +126,7 @@ export class TranslationRuntime {
        !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
     const text=submittedAnswer(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
     if(!text)return
-    const {question}=wait.choice
-    if(turn.config.continuity){
-      const owner=this.store.instructionSession(session,binding.task_id)
-      this.store.atomic(()=>this.store.translation.ledger.rememberAnswer(owner,binding.task_id,turn.request,question,text,wait.callId,seq))
-    }
-    turn.resolved.add(questionKey(question))
+    turn.resolved.add(questionKey(wait.choice.question))
     // Release only at the next model decision. Another tool in this batch did not see the answer.
     wait.resolved=true
   }

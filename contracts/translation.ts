@@ -97,9 +97,7 @@ export type WorkContext = {
   quote: string; source: string; seq: number; value?: string; subject?: string
   status?: 'missing' | 'reported'; replaces?: string
 }
-export type UserTurn = { request:string; source:'chat'|'detail'|'review'|'answer'; text:string; seq:number; question?:string }
 export type Collaboration = {
-  turns?: UserTurn[]
   context?: WorkContext[]
   goals: WorkGoal[]
   actions: WorkAction[]

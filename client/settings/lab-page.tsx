@@ -7,7 +7,7 @@ import ui from '../theme/page.module.css'
 import css from './lab-page.module.css'
 
 type Labels = { t: (key: AthenaKey) => string }
-const features = ['guide', 'continuity', 'personalize', 'audit'] as const
+const features = ['guide', 'personalize', 'audit'] as const
 const modes = ['smart', 'native', 'custom'] as const
 const sections = ['modes', 'comparison'] as const
 

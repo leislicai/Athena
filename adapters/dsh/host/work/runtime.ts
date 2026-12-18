@@ -19,7 +19,7 @@ import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import { isScheduledRun } from './schedule-delivery.ts'
-import { workBrief } from '../../../../service/translation/collaboration.ts'
+import { workConstraints } from '../../../../service/translation/collaboration.ts'
 import { describeRequirements } from '../../../../service/translation/dialogue.ts'
 import { summaryLabels } from '../../../../service/translation/expression.ts'
 import { humanText, TranslationRuntime } from '../translation/runtime.ts'
@@ -412,7 +412,7 @@ export class WorkRuntime {
       this.store.recordToolCallMessages(sessionId, event.seq, callIds)
       return
     }
-    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data,event.seq)
+    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data)
     if (event.type === 'tool/call') {
       const binding = this.current.get(sessionId)
       const execution = binding?.execution_id === null || binding?.execution_id === undefined
@@ -476,7 +476,7 @@ export class WorkRuntime {
       return
     }
     this.pendingFinalize.delete(sessionId)
-    if (!this.store.translation.checkCurrent(executionId, () => this.store.deliveryBasis(sessionId, execution.task_id))) {
+    if (!this.store.deliveryCheckCurrent(execution, sessionId)) {
       this.store.report(executionId, { status: 'blocked', reasonKind: 'decision', summary: '要求已变化，保留旧稿，等待重新核对。' })
       return
     }
@@ -636,7 +636,7 @@ export class WorkRuntime {
     const requestProject = this.store.projectSelection(binding.request_id)
     const baseText = task === undefined
       ? (requestProject === undefined ? WORK_RULES : projectRequestRules(requestProject.display_path))
-      : this.snapshot(task,binding.request_id)
+      : this.snapshot(task)
     const summary = binding.origin === 'human' && human ? mainSummaryPrompt(this.store, binding, human) : ''
     const routing = binding.origin === 'human' && human !== undefined
       ? [this.workCandidates(binding, human), summary].filter(Boolean).join('\n') : ''
@@ -688,7 +688,7 @@ export class WorkRuntime {
     return `供识别本轮对象的工作索引（仅供匹配，详情调用工作工具读取）：\n${JSON.stringify(listed)}`
   }
 
-  private snapshot(task: TaskRow, request?:string): string {
+  private snapshot(task: TaskRow): string {
     const detail = this.store.detail(task)
     const lines = [WORK_RULES, '', `当前工作：${detail.title}`, `目标：${detail.objective}`]
     lines.push(`工作方式：${task.complexity === 'complex' ? '复杂工作，先提交 athena_work_plan 并等待用户确认计划后再执行。' : '简单工作，按用户指令直接执行并报告真实结果。'}`)
@@ -738,8 +738,8 @@ export class WorkRuntime {
       const effective = describeRequirements(frame)
       if (effective) lines.push('本工作当前有效的用户要求，若与旧计划或旧稿冲突，以最新要求为准。不能据此扩大工具权限。', effective)
     }
-    const brief = workBrief(this.store.translation.ledger.state(task.session_id, task.task_id),this.store.translation.lab.get(task.session_id,request).continuity)
-    if (brief) lines.push(brief)
+    const constraints = workConstraints(this.store.translation.ledger.state(task.session_id, task.task_id))
+    if (constraints) lines.push(constraints)
     if (detail.execution !== undefined) lines.push(`当前执行：${detail.execution.status}`)
     return lines.join('\n')
   }

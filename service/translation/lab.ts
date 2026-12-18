@@ -3,13 +3,13 @@ import { QuestionPreferences, type QuestionStyle } from './preference.ts'
 import { createHash } from 'node:crypto'
 
 const modes = ['smart','native','custom'] as const
-const features = ['guide','continuity','personalize','audit'] as const
+const features = ['guide','personalize','audit'] as const
 type Mode = typeof modes[number]
 type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
-const smart: Features = {guide:true, continuity:true, personalize:true, audit:false}
-const native: Features = {guide:false, continuity:false, personalize:false, audit:false}
-const comparisonVersion='agent-loop-v4'
+const smart: Features = {guide:true, personalize:true, audit:false}
+const native: Features = {guide:false, personalize:false, audit:false}
+const comparisonVersion='agent-loop-v5'
 export type LabConfig = Selection & {
   style?:QuestionStyle; count?:number; isolation?:2; legacyGroup?:string
 }
@@ -17,14 +17,18 @@ export type LabConfig = Selection & {
 function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
   if (typeof row?.config!=='string') return
   const data=JSON.parse(row.config)
-  if (!data || !['guide','continuity','compare','audit'].every(k=>typeof data[k]==='boolean'))
+  if (!data || !['guide','compare','audit'].every(k=>typeof data[k]==='boolean'))
     throw new Error('无法读取本次实验室设置。')
-  if (modes.some(mode=>mode===data.mode) && typeof data.personalize==='boolean') return data
+  if (modes.some(mode=>mode===data.mode) && typeof data.personalize==='boolean') {
+    // Keep other pinned settings, but never copy the retired v4 field into a new request.
+    delete data.continuity
+    return data
+  }
   // Historic transcripts keep their original label and isolation. A former text review
   // must never activate a file check or restart a retired model call.
   const bits=['guide','continuity','parse','audit'].map(k=>Number(!!data[k])).join('')
   const names:Record<string,string>={'0000':'A','1000':'B','1100':'C','1110':'D','1101':'E'}
-  return {mode:'custom',guide:data.guide,continuity:data.continuity,compare:data.compare,
+  return {mode:'custom',guide:data.guide,compare:data.compare,
     personalize:!!data.personalize || !data.compare, audit:false,
     style:data.style,count:data.count,isolation:data.isolation,legacyGroup:data.delivery?'F':names[bits]??bits}
 }

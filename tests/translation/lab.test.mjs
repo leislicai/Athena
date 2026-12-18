@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { TranslationLab } from '../../service/translation/lab.ts'
 
-const off = {mode:'native',audit:false,guide:false,continuity:false,compare:false,personalize:false}
-const standard={...off,mode:'smart',guide:true,continuity:true,personalize:true}
+const off = {mode:'native',audit:false,guide:false,compare:false,personalize:false}
+const standard={...off,mode:'smart',guide:true,personalize:true}
 
 test('Lab overrides persist per data set and support independent switches', async t => {
   const directory=mkdtempSync(join(tmpdir(),'athena-lab-'))
@@ -23,13 +23,14 @@ test('Lab overrides persist per data set and support independent switches', asyn
   assert.throws(()=>a.set('guide',true))
   assert.deepEqual(a.set('custom',true),{...off,mode:'custom'})
   a.set('audit',true)
-  a.set('continuity',true)
+  assert.throws(()=>a.set('continuity',true))
+  db.prepare("INSERT INTO athena_capability_state VALUES('lab-v4','custom:continuity',1)").run()
   a.set('smart',true)
   db.close()
   db=await openWorkDatabase(file)
   const next=new TranslationLab(db)
   assert.deepEqual(next.read(),standard)
-  assert.deepEqual(next.set('custom',true),{...off,mode:'custom',audit:true,continuity:true})
+  assert.deepEqual(next.set('custom',true),{...off,mode:'custom',audit:true})
   assert.deepEqual(new TranslationLab(other).read(),standard)
   assert.deepEqual(next.set('reset',true),{...standard,mode:'custom'})
 })
@@ -68,4 +69,11 @@ test('independent comparisons keep their first settings without altering normal 
   assert.equal(lab.describe(old).labGroup,'E')
   db.prepare("INSERT INTO tr_experiment VALUES(?,?,?,?)").run('old',old,'p','hash')
   assert.equal(lab.get('old').audit,false)
+  assert.equal('continuity' in lab.get('old'),false)
+  const pinned={...standard,compare:true,style:'more',count:1,isolation:2}
+  const v4=JSON.stringify({...pinned,continuity:true})
+  db.prepare("INSERT INTO tr_experiment VALUES(?,?,?,?)").run('v4',v4,'old','hash')
+  assert.deepEqual(lab.capture('v4','next','δ',[]),pinned)
+  assert.deepEqual(JSON.parse(db.prepare("SELECT config FROM tr_run WHERE session='v4'").get().config),pinned)
+  assert.equal(db.prepare("SELECT config FROM tr_experiment WHERE session='v4'").get().config,v4)
 })
