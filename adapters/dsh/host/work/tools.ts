@@ -297,14 +297,15 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
         accepted: { type: 'boolean', required: true }, nextText: { type: 'string', required: true }, checkText: { type: 'string' },
       } },
       render: (_args, value) => [{ type: 'text', text: value.nextText }],
-      presentationMeta: (_args, value) => value.checkText ? { athenaDeliveryCheck: value.checkText } : null,
+      presentationMeta: (_args, value) => value.checkText
+        ? (value.accepted ? { athenaFileCheck: value.checkText } : { athenaDeliveryCheck: value.checkText }) : null,
     },
     async execute(args, exec) {
       const sessionId = sessionOf(exec.agent)
       const binding = mustBinding(runtime, sessionId)
       const execution = runtime.executionOf(sessionId)
       if (execution === undefined || execution.status !== 'running') throw new Error('athena-work: no running execution for this turn')
-      if (execution.result_ref_json !== null || (execution.report_json && store.translation.lab.get(sessionId,binding.request_id).audit)) throw new Error('athena-work: this execution already reported a result')
+      if (execution.result_ref_json !== null || (execution.report_json && store.translation.hasRequiredCheck(execution.execution_id))) throw new Error('athena-work: this execution already reported a result')
       if (args.status === 'blocked' && args.reasonKind === undefined) throw new Error('athena-work: blocked reports must include reasonKind')
       const artifactVersions = args.status === 'done'
         ? store.resolveReportArtifactVersions(execution.execution_id, args.artifactIds)
@@ -324,16 +325,21 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       }
       checkDependencies()
       let checkedSummary: string | undefined
-      if (artifactVersions && store.translation.lab.get(sessionId,binding.request_id).audit) {
+      const auditFiles = artifactVersions && store.translation.lab.get(sessionId,binding.request_id).audit
+      const deliverables = auditFiles ? artifactVersions.filter(ref => store.artifactRecord(ref.artifactId)?.kind !== 'process') : []
+      // Only legacy tasks can have an explicit requirement for a missing deliverable.
+      const required = auditFiles && !deliverables.length ? store.translation.intent(owner,execution.task_id) : undefined
+      if (auditFiles && (deliverables.length || required?.active.pages || required?.active.lockFirst)) {
         const basis = store.deliveryBasis(sessionId, execution.task_id)
-        const audit = await checkDelivery(store, library, execution.execution_id, artifactVersions,
+        const audit = await checkDelivery(store, library, execution.execution_id, deliverables,
           python ?? (async () => { throw new Error('无法读取文件。') }), exec.signal)
         exec.signal.throwIfAborted()
         if (runtime.bindingOf(sessionId)?.request_id !== binding.request_id ||
-          store.execution(execution.execution_id)?.status !== 'running') throw new Error('执行已变化，不能用旧结果交付。')
+          store.execution(execution.execution_id)?.status !== 'running' || store.execution(execution.execution_id)?.report_json)
+          throw new Error('执行已变化，不能用旧结果交付。')
         if (audit) {
           store.translation.requireCheck(execution.execution_id,basis)
-          if (basis !== store.deliveryBasis(sessionId, execution.task_id) || artifactVersions.some(ref =>
+          if (basis !== store.deliveryBasis(sessionId, execution.task_id) || deliverables.some(ref =>
             store.artifactRecord(ref.artifactId)?.version_id !== ref.versionId)) {
             const stale = '核对期间要求或文件已变化，已保留旧稿，请重新核对。'
             return {accepted:false, checkText:stale, nextText:stale}
@@ -353,7 +359,8 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       checkDependencies()
       store.report(execution.execution_id, {
         status: args.status, summary: checkedSummary ?? args.summary,
-        ...(checkedSummary || args.outputs === undefined ? {} : { outputs: args.outputs }),
+        ...(checkedSummary ? {outputs:deliverables.map(ref=>store.artifactRecord(ref.artifactId)!.name)}
+          : args.outputs === undefined ? {} : { outputs: args.outputs }),
         ...(artifactVersions === undefined ? {} : { artifactIds: artifactVersions.map(ref => ref.artifactId), artifactVersions }),
         ...(args.reasonKind === undefined ? {} : { reasonKind: args.reasonKind }),
       }, binding.turn_seq ?? undefined)

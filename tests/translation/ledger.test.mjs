@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { TranslationStore } from '../../service/translation/store.ts'
-import { parseBudget } from '../../service/translation/ledger.ts'
 
 const source=(request,text,origin='chat')=>({request,text,owner:'s',session:'s',task:'t',origin})
 const setup=async t=>{
@@ -34,9 +33,6 @@ test('E04: queued stop remains after reopen, does not repeat on replay',async t=
   db.close()
 })
 
-test('E09: budget includes queue time and does not impose a 200 ms floor',()=>{
-  assert.deepEqual([0,6400,6499,6500,7100].map(parseBudget),[5500,100,1,0,0])
-})
 test('version of required review cannot be forgotten or approved without evidence',async t=>{
   const {store}=await setup(t)
   store.requireCheck('exec','basis')

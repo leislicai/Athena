@@ -1,6 +1,14 @@
 import type { AthenaLabSettings, AthenaLabUpdate, AthenaQuestionUpdate } from '@athena/contracts'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 
+// Prior experiments use their archived letter as the label.
+export function labModeName(t:(key:import('../locales.ts').AthenaKey)=>string, mode:string) {
+  if(mode==='native')return t('lab.native')
+  if(mode==='smart')return t('lab.smart')
+  if(mode==='custom')return t('lab.custom')
+  return mode
+}
+
 interface LabRemote {
   get(): Promise<RemoteResult<AthenaLabSettings>>
   preferences?(request:AthenaQuestionUpdate):Promise<RemoteResult<AthenaLabSettings>>
@@ -47,8 +55,12 @@ export class LabStore {
     if (current === this.generation) this.publish({ error:'read' })
   }
 
-  change(key: AthenaLabUpdate['key']) {
-    return this.save(key,value=>this.remote.set({key,enabled:Object.hasOwn(value,key) ? !value[key as keyof AthenaLabSettings] : true}))
+  change(key: AthenaLabUpdate['key'], scope?:AthenaLabUpdate['scope']) {
+    return this.save(key,value=>{
+      const enabled=key==='compare' || key==='guide' || key==='continuity' || key==='audit' || key==='personalize'
+        ? !value[key] : true
+      return this.remote.set({key,enabled,...(scope ? {scope} : {})})
+    })
   }
 
   updatePreference(request:AthenaQuestionUpdate) {

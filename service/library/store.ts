@@ -1,7 +1,7 @@
 /** Athena library metadata, immutable text versions, and execution input manifests. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -740,6 +740,31 @@ export class LibraryStore {
     const bytes = await readFile(this.blobPath(version.storage_locator), { signal })
     if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
     return bytes
+  }
+
+  /** Read back an exact output version without buffering a potentially large file in memory. */
+  async verifyDeliveryFile(fileId: string, versionId: string, signal: AbortSignal) {
+    const version = this.version(fileId, versionId)
+    const extension = extname(this.file(fileId).name).toLowerCase()
+    const decoder = ['.md','.markdown','.txt','.csv','.tsv'].includes(extension)
+      ? new TextDecoder('utf-8', { fatal:true }) : undefined
+    const hash = createHash('sha256')
+    let size = 0
+    let hasText = false
+    const contents = createReadStream(this.blobPath(version.storage_locator), { signal })
+    for await (const chunk of contents) {
+      hash.update(chunk)
+      size += chunk.length
+      if (decoder) {
+        const text = decoder.decode(chunk, { stream:true })
+        if (text.includes('\0')) throw new Error('athena-library: binary content in a text file')
+        if (text.trim()) hasText = true
+      }
+    }
+    if (decoder?.decode().trim()) hasText = true
+    if (size !== version.bytes || hash.digest('hex') !== version.sha256)
+      throw new Error('athena-library: immutable version integrity check failed')
+    return size > 0 && (!decoder || hasText)
   }
 
   /** Check membership before cache lookup. Defer disk access until converter admission. */

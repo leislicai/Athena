@@ -10,7 +10,7 @@ function sidebar(overrides: Partial<SidebarProps> = {}) {
   const props: SidebarProps = {
     t: key => zh[key], view: 'conversation', onConversation: noop,
     topics: [{ id: 'side:known', title }], messages: [], searchSessions: async () => [],
-    selectedTopic: null, selectedTaskId: null, onTopic: noop, onSettings: noop,
+    selectedTopic: null, selectedTaskId: null, onTopic: noop, onLab: noop, onSettings: noop,
     recent: [], pinned: [], onOpenTask: noop, onSetPinned: noop, onWorkList: noop,
     onSchedules: noop, onActivity: noop, onGoals: noop, onLibrary: noop, onNewWork: noop, ...overrides,
   }
@@ -34,11 +34,12 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
-it('shows a readable label outside the scrolling container for every rail icon, including both bottom actions', () => {
+it('shows a readable label outside the scrolling container for every rail icon, including the standalone Lab entry', () => {
   render(sidebar())
   const rail = screen.getByRole('navigation')
   const icons = within(rail).getAllByRole('button')
-  expect(icons).toHaveLength(10)
+  expect(icons).toHaveLength(11)
+  expect(within(rail).getByRole('button',{name:zh['lab.title']})).toBeTruthy()
   for (const button of icons) {
     fireEvent.pointerEnter(button, { pointerType: 'mouse' })
     const tip = screen.getByRole('tooltip')

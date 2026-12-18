@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AthenaResourceLinkValue } from '@athena/contracts'
+import { labModeName } from '../state/lab.ts'
 import { useAlongside } from '../state/alongside.ts'
 import { type LibraryViewMode } from '../library/page.tsx'
 import { useTopics } from '../state/topics.ts'
 import { type RootView } from './sidebar.tsx'
 import { type AthenaRootProps } from './root-types.tsx'
 
-type Inputs = Pick<AthenaRootProps, 'conversation' | 'approvals' | 'panel' | 'work' | 'goals' | 'library' | 'memory' | 'assistants' | 'modelConnections' | 'shortcut' | 'alongside'>
+type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'approvals' | 'panel' | 'work' | 'goals' | 'library' | 'memory' | 'assistants' | 'modelConnections' | 'shortcut' | 'alongside'>
 
 /** use workspace navigation. */
 export function useWorkspaceNavigation({
-  conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
+  t, conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
   shortcut, alongside
 }: Inputs) {
   const state = useSyncExternalStore(
@@ -125,7 +126,7 @@ export function useWorkspaceNavigation({
     const side = sides.find(chat => chat.tasks.some(task => task.taskId === taskId))
     return side === undefined ? null : 'side:' + side.id
   }, [sides])
-  const sideTitles = sides.map(chat => ({ id: 'side:' + chat.id, sessionId: chat.sessionId, editTitle:chat.title, title: chat.labGroup ? '[' + (chat.labLegacy?'v1 · ':'') + chat.labGroup + ' · ' + chat.labInput + '] ' + chat.title : chat.title, archived: !!chat.archived }))
+  const sideTitles = sides.map(chat => ({ id: 'side:' + chat.id, sessionId: chat.sessionId, editTitle:chat.title, title: chat.labGroup ? '[' + (chat.labLegacy?'v1 · ':'') + labModeName(t,chat.labGroup) + ' · ' + chat.labInput + '] ' + chat.title : chat.title, archived: !!chat.archived }))
   const activeTitle = [...sideTitles, ...titles].find(row => row.id === topic)?.title
   const topicWorkId = topic?.startsWith('side:') ? workState.index?.tasks.find(task =>
     task.taskId === workState.focus?.selectedTaskId)?.taskId ?? workState.index?.discussionTaskIds?.at(-1) ?? null

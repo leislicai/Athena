@@ -1,26 +1,72 @@
-import { useEffect, useId, useSyncExternalStore } from 'react'
-import type { AthenaLabUpdate } from '@athena/contracts'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import type { AthenaLabMode } from '@athena/contracts'
+import { Tooltip } from '@athena/platform/client-ui-primitives'
 import type { AthenaKey } from '../locales.ts'
-import type { LabStore } from '../state/lab.ts'
+import { labModeName, type LabStore } from '../state/lab.ts'
 import ui from '../theme/page.module.css'
 import css from './lab-page.module.css'
 
-const features = [
-  ['guide','lab.guide','lab.guideDetail'],
-  ['continuity','lab.continuity','lab.continuityDetail'],
-  ['parse','lab.parse','lab.parseDetail'],
-  ['audit','lab.audit','lab.auditDetail'],
-] as const
-const presets = [
-  ['A','0000','lab.A'],['B','1000','lab.B'],['C','1100','lab.C'],['D','1110','lab.D'],['E','1101','lab.E'],
-  ['F','delivery','lab.F'],
-] as const satisfies readonly (readonly [AthenaLabUpdate['key'],string,AthenaKey])[]
+type Labels = { t: (key: AthenaKey) => string }
+const features = ['guide', 'continuity', 'personalize', 'audit'] as const
+const modes = ['smart', 'native', 'custom'] as const
+const sections = ['modes', 'comparison'] as const
 
-export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabStore }) {
+function ModeChoices({t, selected, title, saving, choose}: Labels & {
+  selected: AthenaLabMode
+  title: string
+  saving: boolean
+  choose: (mode: AthenaLabMode) => void
+}) {
   const id = useId()
+  return <div className={css.modes} role="radiogroup" aria-label={title}>
+    {modes.map(mode => <label key={mode} className={css.mode} data-selected={selected === mode}>
+      <input type="radio" name={id} value={mode} checked={selected === mode}
+        aria-label={labModeName(t, mode)} aria-describedby={id+mode} disabled={saving}
+        onChange={() => choose(mode)} />
+      <span className={css.title}>{labModeName(t, mode)}
+        {mode === 'smart' && <small>{t('lab.recommended')}</small>}
+      </span>
+      <span className={css.detail} id={id+mode}>{t(`lab.${mode}Hint`)}</span>
+    </label>)}
+  </div>
+}
+
+function FeatureSwitch({t, feature, checked, disabled, change}: Labels & {
+  feature: typeof features[number] | 'compare'
+  checked: boolean
+  disabled: boolean
+  change: () => void
+}) {
+  const id = useId()
+  const label = t(`lab.${feature}`)
+  return <div className={css.row}>
+    <div>
+      <div className={css.title}>
+        <span id={id}>{label}</span>
+      </div>
+      <p className={css.detail} id={id+'-detail'}>{t(`lab.${feature}Detail`)}</p>
+    </div>
+    <div className={css.controls}>
+      <button type="button" className={css.toggle} role="switch" aria-checked={checked}
+        aria-labelledby={id} aria-describedby={id+'-detail'} disabled={disabled} onClick={change}>
+        <span className={css.switch} aria-hidden="true" />
+      </button>
+      <Tooltip portal side="top" align="end" openOnClick maxWidth={310} label={t(`lab.${feature}Hint`)}>
+        <button type="button" className={css.help} aria-label={label+' · '+t('lab.help')}>
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="8.35" />
+            <path d="M7.62 7.65a2.4 2.4 0 1 1 3.65 2.06C10.24 10.37 10 10.66 10 11.55M10 14.12v.04" />
+          </svg>
+        </button>
+      </Tooltip>
+    </div>
+  </div>
+}
+
+export function LabPage({t, store}: Labels & { store: LabStore }) {
+  const id = useId()
+  const [section, setSection] = useState<typeof sections[number]>('modes')
   const { value, saving, error } = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const signature=value?.delivery ? 'delivery' : value ? features.map(([k])=>Number(value[k])).join('') : ''
-  const group=presets.find(([,bits])=>bits===signature)?.[0]
   useEffect(() => {
     const refresh = () => { void store.load() }
     refresh()
@@ -29,60 +75,54 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
   }, [store])
   return (
     <section className={ui.page} aria-labelledby={id}>
-      <header className={ui.heading}>
-        <div>
-          <h1 id={id}>{t('lab.title')}</h1>
-          <p>{t('lab.subtitle')}</p>
-        </div>
-      </header>
+      <header className={ui.heading}><h1 id={id}>{t('lab.title')}</h1></header>
+      <nav className={css.tabs} aria-label={t('lab.title')}>
+        {sections.map(key => <button key={key} type="button" aria-current={section === key ? 'page' : undefined}
+          onClick={() => setSection(key)}>
+          {t(`lab.${key}`)}
+          {key === 'comparison' && value?.compare && <span className={css.dot} aria-hidden="true" />}
+        </button>)}
+      </nav>
       {error && <div className={css.error} role="alert">
         {t(error === 'read' ? 'lab.readError' : 'lab.writeError')}
         <button className={ui.subtle} type="button" onClick={() => void store.load()}>{t('lab.retry')}</button>
       </div>}
       {!value && !error && <p role="status">{t('lab.loading')}</p>}
-      {value && <>
-        <div className={css.compare} aria-busy={!!saving}>
-          <header>
-            <h2>{t('lab.presets')}{value.compare && <> · {group ?? t('lab.custom')}</>}</h2>
-            <button type="button" role="switch" className={css.pin} aria-checked={value.compare}
-              disabled={!!saving} onClick={()=>void store.change('compare')}>
-              {t('lab.compare')} <span className={css.switch} aria-hidden="true" />
-            </button>
-          </header>
-          <p>{t('lab.compareDetail')}</p>
-          {value.compare && <>
-          <div className={css.groups} role="group" aria-label={t('lab.presets')}>
-            {presets.map(([key,bits,label])=><button key={key} type="button" aria-label={key+' '+t(label)} aria-pressed={signature===bits}
-              disabled={!!saving} onClick={()=>void store.change(key)}>
-              <strong>{key}</strong><span>{t(label)}</span>
-            </button>)}
+      {value && <div aria-busy={!!saving}>
+        {section === 'modes' ? <>
+          <p className={css.hint}>{t('lab.modeHint')}</p>
+          <ModeChoices t={t} title={t('lab.modes')} selected={value.mode} saving={!!saving}
+            choose={mode => void store.change(mode)} />
+          <div className={css.toolbar}>
+            <h2>{t('lab.features')}</h2>
+            {value.mode === 'custom' ?
+              <button type="button" disabled={!!saving} onClick={() => void store.change('reset')}>{t('lab.restore')}</button>
+              : <span className={css.detail}>{t('lab.locked')}</span>}
           </div>
-            {value.delivery && <p className={css.delivery}>{t('lab.deliveryDetail')}</p>}
-            <p>{t('lab.compareHint')}</p>
-            <button type="button" role="switch" className={css.pin} aria-checked={!!value.personalize}
-              disabled={!!saving} onClick={()=>void store.change('personalize')}>
-              {t('lab.personalize')} <span className={css.switch} aria-hidden="true" />
-            </button>
-            <p>{t('lab.personalizeHint')}</p>
+          <div className={css.list}>
+            {features.map(key => <FeatureSwitch key={key} t={t} feature={key} checked={value[key]}
+              disabled={!!saving || value.mode !== 'custom'} change={() => void store.change(key)} />)}
+          </div>
+          <p className={css.note}>{t('lab.note')}</p>
+        </> : <>
+          <div className={css.list}>
+            <FeatureSwitch t={t} feature="compare" checked={value.compare} disabled={!!saving}
+              change={() => void store.change('compare')} />
+          </div>
+          {value.compare && <>
+            <div className={css.toolbar}><h2>{t('lab.compareMode')}</h2></div>
+            <p className={css.hint}>{t('lab.compareScope')}</p>
+            <ModeChoices t={t} title={t('lab.compareMode')} selected={value.compareMode} saving={!!saving}
+              choose={mode => void store.change(mode, 'comparison')} />
           </>}
-        </div>
-        {value.compare && !value.delivery && <div className={css.list} aria-busy={!!saving}>
-          {features.map(([key,label,detail]) => (
-            <button type="button" key={key} className={css.row} role="switch" aria-checked={value[key]}
-              aria-labelledby={id+key} aria-describedby={id+key+'-detail'} aria-disabled={!!saving}
-              onClick={() => { if (!saving) void store.change(key) }}>
-              <span className={css.copy}>
-                <span className={css.label} id={id+key}>{t(label)}</span>
-                <span id={id+key+'-detail'}>{t(detail)}
-                  {(key==='parse' || key==='audit') && <span className={css.cost}>{t('lab.extra')}</span>}
-                </span>
-              </span>
-              <span className={css.switch} aria-hidden="true" />
-            </button>
-          ))}
-        </div>}
-        <p className={css.note} role="status">{t(saving ? 'lab.saving' : 'lab.note')}</p>
-      </>}
+          <div className={css.toolbar}><h2>{t('lab.instructions')}</h2></div>
+          <ol className={css.steps}>
+            <li>{t('lab.stepOne')}</li><li>{t('lab.stepTwo')}</li><li>{t('lab.stepThree')}</li>
+          </ol>
+          <p className={css.note}>{t('lab.compareHint')}</p>
+        </>}
+        <div role="status" className={css.note}>{saving && t('lab.saving')}</div>
+      </div>}
     </section>
   )
 }

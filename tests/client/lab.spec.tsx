@@ -10,9 +10,9 @@ import { QuestionQueue } from '../../client/state/questions.ts'
 import { LabPage } from '../../client/settings/lab-page.tsx'
 
 const t=(key:AthenaKey)=>zh[key]
-const off = {compare:false,parse:false,audit:false,guide:false,continuity:false}
+const off = {mode:'custom' as const,compareMode:'native' as const,compare:false,personalize:false,audit:false,guide:false,continuity:false}
 const ok=(value:AthenaLabSettings)=>({ok:true as const,value})
-afterEach(cleanup)
+afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 
 it('writes the correct field for all four switches and reads the host again on return',async()=>{
   let value = {...off,compare:true}
@@ -24,7 +24,7 @@ it('writes the correct field for all four switches and reads the host again on r
   const store=new LabStore({get,set})
   const view=render(<LabPage t={t} store={store}/>)
   await screen.findAllByRole('switch')
-  for(const key of ['parse','audit','guide','continuity'] as const) {
+  for(const key of ['personalize','audit','guide','continuity'] as const) {
     const field=screen.getByRole('switch',{name:t(`lab.${key}`)})
     expect(field.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(field)
@@ -34,7 +34,7 @@ it('writes the correct field for all four switches and reads the host again on r
   expect(set).toHaveBeenCalledTimes(4)
   view.unmount()
   render(<LabPage store={new LabStore({get,set})} t={t}/>)
-  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(5)
+  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(4)
   expect(get).toHaveBeenCalledTimes(2)
 })
 
@@ -105,9 +105,9 @@ it('submits a single explicit answer, never a stale choice or empty custom value
 })
 
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
-  const base={...off,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
+  const base={...off,personalize:true,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{
-    ...off,preference:{...base.preference,votes:[{sessionId:'s',requestId:'r',value:'missed'}]}}:base))
+    ...base,preference:{...base.preference,votes:[{sessionId:'s',requestId:'r',value:'missed'}]}}:base))
   const other={...base,preference:{...base.preference,votes:[{sessionId:'other',requestId:'r',value:'right' as const}]}}
   const store=new LabStore({get:async()=>ok(other),set:async()=>ok(base),preferences})
   render(<LabProvider store={store}><QuestionFeedback t={t} requestId="r" sessionId="s"/>
@@ -121,22 +121,44 @@ it('sends only the explicit rating and its identifiers and lets the user undo it
   await waitFor(()=>expect(screen.queryByText(t('lab.undo'))).toBeNull())
 })
 
-it('shows delivery as a separate preset and restores the baseline controls on return to C',async()=>{
-  const base={...off,compare:true,guide:true,continuity:true}
-  const get=vi.fn(async()=>ok(base))
-  const set=vi.fn(async({key}:AthenaLabUpdate)=>ok(key==='F'?{...base,delivery:true}:base))
-  render(<LabPage store={new LabStore({get,set})} t={t}/>)
-  const f=await screen.findByRole('button',{name:'F '+t('lab.F')})
-  const c=screen.getByRole('button',{name:'C '+t('lab.C')})
-  expect(c.getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(f)
-  await screen.findByText(t('lab.deliveryDetail'))
-  expect(set).toHaveBeenCalledWith({key:'F',enabled:true})
-  expect(f.getAttribute('aria-pressed')).toBe('true')
-  expect(c.getAttribute('aria-pressed')).toBe('false')
+it('keeps presets locked, explains every switch and scopes the next comparison separately',async()=>{
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(readonly notify:ResizeObserverCallback){}
+    observe(target:Element) {
+      const box=[{inlineSize:240,blockSize:56}]
+      this.notify([{target,borderBoxSize:box,contentBoxSize:box,devicePixelContentBoxSize:box,
+        contentRect:new DOMRect(0,0,240,56)}],this)
+    }
+    disconnect(){}
+  })
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,continuity:true,personalize:true}
+  const set=vi.fn(async({key,enabled,scope}:AthenaLabUpdate)=>{
+    if(key==='native'||key==='smart'||key==='custom'){
+      value=scope?{...value,compareMode:key}:{...value,mode:key}
+    }else if(key==='compare') value={...value,compare:enabled,compareMode:value.mode}
+    return ok(value)
+  })
+  render(<LabPage store={new LabStore({get:async()=>ok(value),set})} t={t}/>)
+  expect(await screen.findByRole('radio',{name:t('lab.smart')})).toHaveProperty('checked',true)
+  expect(screen.getAllByRole('radio')).toHaveLength(3)
+  for(const sw of screen.getAllByRole('switch'))expect(sw).toHaveProperty('disabled',true)
+  const details=screen.getAllByRole('button',{name:/查看说明/})
+  expect(details).toHaveLength(4)
+  fireEvent.focus(details[3]!)
+  expect((await screen.findByRole('tooltip')).textContent).toBe(t('lab.auditHint'))
+  fireEvent.keyDown(document,{key:'Escape'})
+  expect(screen.queryByRole('tooltip')).toBeNull()
+  expect(set).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('radio',{name:t('lab.custom')}))
+  await screen.findByRole('button',{name:t('lab.restore')})
+  expect(screen.getByRole('switch',{name:t('lab.audit')})).toHaveProperty('disabled',false)
+  fireEvent.click(screen.getByRole('button',{name:t('lab.comparison')}))
   expect(screen.queryByRole('switch',{name:t('lab.audit')})).toBeNull()
-  fireEvent.click(c)
-  await screen.findByRole('switch',{name:t('lab.guide')})
-  expect(f.getAttribute('aria-pressed')).toBe('false')
-  expect(c.getAttribute('aria-pressed')).toBe('true')
+  fireEvent.pointerEnter(screen.getByRole('button',{name:/查看说明/}))
+  expect((await screen.findByRole('tooltip')).textContent).toBe(t('lab.compareHint'))
+  fireEvent.click(screen.getByRole('switch',{name:t('lab.compare')}))
+  fireEvent.click(await screen.findByRole('radio',{name:t('lab.native')}))
+  await waitFor(()=>expect(set).toHaveBeenLastCalledWith({key:'native',enabled:true,scope:'comparison'}))
+  fireEvent.click(screen.getByRole('button',{name:t('lab.modes')}))
+  expect(screen.getByRole('radio',{name:t('lab.custom')})).toHaveProperty('checked',true)
 })

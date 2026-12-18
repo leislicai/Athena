@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Collaboration, DeliveryIntent, IntentChange, IntentFrame, WorkInput } from '../../contracts/translation.ts'
+import type { Collaboration, IntentChange, IntentFrame, WorkInput } from '../../contracts/translation.ts'
 import { advanceIntent } from './dialogue.ts'
 import { acceptOutput, holds, outputBasis, rememberTurn, advanceWork, fingerprint, importFrame, protection, BLOCK_SEND, BLOCK_WRITE, BLOCK_FILES } from './collaboration.ts'
 
@@ -18,9 +18,6 @@ type Projection = {
   intent(owner: string,task: string | null): IntentFrame | undefined
   rememberIntent(owner: string,task: string | null,request: string,frame: IntentFrame): void
 }
-
-export const parseBudget = (elapsed: number) => Number.isFinite(elapsed) ?
-  Math.max(0,Math.min(5500,6500-Math.ceil(elapsed))) : 0
 
 /** Transaction ownership belongs to WorkStore. Only local, synchronous operations here. */
 export class WorkLedger {
@@ -111,16 +108,6 @@ export class WorkLedger {
       return 'basis_changed'
   }
   current(p: Prepared) { return !this.expired(p) }
-  claimParse(p: Prepared, budget: number) {
-    if (!this.current(p)) return false
-    const n=this.db.prepare('INSERT OR IGNORE INTO tr_call(seq,basis,budget,outcome) VALUES(?,?,?,?)')
-      .run(p.ticket.seq,p.head,budget,budget>0?'started':'skipped_budget').changes
-    return n===1 && budget>0
-  }
-  settleParse(p: Prepared, elapsed: number, outcome: string, usage?: unknown) {
-    this.db.prepare("UPDATE tr_call SET elapsed=?,outcome=?,usage=? WHERE seq=? AND outcome='started'")
-      .run(Math.ceil(elapsed),this.current(p)?outcome:'obsolete',usage ? JSON.stringify(usage) : null,p.ticket.seq)
-  }
   rememberAnswer(owner:string,task:string|null,request:string,question:string,text:string,callId:string,seq:number) {
     const work=this.find(owner,task)
     if(!work || !this.db.prepare("SELECT 1 FROM tr_input WHERE work=? AND request=? AND status IN ('applied','unchanged','needs_resolution')").get(work.id,request))return
@@ -139,7 +126,6 @@ export class WorkLedger {
     if (ticket.status!=='queued') return {status:'duplicate' as const}
     const fresh=this.prepare(input,ticket)
     const stale=!!prepared && (prepared.ticket.seq!==ticket.seq || !this.current(prepared))
-    if (stale) this.db.prepare("UPDATE tr_call SET outcome='obsolete' WHERE seq=? AND outcome='proposal'").run(ticket.seq)
     const keep=input.origin!=='chat' || this.legacy.lab.get(input.session,input.request).continuity
     const state=advanceWork(fresh.state,input,ticket.seq,keep)
     const previous=this.legacy.intent(input.owner,input.task)
@@ -152,21 +138,6 @@ export class WorkLedger {
     const status: "needs_resolution"|"applied"|"unchanged"=applied.state.pending.length ? 'needs_resolution' : update ? 'applied' : 'unchanged'
     this.db.prepare("UPDATE tr_input SET status=?,revision=? WHERE seq=? AND status='queued'").run(status,revision,ticket.seq)
     return {status,revision,stale,...applied} as const
-  }
-
-  /** Only the current admitted request can publish a new delivery snapshot. Called inside atomic(). */
-  commitDelivery(session:string, request:string, owner:string, task:string|null, intent:DeliveryIntent) {
-    const work=this.find(owner,task)
-    if(!work)return false
-    const row=this.db.prepare(`SELECT seq FROM tr_input WHERE source=? AND request=? AND work=? AND origin='chat'
-      AND revision=? AND status IN ('applied','unchanged')`).get(session,request,work.id,work.head)
-    if(!row || this.fence(work.id))return false
-    const state=this.at(work.id,work.head)
-    if(state.delivery && fingerprint(intent)===fingerprint(state.delivery))return true
-    state.delivery=intent
-    const revision=this.save(work,state,'delivery/'+String(row.seq))
-    this.db.prepare('UPDATE tr_input SET revision=? WHERE seq=?').run(revision,Number(row.seq))
-    return true
   }
 
   basis(owner:string,task:string|null) {

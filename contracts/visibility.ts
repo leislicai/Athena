@@ -50,11 +50,22 @@ export class SummaryPresentation {
 export class DeliveryCheck {
   private calls = new Set<string>()
   text: string | undefined
+  fileNote: string | undefined
   call(id: string, name: string): void {
     if (name === 'athena_work_report') this.calls.add(id)
   }
   result(id: string, success: boolean, meta: unknown): void {
-    if (!this.calls.delete(id) || !success || !meta || typeof meta !== 'object' || !('athenaDeliveryCheck' in meta)) return
+    if (!this.calls.delete(id) || !success || !meta || typeof meta !== 'object') return
+    if ('athenaFileCheck' in meta) {
+      const note = meta.athenaFileCheck
+      if (typeof note === 'string' && note.trim() && note.length <= 2000) {
+        this.fileNote = note
+        this.text = undefined
+      }
+      return
+    }
+    if (!('athenaDeliveryCheck' in meta)) return
+    this.fileNote = undefined
     const value = meta.athenaDeliveryCheck
     if (typeof value === 'string' && value.trim() && value.length <= 2000) this.text = value
   }

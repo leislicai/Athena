@@ -29,19 +29,23 @@ export interface AthenaQuestionUpdate {
   readonly value?: 'missed' | 'right' | 'excess' | 'undo'
 }
 
-export interface AthenaLabSettings {
-  readonly delivery?: boolean
-  readonly preference?: AthenaQuestionPreference
-  readonly personalize?: boolean
+export type AthenaLabMode = 'smart' | 'native' | 'custom'
+export interface AthenaLabFeatures {
   readonly guide: boolean
   readonly continuity: boolean
-  readonly parse: boolean
+  readonly personalize: boolean
   readonly audit: boolean
+}
+export interface AthenaLabSettings extends AthenaLabFeatures {
+  readonly mode: AthenaLabMode
+  readonly compareMode: AthenaLabMode
   readonly compare: boolean
+  readonly preference?: AthenaQuestionPreference
 }
 
 export interface AthenaLabUpdate {
-  readonly key: 'guide' | 'continuity' | 'parse' | 'audit' | 'compare' | 'personalize' | 'A' | 'B' | 'C' | 'D' | 'E' | 'F'
+  readonly scope?: 'comparison'
+  readonly key: AthenaLabMode | keyof AthenaLabFeatures | 'compare' | 'reset'
   readonly enabled: boolean
 }
 

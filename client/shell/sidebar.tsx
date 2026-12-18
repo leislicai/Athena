@@ -11,6 +11,7 @@ import {
   IconActivity,
   IconConversation,
   IconGoals,
+  IconLab,
   IconLibrary,
   IconPlus,
   IconSettings,
@@ -20,7 +21,7 @@ import {
 import css from './shell.module.css'
 
 /** View the frame is showing. */
-export type RootView = 'work' | 'conversation' | 'settings' | 'activity' | 'goals' | 'library' | 'memory' | 'schedules'
+export type RootView = 'work' | 'conversation' | 'settings' | 'activity' | 'goals' | 'library' | 'memory' | 'schedules' | 'lab'
 
 /** Sidebar inputs. */
 export interface SidebarProps {
@@ -36,6 +37,7 @@ export interface SidebarProps {
   readonly selectedTopic: string | null
   readonly selectedTaskId: string | null
   readonly onTopic: (id: string) => void
+  readonly onLab: () => void
   readonly onSettings: () => void
   readonly recent: readonly TaskSummary[]
   readonly pinned: readonly TaskSummary[]
@@ -77,7 +79,7 @@ function SidebarButton({ label, keys, destination = false, onClick, ...props }: 
 
 /** Left navigation column. */
 export function Sidebar({
-  t, view, inert, onConversation, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
+  t, view, inert, onConversation, onLab, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
   onActivity, onSchedules, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic, messages, searchSessions, mainSessionId,
 }: SidebarProps) {
   const sidebar = useRef<HTMLElement>(null)
@@ -219,6 +221,8 @@ export function Sidebar({
           </SidebarButton>
         </div>
         <div className={css.base}>
+          <SidebarButton destination label={t('lab.title')} aria-current={view === 'lab' ? 'page' : undefined}
+            onClick={() => launch(onLab)}><IconLab size={23} /></SidebarButton>
           <AppearanceToggle t={t} sidebar />
           <SidebarButton destination aria-current={view === 'settings' || view === 'memory' ? 'page' : undefined}
             label={t('nav.settings')} onClick={() => launch(onSettings)}><IconSettings size={23} /></SidebarButton>

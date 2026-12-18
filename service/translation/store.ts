@@ -27,6 +27,10 @@ export class TranslationStore {
     return Number(row?.failures)
   }
 
+  hasRequiredCheck(execution: string) {
+    return !!this.db.prepare('SELECT 1 FROM tr_check_required WHERE execution=?').get(execution)
+  }
+
   requireCheck(execution: string, basis: string) {
     this.db.prepare('INSERT INTO tr_check_required VALUES (?,?) ON CONFLICT(execution) DO UPDATE SET basis=excluded.basis').run(execution,basis)
   }

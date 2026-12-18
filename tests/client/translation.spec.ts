@@ -111,3 +111,16 @@ it('projects a delivery once, only for the final matching host receipt',()=>{
   expect(replies([receipt(5,'x')])).toEqual([])
   expect(replies([receipt(5,'k'),receipt(6,'k')])).toEqual(['Ω'])
 })
+
+it('keeps a successful file check separate from the final model reply',()=>{
+  const events=[
+    ['turn/start',{turn:1}],
+    ['user/message',{source:{kind:'user',rpcId:'q'},content:[]}],
+    ['tool/call',{callId:'k',name:'athena_work_report'}],
+    ['tool/result',{message:{toolCallId:'k',isError:false,content:[]},meta:{athenaFileCheck:'Δ'}}],
+    ['assistant/message',{message:{content:[{type:'text',text:'Ω'}]}}],
+    ['turn/end',{reason:{kind:'completed'}}],
+  ]
+  expect(messagesOf(events.map(([type,data],seq)=>({type:'event',event:{type,data,seq}})) as never).at(-1))
+    .toMatchObject({text:'Ω',labReview:{outcome:'file',detail:'Δ'}})
+})

@@ -272,7 +272,7 @@ export class AthenaAppApi extends TypertRemoteService {
   labSet(request: M3B.AthenaLabUpdate): M3B.AthenaLabSettings {
     const store = this.work()
     return store.atomic(() => {
-      store.translation.lab.set(request.key,request.enabled)
+      store.translation.lab.set(request.key,request.enabled,request.scope)
       return store.translation.lab.view()
     })
   }

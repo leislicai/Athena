@@ -2,33 +2,31 @@ import type { DatabaseSync } from 'node:sqlite'
 import { QuestionPreferences, type QuestionStyle } from './preference.ts'
 import { createHash } from 'node:crypto'
 
-const modes = ['guide','continuity','parse','audit'] as const
-const required = [...modes,'compare'] as const
-const switches = [...required,'personalize'] as const
-type Flag = typeof switches[number]
-export type LabConfig = Record<typeof required[number],boolean> & {personalize?:boolean;delivery?:true;style?:QuestionStyle;count?:number;isolation?:2}
-// Normal chat never borrows the last comparison's permissions, model calls or preference.
-const daily:Readonly<Record<Flag,boolean>>=Object.freeze({
-  guide:true, continuity:true, parse:false, audit:false, compare:false, personalize:false,
-})
-// Input hashes from the old pre-execution decision flow are not comparable to loop decisions.
-const comparisonVersion='agent-loop-v3'
-const patterns = { A:'0000', B:'1000', C:'1100', D:'1110', E:'1101', F:'1100' } as const
-// F adds a terminal text submission to C. It cannot be combined with a reader or an independent review.
-export function isDeliveryGroup(settings?: LabConfig) {
-  return !!(settings?.compare && settings.delivery && settings.guide && settings.continuity && !settings.parse && !settings.audit)
-}
-export function groupOf(settings:LabConfig) {
-  if (isDeliveryGroup(settings)) return 'F'
-  const bits=modes.map(k=>Number(settings[k])).join('')
-  return Object.entries(patterns).find(([,v])=>v===bits)?.[0] ?? bits
+const modes = ['smart','native','custom'] as const
+const features = ['guide','continuity','personalize','audit'] as const
+type Mode = typeof modes[number]
+type Features = Record<typeof features[number], boolean>
+type Selection = Features & {mode:Mode; compare:boolean}
+const smart: Features = {guide:true, continuity:true, personalize:true, audit:false}
+const native: Features = {guide:false, continuity:false, personalize:false, audit:false}
+const comparisonVersion='agent-loop-v4'
+export type LabConfig = Selection & {
+  style?:QuestionStyle; count?:number; isolation?:2; legacyGroup?:string
 }
 
-function decode(row: {config?:unknown}|undefined) {
+function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
   if (typeof row?.config!=='string') return
-  const data=JSON.parse(row.config) as LabConfig
-  if (!required.every(k=>typeof data[k]==='boolean')) throw new Error('无法读取本次对照组设置。')
-  return data
+  const data=JSON.parse(row.config)
+  if (!data || !['guide','continuity','compare','audit'].every(k=>typeof data[k]==='boolean'))
+    throw new Error('无法读取本次实验室设置。')
+  if (modes.some(mode=>mode===data.mode) && typeof data.personalize==='boolean') return data
+  // Historic transcripts keep their original label and isolation. A former text review
+  // must never activate a file check or restart a retired model call.
+  const bits=['guide','continuity','parse','audit'].map(k=>Number(!!data[k])).join('')
+  const names:Record<string,string>={'0000':'A','1000':'B','1100':'C','1110':'D','1101':'E'}
+  return {mode:'custom',guide:data.guide,continuity:data.continuity,compare:data.compare,
+    personalize:!!data.personalize || !data.compare, audit:false,
+    style:data.style,count:data.count,isolation:data.isolation,legacyGroup:data.delivery?'F':names[bits]??bits}
 }
 
 /** A switch in another pane cannot change a running turn or a pinned comparison. */
@@ -37,7 +35,10 @@ export class TranslationLab {
   readonly preferences:QuestionPreferences
   constructor(db:DatabaseSync) { this.db=db; this.preferences=new QuestionPreferences(db) }
 
-  view() { return {...this.read(), preference:this.preferences.read()} }
+  view() {
+    const {daily, comparison} = this.selections()
+    return {...daily, compareMode:comparison.mode, preference:this.preferences.read()}
+  }
 
   willPin(session:string) {
     return !!this.pinned(session) || (this.read().compare && this.emptySide(session))
@@ -49,40 +50,66 @@ export class TranslationLab {
     ).get(session,session)
   }
 
-  /** Only edits the NEXT comparison. Old global switches must not silently start one on upgrade. */
-  read(): LabConfig {
-    const config={...daily}
-    const rows=this.db.prepare("SELECT capability_id,enabled FROM athena_capability_state WHERE kind='lab-v3'").all()
-    for(const key of switches){
-      const row=rows.find(r=>r.capability_id===key)
-      if(row)config[key]=row.enabled===1
+  // Separate storage prevents old comparison flags from changing ordinary conversations on upgrade.
+  private selections() {
+    const rows = this.db.prepare("SELECT capability_id,enabled FROM athena_capability_state WHERE kind='lab-v4'").all()
+    const values = new Map(rows.map(row => [row.capability_id, row.enabled === 1]))
+    const current = modes.find(k => values.get('mode:'+k)) ?? 'smart'
+    const compare = values.get('compare') ?? false
+    const pinnedMode = modes.find(k => values.get('comparison:'+k)) ?? current
+    const resolve = (mode:Selection['mode']):Selection => {
+      const flags = {...(mode === 'native' ? native : smart)}
+      if (mode === 'custom') {
+        for (const key of features) flags[key] = values.get('custom:'+key) ?? flags[key]
+      }
+      return {mode, ...flags, compare}
     }
-    return rows.some(row=>row.capability_id==='delivery' && row.enabled===1)
-      ? {...config,delivery:true} : config
+    return {daily:resolve(current), comparison:resolve(pinnedMode), hasCustom:values.has('custom:guide')}
   }
 
-  /** The caller wraps a preset change in a single database transaction. */
-  set(key:Flag|keyof typeof patterns, enabled:boolean) {
-    if(typeof key!=='string' || typeof enabled!=='boolean') throw new Error('无效的实验室设置。')
-    const put=this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v3',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
-    if(Object.hasOwn(patterns,key) && enabled) {
-      const bits=patterns[key as keyof typeof patterns]
-      modes.forEach((mode,i)=>put.run(mode,Number(bits[i])))
-      put.run('delivery',Number(key==='F'))
-      put.run('compare',1)
-    } else if(switches.some(k=>k===key)) {
-      put.run(key,Number(enabled))
-      if(modes.some(mode=>mode===key))this.db.prepare("DELETE FROM athena_capability_state WHERE kind='lab-v3' AND capability_id='delivery'").run()
+  read() { return this.selections().daily }
+
+  /** The host wraps selection, first-time seeding and resets in one transaction. */
+  set(key:Mode | keyof Features | 'compare' | 'reset', enabled:boolean, scope?:'comparison') {
+    const comparison = scope === 'comparison'
+    const selectMode = modes.some(mode => mode === key)
+    if (typeof key !== 'string' || typeof enabled !== 'boolean') throw new Error('无效的实验室设置。')
+    if (scope !== undefined && (!comparison || !selectMode)) throw new Error('无效的对照模式。')
+    const {daily, hasCustom} = this.selections()
+    if (comparison && !daily.compare) throw new Error('请先开启旁聊对照。')
+    const put = this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v4',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
+    const saveCustom = (flags:Features) => {
+      for (const name of features) put.run('custom:'+name, Number(flags[name]))
     }
-    else throw new Error('无效的实验室设置。')
+    if (key === 'compare') {
+      // Choosing another comparison never switches ongoing everyday conversations.
+      if (enabled && !daily.compare) {
+        for (const mode of modes) put.run('comparison:'+mode, Number(mode === daily.mode))
+      }
+      put.run('compare', Number(enabled))
+    } else if (enabled && selectMode) {
+      if (key === 'custom' && !hasCustom) saveCustom(daily)
+      for (const mode of modes) put.run((comparison ? 'comparison:' : 'mode:')+mode, Number(key === mode))
+    } else if (daily.mode === 'custom' && key === 'reset' && enabled) {
+      saveCustom(smart)
+    } else if (daily.mode === 'custom' && features.some(name => key === name)) {
+      put.run('custom:'+key, Number(enabled))
+    } else {
+      throw new Error('预置模式不可修改，或实验室选项无效。')
+    }
     return this.read()
+  }
+
+  private ordinary(selected=this.read()):LabConfig {
+    const style=selected.guide && selected.personalize ? this.preferences.read().effective : 'balanced'
+    return {...selected, compare:false, style}
   }
 
   describe(config:string) {
     const snapshot=decode({config})!
     const details=snapshot.isolation===2
-      ? {labCount:snapshot.count??0,labStyle:snapshot.style??'balanced' as const} : {labLegacy:true}
-    return {labGroup:groupOf(snapshot),...details}
+      ? {labCount:snapshot.count??0,...(snapshot.guide && snapshot.personalize ? {labStyle:snapshot.style??'balanced' as const} : {})} : {labLegacy:true}
+    return {labGroup:snapshot.legacyGroup ?? snapshot.mode,...details}
   }
 
   pinned(session:string) {
@@ -91,23 +118,23 @@ export class TranslationLab {
 
   get(session:string,request?:string) {
     const row=request ? this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request) : undefined
-    return decode(row) ?? this.pinned(session) ?? {...daily,style:this.preferences.read().effective}
+    return decode(row) ?? this.pinned(session) ?? this.ordinary()
   }
 
   capture(session:string,request:string,text:string,refs:readonly {fileId:string;versionId:string;purpose?:string;excerpt?:string;sourceExtractionId?:string;blockIds?:readonly string[];excerptSha256?:string}[]) {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
     if (existing) return existing
-    const pinned=this.pinned(session)
-    const selected=pinned ?? this.read()
-    const first=!pinned && selected.compare && this.emptySide(session)
-    const compare=first || !!pinned
-    const config:LabConfig=compare ? selected : daily
-    const style=pinned ? pinned.style??'balanced'
-      : compare && (!config.personalize || !config.guide) ? 'balanced' : this.preferences.read().effective
-    const actual:LabConfig={...config,compare,style,...(first?{count:refs.length,isolation:2 as const}:{})}
-    if (first) {
-      const digest=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')
-      this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,digest)
+    let actual = this.pinned(session)
+    if (!actual) {
+      const {daily, comparison} = this.selections()
+      const first = daily.compare && this.emptySide(session)
+      actual = first
+        ? {...this.ordinary(comparison), compare:true, count:refs.length, isolation:2}
+        : this.ordinary(daily)
+      if (first) {
+        const digest=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')
+        this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,digest)
+      }
     }
     this.db.prepare('INSERT INTO tr_run(session,request,config) VALUES(?,?,?)').run(session,request,JSON.stringify(actual))
     return actual
@@ -134,10 +161,5 @@ export class TranslationLab {
     this.db.prepare('DELETE FROM tr_feedback WHERE session=?').run(session)
     this.db.prepare('DELETE FROM tr_run WHERE session=?').run(session)
     this.db.prepare('DELETE FROM tr_experiment WHERE session=?').run(session)
-  }
-
-  record(session:string,request:string,phase:'reader'|'reviewer',outcome:string) {
-    const sql=phase==='reader'?'UPDATE tr_run SET reader=? WHERE session=? AND request=?':'UPDATE tr_run SET reviewer=? WHERE session=? AND request=?'
-    this.db.prepare(sql).run(outcome,session,request)
   }
 }

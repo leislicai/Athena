@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
@@ -27,7 +27,7 @@ function deck(root: string, count: number, hidden = false) {
   return path
 }
 
-async function setup() {
+async function setup(explicitRequirements=true, audit=true) {
   const root = mkdtempSync(join(tmpdir(), 'athena-audit-'))
   const db = await openWorkDatabase(':memory:')
   onTestFinished(() => { db.close(); rmSync(root, { recursive:true, force:true }) })
@@ -35,9 +35,13 @@ async function setup() {
   const library = new LibraryStore(db, join(root, 'library'), store)
   const task = store.createTask({title:'T',objective:'X',sessionId:'s',complex:false})
   // Existing databases can contain explicit constraints. No input classification is exercised.
-  store.translation.lab.set('audit',true)
+  if(audit) {
+    store.translation.lab.set('custom',true)
+    store.translation.lab.set('audit',true)
+  }
+  store.translation.lab.capture('s','r','Ω',[])
   const previous={ revision:1,kind:'draft',active:{pages:{id:'r/pages',key:'pages',requestId:'r',quote:'2'}} } as const
-  store.translation.rememberIntent('s',task.task_id,'r',previous)
+  if(explicitRequirements)store.translation.rememberIntent('s',task.task_id,'r',previous)
   const execution = store.startExecution({taskId:task.task_id,sessionId:'s'})
   const executionId = execution.execution_id
   const binding = store.upsertBinding({requestId:'r',sessionId:'s',userSeq:2,turnSeq:1,taskId:task.task_id,executionId,origin:'human'})
@@ -57,7 +61,14 @@ async function setup() {
   const change = () => store.translation.rememberIntent('s',task.task_id,'new',{...previous,revision:2,
     active:{...previous.active,input:{id:'new/input',key:'input',requestId:'new',quote:'v3'}}})
   const finalize = () => store.finalizeResult(executionId, {messageSeq:5,turnSeq:1,report:JSON.parse(store.execution(executionId)!.report_json!)})
-  return { root, submit, register, change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
+  const textFile=async (name:string,text:string)=>{
+    const path=join(root,name)
+    writeFileSync(path,text)
+    const file=await library.importFile(path)
+    store.registerArtifact({taskId:task.task_id,kind:'deliverable',description:'Δ',fileId:file.file.fileId,
+      versionId:file.version.versionId,executionId})
+  }
+  return { root, submit, register, textFile, checked:()=>store.translation.hasRequiredCheck(executionId), change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
 }
 
 it('reads the ordered slide list, identifies hidden pages and rejects invalid input',async()=>{
@@ -104,4 +115,23 @@ it('T22: cannot claim input v3 without a matching frozen baseline',async()=>{
   await register(2)
   change()
   expect((await submit()).accepted).toBe(false)
+})
+
+it('checks selected file versions only, keeping plain replies and disabled mode out of the audit',async()=>{
+  const empty=await setup(false)
+  await empty.submit()
+  expect(empty.checked()).toBe(false)
+  const off=await setup(false,false)
+  await off.textFile('x.txt','Φ')
+  await off.submit()
+  expect(off.checked()).toBe(false)
+  const on=await setup(false)
+  await on.textFile('x.txt','Φ')
+  await on.textFile('y.md','Ψ')
+  expect(await on.submit()).toMatchObject({accepted:true,checkText:expect.stringContaining('2 个交付文件')})
+  expect(on.checked()).toBe(true)
+  const bad=await setup(false)
+  await bad.textFile('z.txt',' \n ')
+  expect(await bad.submit()).toMatchObject({accepted:false,checkText:expect.stringContaining('没有可交付的内容')})
+  expect(bad.row().report_json).toBeNull()
 })

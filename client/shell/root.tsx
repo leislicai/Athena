@@ -45,7 +45,7 @@ export function AthenaRoot({
     readingDocument, selectedReadVersion, readerFile, readerVersionId, showOverview, titles, drafts,
     activeTitle, modelState, openPreferences, openModelSettings, openLibrarySettings, toggleQuick
   } = useWorkspaceNavigation({
-    conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
+    t, conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
     shortcut, alongside
   })
   const sections = workState.today && !workState.todayError ? openWorkSections(workState.today) : null
@@ -140,6 +140,7 @@ export function AthenaRoot({
           selectedTopic={topic}
           selectedTaskId={workState.drawerTaskId ?? workState.focus?.selectedTaskId ?? null}
           onTopic={visitTopic}
+          onLab={() => navigate('lab')}
           onSettings={openPreferences}
           recent={workState.recent ?? []}
           pinned={workState.pinned ?? []}
@@ -160,6 +161,7 @@ export function AthenaRoot({
             title={view === 'work' ? t('nav.work')
               : view === 'conversation' ? topic === null ? t('topics.all') : activeTitle ?? t('action.newWork')
                 : view === 'schedules' ? t('nav.schedules')
+                  : view === 'lab' ? t('lab.title')
                   : view === 'settings' ? t('settings.title')
                   : view === 'goals' ? t('nav.goals')
                     : view === 'library' ? t('nav.library') : view === 'memory' ? t('nav.memory') : t('nav.activity')}

@@ -35,6 +35,14 @@ function frame(size: number) {
   }
 }
 
+export function IconLab({ size = 14 }: NavIconProps) {
+  return (
+    <svg {...frame(size)}>
+      <path d="M5.8 1.5h4.4M6.6 1.5v4.6l-4.4 6.6a1.1 1.1 0 0 0 .95 1.7h9.7a1.1 1.1 0 0 0 .95-1.7L9.4 6.1V1.5M4.8 8.9c2.2-1.6 4.2 1.5 6.4 0" />
+    </svg>
+  )
+}
+
 /** Scheduled tasks: a clock face. */
 export function IconToday({ size = 14 }: NavIconProps) {
   return (

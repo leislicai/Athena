@@ -21,19 +21,41 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
   const lockFirst=!!active?.lockFirst
   const checkSlides=!!expected || lockFirst
   const checkText=items.some(item=>item.test!=='review')
-  if (!checkSlides && !checkText && !baseline) return
+  if (!refs.length && !checkSlides && !checkText) return
   if (active?.input && (!baseline || baseline.files.length !== 1)) return {ok:false,summary:'缺少唯一可核对的冻结输入版本，无法证明使用了指定版本。'}
   if (baseline && (baseline.fileSelectionRevision !== library.selection(task.task_id).revision
     || (active?.input && !baseline.files.some(file => 'v' + String(file.versionNumber) === active.input!.quote.toLowerCase())))) {
     return {ok:false,summary:'输入版本已变化。旧版产物已保留，尚未按新输入核对。'}
   }
-  if (!checkSlides && !checkText) return
-  const versions = refs.map(ref => {
+  const versions = []
+  for (const ref of refs) {
     const row = store.artifactRecord(ref.artifactId)
-    if (!row || row.version_id !== ref.versionId || row.execution_id !== executionId || row.kind !== 'deliverable') return
-    return row
-  })
+    if (!row || row.version_id !== ref.versionId || row.execution_id !== executionId || row.kind !== 'deliverable')
+      return {ok:false,hold:true,summary:'交付文件版本已变化，已保留草稿。'}
+    versions.push(row)
+  }
   const single = versions.length === 1 ? versions[0] : undefined
+  // Read only the immutable outputs selected for this report. A text reply has no file to check.
+  // The detailed readback below also verifies the digest for its target.
+  if (!checkText) {
+    for (const file of versions) {
+      signal.throwIfAborted()
+      const deck = file.name.toLowerCase().endsWith('.pptx')
+      if (checkSlides && deck) continue
+      try {
+        if (deck) {
+          const {bytes} = await library.previewSource(file.file_id,file.version_id).read(signal,50 * 1024 * 1024)
+          await slideManifest(bytes,await python(),signal)
+        } else if (!await library.verifyDeliveryFile(file.file_id,file.version_id,signal)) {
+          return {ok:false,summary:'文件「'+file.name+'」没有可交付的内容，已保留草稿。'}
+        }
+      } catch {
+        signal.throwIfAborted()
+        return {ok:false,hold:true,summary:'无法完整读取或核实文件「'+file.name+'」，已保留草稿。'}
+      }
+    }
+    if (!checkSlides) return {ok:true,summary:'已回读 '+versions.length+' 个交付文件，文件非空，版本和校验值一致。'}
+  }
   if (checkText) {
     if (!single) return {ok:false,summary:'还没有唯一可核对的交付版本，已保留草稿。'}
     const source = {artifactId:single.artifact_id, versionId:single.version_id, unit:'line' as const}
@@ -49,6 +71,7 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
           return {ok:false,hold:true,summary:'交付文件已变化，请重新核对。'}
         const text = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.from(page.bytesBase64,'base64'))
         if (text.includes('\0')) throw new Error('binary')
+        if (!text.trim()) return {ok:false,summary:'文件没有可交付的内容，已保留草稿。'}
         return checkReadback(source, text.split(/\r\n?|\n/u), items)
       } catch {
         signal.throwIfAborted()

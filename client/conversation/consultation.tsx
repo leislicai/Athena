@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { AthenaQuestionUpdate, AthenaSideChat } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
-import type { LabStore } from '../state/lab.ts'
+import { labModeName, type LabStore } from '../state/lab.ts'
 import css from './consultation.module.css'
 
 type Labels = {t:(key:AthenaKey)=>string}
@@ -22,7 +22,9 @@ export function ComparisonNote({t,chat,empty}:{chat:AthenaSideChat|undefined;emp
   if(chat?.labLegacy)return <p className={css.note}>{t('lab.legacy')}</p>
   if(!chat?.labGroup && !(empty && lab?.state.value?.compare))return null
   return <p className={css.note}>{t('lab.isolated')}
-    {chat?.labGroup && <> · {chat.labGroup} · {chat.labInput} · {t('lab.files')} {chat.labCount} · {t(styles[chat.labStyle??'balanced'])}</>}
+    {chat?.labGroup ? <> · {labModeName(t,chat.labGroup)} · {chat.labInput} · {t('lab.files')} {chat.labCount}
+      {chat.labStyle && <> · {t(styles[chat.labStyle])}</>}</> :
+      lab?.state.value && <> · {labModeName(t,lab.state.value.compareMode)}</>}
     {empty && <><br/>{t('lab.attach')}</>}
   </p>
 }
@@ -30,7 +32,7 @@ export function ComparisonNote({t,chat,empty}:{chat:AthenaSideChat|undefined;emp
 export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:string;requestId:string}){
   const lab=useContext(LabContext)
   const pref=lab?.state.value?.preference
-  if(!lab || !pref)return null
+  if(!lab?.state.value?.personalize || !pref)return null
   const vote=pref.votes.find(v=>v.sessionId===sessionId && v.requestId===requestId)?.value
   return <select className={css.rate} disabled={!!lab.state.saving} aria-label={t('lab.feedback')} title={t('lab.feedback')}
     value={vote??''} onChange={event=>{
@@ -47,7 +49,7 @@ export function QuestionPreferencePanel({t}:Labels) {
   const lab=useContext(LabContext)
   const [confirm,setConfirm]=useState(false)
   const pref=lab?.state.value?.preference
-  if(!lab || !pref)return null
+  if(!lab?.state.value?.personalize || !pref)return null
   const {store,state}=lab
   return <section className={css.panel} aria-label={t('lab.preference')} aria-busy={!!state.saving}>
     <header><strong>{t('lab.preference')}</strong><span>{t('lab.effective')} · {t(styles[pref.effective])}</span></header>

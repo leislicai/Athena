@@ -4,10 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
-import { TranslationLab, groupOf, isDeliveryGroup } from '../../service/translation/lab.ts'
+import { TranslationLab } from '../../service/translation/lab.ts'
 
-const off = {parse:false, audit:false, guide:false, continuity:false, compare:false,personalize:false}
-const standard={...off,guide:true,continuity:true}
+const off = {mode:'native',audit:false,guide:false,continuity:false,compare:false,personalize:false}
+const standard={...off,mode:'smart',guide:true,continuity:true,personalize:true}
 
 test('Lab overrides persist per data set and support independent switches', async t => {
   const directory=mkdtempSync(join(tmpdir(),'athena-lab-'))
@@ -16,19 +16,22 @@ test('Lab overrides persist per data set and support independent switches', asyn
   const other=await openWorkDatabase(':memory:')
   t.after(()=>{ if(db.isOpen) db.close(); other.close(); rmSync(directory,{recursive:true,force:true}) })
   const a=new TranslationLab(db)
-  db.prepare("INSERT INTO athena_capability_state VALUES('lab-v2','compare',1)").run()
+  db.prepare("INSERT INTO athena_capability_state VALUES('lab-v3','compare',1),('lab-v3','parse',1),('lab-v3','audit',1)").run()
   assert.deepEqual(a.read(),standard)
-  a.set('C',true)
-  a.set('guide',false)
+  assert.throws(()=>a.set('audit',true))
+  assert.deepEqual(a.set('native',true),off)
+  assert.throws(()=>a.set('guide',true))
+  assert.deepEqual(a.set('custom',true),{...off,mode:'custom'})
+  a.set('audit',true)
+  a.set('continuity',true)
+  a.set('smart',true)
   db.close()
   db=await openWorkDatabase(file)
   const next=new TranslationLab(db)
-  assert.deepEqual(next.read(),{...off,compare:true,continuity:true})
+  assert.deepEqual(next.read(),standard)
+  assert.deepEqual(next.set('custom',true),{...off,mode:'custom',audit:true,continuity:true})
   assert.deepEqual(new TranslationLab(other).read(),standard)
-  for(const key of Object.keys(off)) next.set(key,true)
-  assert.ok(Object.values(next.read()).every(Boolean))
-  for(const key of Object.keys(off)) next.set(key,false)
-  assert.deepEqual(next.read(),off)
+  assert.deepEqual(next.set('reset',true),{...standard,mode:'custom'})
 })
 
 test('Lab only writes valid boolean experiments, and never alters a tool or its permissions',async t=>{
@@ -36,25 +39,33 @@ test('Lab only writes valid boolean experiments, and never alters a tool or its 
   t.after(()=>db.close())
   db.prepare("INSERT INTO athena_capability_state VALUES('tool','review',0)").run()
   const lab=new TranslationLab(db)
-  for(const [key,value] of [['allow',true],['__proto__',true],['constructor',true],['review','1'],['parse',1],['audit',null]]) {
+  for(const [key,value] of [['allow',true],['__proto__',true],['constructor',true],['review','1'],['parse',true],['F',true],['smart',false],['audit',null]]) {
     assert.throws(()=>lab.set(key,value))
   }
   assert.deepEqual(lab.read(),standard)
-  lab.set('guide',true)
+  lab.set('compare',true)
   assert.equal(db.prepare("SELECT enabled FROM athena_capability_state WHERE kind='tool' AND capability_id='review'").get().enabled,0)
-  assert.equal(db.prepare('SELECT count(*) AS n FROM athena_capability_state').get().n,2)
 })
 
-test('F pins delivery to a fresh side chat and keeps C, main and manual comparisons separate',async t=>{
+test('independent comparisons keep their first settings without altering normal requests',async t=>{
   const db=await openWorkDatabase(':memory:')
   t.after(()=>db.close())
   const lab=new TranslationLab(db)
   db.prepare("INSERT INTO athena_side_chats(chat_id,main_session,session_id,title,updated_at) VALUES('f','m','s','','0')").run()
-  lab.set('F',true)
-  assert.equal(groupOf(lab.capture('s','a','α',[])),'F')
-  assert.equal(isDeliveryGroup(lab.capture('m','b','α',[])),false)
-  assert.equal(groupOf(lab.set('C',true)),'C')
-  assert.equal(isDeliveryGroup(lab.capture('s','c','β',[])),true)
-  lab.set('F',true)
-  assert.equal(isDeliveryGroup(lab.set('audit',true)),false)
+  lab.set('compare',true)
+  lab.set('native',true,'comparison')
+  assert.equal(lab.view().compareMode,'native')
+  assert.deepEqual(lab.capture('s','a','α',[]),{...off,compare:true,style:'balanced',isolation:2,count:0})
+  assert.equal(lab.capture('m','b','α',[]).mode,'smart')
+  lab.set('smart',true,'comparison')
+  lab.set('compare',false)
+  lab.set('custom',true)
+  lab.set('audit',true)
+  assert.equal(lab.capture('s','c','β',[]).mode,'native')
+  assert.equal(lab.get('m','b').audit,false)
+  assert.equal(lab.capture('m','d','β',[]).audit,true)
+  const old=JSON.stringify({guide:true,continuity:true,compare:true,audit:true,parse:false,isolation:2})
+  assert.equal(lab.describe(old).labGroup,'E')
+  db.prepare("INSERT INTO tr_experiment VALUES(?,?,?,?)").run('old',old,'p','hash')
+  assert.equal(lab.get('old').audit,false)
 })

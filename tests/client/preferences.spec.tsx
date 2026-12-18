@@ -8,7 +8,6 @@ import { SkillsPage } from '../../client/settings/skills-page.tsx'
 import { ToolsPage } from '../../client/settings/tools-page.tsx'
 import { describeTool, skillGuide } from '../../client/settings/capability-labels.ts'
 import { skillGuides, toolGuides } from '../../client/locales/capability-guides.ts'
-import { LabStore } from '../../client/state/lab.ts'
 import { SettingsPage } from '../../client/settings/page.tsx'
 import { LibraryStore } from '../../client/state/library.ts'
 import { modelConnectionsFixture } from './model-connections-fixture.ts'
@@ -132,7 +131,7 @@ it('can cancel a new memory and load the pending proposals tab without saving', 
   store.dispose()
 })
 
-it('opens memory directly and visits all seven settings sections without applying drafts', async () => {
+it('opens memory directly and visits all six settings sections without applying drafts', async () => {
   const models = modelConnectionsFixture()
   await models.store.start()
   const library = new LibraryStore({} as never)
@@ -143,24 +142,16 @@ it('opens memory directly and visits all seven settings sections without applyin
   vi.spyOn(library, 'start').mockResolvedValue(undefined)
   const onMemory = vi.fn()
   const pickDirectory = vi.fn()
-  const lab = new LabStore({
-    get: async () => ({ ok:true, value:{parse:false, guide:false, audit:true, continuity:false, compare:false} }),
-    set: vi.fn(),
-  })
-  const view = render(<SettingsPage lab={lab} t={t} initialSection="memory" memoryPage={<h1>测试记忆页</h1>} onMemory={onMemory}
+  const view = render(<SettingsPage t={t} initialSection="memory" memoryPage={<h1>测试记忆页</h1>} onMemory={onMemory}
     conversation={models.conversation as never} modelConnections={models.store} libraryStore={library} libraryState={library.getSnapshot()}
     assistantStore={assistants} assistantState={assistants.getSnapshot()} pickDirectory={pickDirectory} />)
+  expect(screen.queryByRole('button', { name:t('lab.title') })).toBeNull()
   expect(onMemory).toHaveBeenCalledOnce()
   expect(screen.getByRole('heading', { name: '测试记忆页' })).toBeTruthy()
-  for (const key of ['settings.assistants', 'capabilities.skills', 'capabilities.tools', 'lab.title', 'settings.models', 'settings.workingDirectory', 'nav.memory'] as const) {
+  for (const key of ['settings.assistants', 'capabilities.skills', 'capabilities.tools', 'settings.models', 'settings.workingDirectory', 'nav.memory'] as const) {
     click(t(key))
     expect(screen.getByRole('button', { name: t(key), current: 'page' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(key === 'nav.memory' ? '测试记忆页' : t(key))
-    if (key === 'lab.title') {
-      expect(await screen.findAllByRole('switch')).toHaveLength(1)
-      expect(screen.getByRole('switch', {name:t('lab.compare')}).getAttribute('aria-checked')).toBe('false')
-      expect(screen.queryByRole('switch',{name:t('lab.audit')})).toBeNull()
-    }
     if (key === 'capabilities.tools') {
       click('工具连接')
       expect(screen.getByRole('dialog')).toBeTruthy()

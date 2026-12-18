@@ -20,7 +20,6 @@ import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
 import { LibraryStore } from '../../service/library/store.ts'
 import { GoalStore } from '../../service/goal/store.ts'
 import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
-import { publicMessages } from '../../service/work/chat-search.ts'
 import { WorkStore } from '../../service/work/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 
@@ -88,7 +87,7 @@ it('round-trips one blocking question through the native loop and keeps chat set
     textResponse('Ψ'),
   ])
   const lab=store.translation.lab
-  lab.set('C',true)
+  lab.set('compare',true)
   const ready=Promise.withResolvers<void>()
   const answer=Promise.withResolvers<{answers:{id:string;selected:string[];custom:string}[]}>()
   ctx.on('user-questions/request',request=>{
@@ -100,7 +99,7 @@ it('round-trips one blocking question through the native loop and keeps chat set
   await Promise.race([ready.promise,sending.then(()=>{throw Error('loop finished without awaiting user input')})])
   expect(adapter.requests).toHaveLength(1)
   expect(JSON.stringify(adapter.requests[0])).not.toContain('athena_submit_reply')
-  lab.set('A',true)
+  lab.set('native',true,'comparison')
   answer.resolve({answers:[{id:'q',selected:[],custom:'Ω'}]})
   await sending
   expect(adapter.requests).toHaveLength(2)
@@ -108,13 +107,13 @@ it('round-trips one blocking question through the native loop and keeps chat set
   expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('Ω')
   expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',question:'Φ?',text:'Ω'})
   const chat=store.conversation(mainId).sideChats?.[0]
-  expect(chat).toMatchObject({labGroup:'C'})
+  expect(chat).toMatchObject({labGroup:'smart'})
   store.addSideSession(mainId,'b','b')
   lab.capture('b','r2','Φ',[])
   lab.seal('b','r2','Φ','',[],['mock','mock'])
   store.nameSideChat('b','Φ')
   const peer=store.conversation(mainId).sideChats?.find(c=>c.id==='b')
-  expect(peer).toMatchObject({labGroup:'A',labInput:chat?.labInput})
+  expect(peer).toMatchObject({labGroup:'native',labInput:chat?.labInput})
   expect(lab.get(sideId).guide).toBe(true)
   store.translation.attachTask(sideId,'t','r')
   expect(store.translation.ledger.state(sideId,'t').turns?.at(-1)?.text).toBe('Ω')
@@ -125,13 +124,13 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
   const lab=store.translation.lab
   await send('x','X')
   lab.preferences.update({action:'set',mode:'fewer'})
-  lab.set('D',true)
+  lab.set('compare',true)
   await send('y','Y')
   const second=adapter.requests[1]!.messages
   expect(JSON.stringify(second.find(m=>m.role==='system'))).not.toContain(styleHint('fewer'))
   expect(JSON.stringify(second.filter(m=>m.role==='user'))).toContain(styleHint('fewer'))
-  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
-  lab.set('E',true)
+  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,continuity:true,personalize:true,audit:false})
+  lab.set('native',true,'comparison')
   await send('z','Z')
   expect(adapter.requests).toHaveLength(3)
   expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))).toContain(guidance.split('\n')[0]!)
@@ -140,21 +139,20 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
     .toEqual(Array.from({length:3},()=>({reader:null,reviewer:null})))
   lab.set('compare',false)
   store.addSideSession(mainId,'new','new')
-  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
+  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,continuity:true,personalize:true,audit:false})
 })
 
-it('isolates sources and leaves the question to the agent loop before reviewing the actual answer',async()=>{
-  const reference={goal:'Φ',considerations:[{quote:'ξ1',impact:'Θ'}],action:'direct',assumption:'⊥'}
+it('isolates sources and leaves the decision to the loop without any auxiliary call',async()=>{
   const {ctx,store,mainId,sideId,adapter,send,library,root,runtime}=await setup([
-    textResponse(JSON.stringify(reference)),
     toolCallResponse('k','ask_user_question',{questions:[
       {id:'clarify',question:'Ψ?',options:[{label:'α'},{label:'β'}],multi_select:false},
     ]}),
-    textResponse('Γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
+    textResponse('Γ'),
   ])
   const lab=store.translation.lab
-  lab.set('D',true)
+  lab.set('custom',true)
   lab.set('audit',true)
+  lab.set('compare',true)
   const path=join(root,'x.txt')
   writeFileSync(path,'ξ1 ξ2')
   const {file,version}=await library.importFile(path)
@@ -173,37 +171,33 @@ it('isolates sources and leaves the question to the agent loop before reviewing 
   })
   const sending=send('q','Φ')
   await Promise.race([ready.promise,sending.then(()=>{throw Error('native question bypassed')})])
-  expect(adapter.requests).toHaveLength(2)
-  const execution=JSON.stringify(adapter.requests[1]?.messages)
-  expect(execution).toContain('Θ')
-  expect(execution).not.toContain('⊥')
+  expect(adapter.requests).toHaveLength(1)
   expect(store.translation.ledger.state(sideId,null).turns?.some(t=>t.source==='answer')).toBe(false)
-  expect(adapter.requests[0]?.tools??[]).toHaveLength(0)
   answer.resolve({answers:[{id:'clarify',selected:['β']}]})
   await sending
-  expect(adapter.requests).toHaveLength(4)
-  for(const r of adapter.requests)expect(JSON.stringify(r.messages)).toContain('ξ1 ξ2')
-  for(const r of adapter.requests.slice(2))expect(JSON.stringify(r.messages)).toContain('β')
-  expect(adapter.requests[1]?.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
-  expect(adapter.requests[3]?.tools??[]).toHaveLength(0)
-  expect(JSON.stringify(adapter.requests[3]?.messages)).toContain('Ψ?')
+  expect(adapter.requests).toHaveLength(2)
+  for(const r of adapter.requests){
+    expect(JSON.stringify(r.messages)).toContain('ξ1 ξ2')
+    expect(r.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
+  }
+  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('β')
   expect(store.translation.ledger.state(sideId,null).turns?.at(-1)).toMatchObject({source:'answer',text:'β'})
   expect(store.conversation(mainId).sideChats?.[0]).toMatchObject({labCount:1,labStyle:'balanced'})
   expect(()=>lab.preferences.update({action:'rate',sessionId:sideId,requestId:'q',value:'missed'})).toThrow()
 })
 
-it('ignores auxiliary attempts to ask and does not manufacture a human answer',async()=>{
-  const {store,sideId,adapter,send,ctx}=await setup([
-    textResponse(JSON.stringify({goal:'α',considerations:[],action:'ask',question:'Ω?'})),textResponse('β'),
-  ])
-  store.translation.lab.set('D',true)
-  let questions=0
-  ctx.on('user-questions/request',()=>{questions++;throw Error('unexpected question')})
+it('native omits added guidance and stored turns, file checks never review ordinary text',async()=>{
+  const {store,sideId,adapter,send}=await setup([textResponse('β'),textResponse('γ')])
+  const {lab,ledger}=store.translation
+  lab.set('native',true)
   await send('r','α')
-  expect(questions).toBe(0)
+  expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain(guidance.split('\n')[0]!)
+  expect(ledger.state(sideId,null).turns??[]).toHaveLength(0)
+  lab.set('custom',true)
+  lab.set('audit',true)
+  await send('q','Ω')
   expect(adapter.requests).toHaveLength(2)
-  expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('Ω?')
-  expect(store.translation.ledger.state(sideId,null).turns?.map(t=>t.source)).toEqual(['chat'])
+  expect(JSON.stringify(adapter.requests)).not.toContain('athena_submit_reply')
 })
 
 it('keeps explicit ratings reversible and isolates the preference snapshot',async()=>{
@@ -220,9 +214,10 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
   expect(pref.read().votes).toHaveLength(3)
   expect(pref.read().votes[0]).toMatchObject({sessionId:mainId,requestId:'3',value:'missed'})
   expect(pref.read().effective).toBe('more')
-  lab.set('D',true)
+  lab.set('compare',true)
+  lab.set('native',true,'comparison')
   expect(lab.capture(sideId,'4','Ω',[]).style).toBe('balanced')
-  lab.set('personalize',true)
+  lab.set('smart',true,'comparison')
   store.addSideSession(mainId,'b','b')
   expect(lab.capture('b','5','Ω',[]).style).toBe('more')
   rate('3','undo')
@@ -233,42 +228,4 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
   expect(lab.get(sideId).style).toBe('balanced')
   pref.update({action:'forget'})
   expect(pref.read()).toEqual({mode:'auto',effective:'balanced',votes:[]})
-})
-
-it('keeps one delivery repair in the native loop and reuses grounded constraints after an update',async()=>{
-  const {store,side,sideId,adapter,send}=await setup([
-    toolCallResponse('s1','athena_submit_reply',{action:'new',anchor:'α',requirements:[{quote:'β',test:'maxLines',limit:1}],body:'Ω\nΔ'}),
-    toolCallResponse('s2','athena_submit_reply',{action:'continue',requirements:[],body:'Ω'}),
-    toolCallResponse('s3','athena_submit_reply',{action:'update',anchor:'γ',requirements:[],body:'Θ'}),
-  ])
-  store.translation.lab.set('F',true)
-  await send('r1','α β')
-  expect(adapter.requests).toHaveLength(2)
-  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('超过 1 行')
-  await send('r2','γ')
-  expect(adapter.requests).toHaveLength(3)
-  expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('maxLines')
-  expect(store.translation.ledger.state(sideId,null).delivery).toMatchObject({
-    goal:{quote:'α'},change:{quote:'γ'},rules:[{quote:'β',test:'maxLines',limit:1}],
-  })
-  expect([...publicMessages(side.session.snapshotEvents())].filter(m=>m.role==='assistant').map(m=>m.body)).toEqual(['Ω','Θ'])
-})
-
-it('uses the actual answer for delivery and stops at one correction when the requirement still fails',async()=>{
-  const {ctx,store,side,sideId,adapter,send}=await setup([
-    toolCallResponse('k','ask_user_question',{questions:[
-      {id:'q',question:'Φ?',options:[{label:'α'},{label:'β'}],multi_select:false}
-    ]}),
-    toolCallResponse('s1','athena_submit_reply',{action:'new',anchor:'Φ',requirements:[{quote:'Ω',test:'contains',literal:'Ω'}],body:'Δ'}),
-    toolCallResponse('s2','athena_submit_reply',{action:'new',anchor:'Φ',requirements:[],body:'Θ'}),
-  ])
-  store.translation.lab.set('F',true)
-  ctx.on('user-questions/request',async()=>({answers:[{id:'q',selected:[],custom:'Ω'}]}))
-  await send('r','Φ')
-  expect(adapter.requests).toHaveLength(3)
-  expect(store.translation.ledger.state(sideId,null).delivery?.rules).toMatchObject([{quote:'Ω'}])
-  const events=side.session.snapshotEvents()
-  expect([...publicMessages(events)].filter(m=>m.role==='assistant').map(m=>m.body)).toEqual(['Θ'])
-  expect(events.some(event=>event.type==='user/message' && event.data.source.kind==='plugin:athena-work' &&
-    event.data.source.labReview?.outcome==='unverified')).toBe(true)
 })

@@ -4,6 +4,7 @@ import { WorkPage } from '../work-list/page.tsx'
 import { GoalsPage } from '../goals/page.tsx'
 import { LibraryPage } from '../library/page.tsx'
 import { MemoryPage } from '../memory/page.tsx'
+import { LabPage } from '../settings/lab-page.tsx'
 import { SettingsPage } from '../settings/page.tsx'
 import { pickDirectory, pickLibraryFolder } from './directory-picker.ts'
 import css from './shell.module.css'
@@ -215,8 +216,10 @@ export function renderWorkspaceContent({
             } else void library.loadMore()
           }}
         />
+      ) : view === 'lab' ? (
+        <LabPage t={t} store={lab} />
       ) : view === 'settings' ? (
-        <SettingsPage lab={lab} memoryPage={<MemoryPage t={t} store={memory} onOpenTask={openTask}/>} onMemory={showMemory} request={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
+        <SettingsPage memoryPage={<MemoryPage t={t} store={memory} onOpenTask={openTask}/>} onMemory={showMemory} request={settingsTarget.request} t={t} conversation={conversation} modelConnections={modelConnections}
           initialSection={settingsTarget.section} selectedProvider={settingsTarget.provider}
           assistantStore={assistants} assistantState={assistantState}
           libraryStore={library} libraryState={libraryState} pickDirectory={pickDirectory} />

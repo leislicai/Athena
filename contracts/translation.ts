@@ -98,20 +98,7 @@ export type WorkContext = {
   status?: 'missing' | 'reported'; replaces?: string
 }
 export type UserTurn = { request:string; source:'chat'|'detail'|'review'|'answer'; text:string; seq:number; question?:string }
-// A delivery requirement can constrain a reply. It never grants a tool permission.
-export type DeliveryEvidence = { request:string; quote:string }
-export type DeliveryTest =
-  | { test:'maxCharacters'|'maxLines'|'maxSentences'|'maxParagraphs'; limit:number }
-  | { test:'contains'|'excludes'; literal:string }
-  | { test:'json'|'meaning' }
-export type DeliveryRule = DeliveryEvidence & DeliveryTest & { id:string }
-export type DeliveryIntent = {
-  goal:DeliveryEvidence
-  change?:DeliveryEvidence
-  rules:DeliveryRule[]
-}
 export type Collaboration = {
-  delivery?: DeliveryIntent
   turns?: UserTurn[]
   context?: WorkContext[]
   goals: WorkGoal[]

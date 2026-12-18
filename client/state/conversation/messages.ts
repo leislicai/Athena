@@ -193,6 +193,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       // becomes transcript text.
       const choices = hint && hint.requestId === requestId && text.includes(hint.question) ? hint.options : undefined
       messages.push({ id: String(event.seq), role: 'assistant', text, ...turn,
+        ...(!intermediate && audit.fileNote ? {labReview:{outcome:'file',detail:audit.fileNote}} : {}),
         ...(event.data.message.content.some(block => block.type === 'tool-call') ? { intermediate: true } :
           { settled: true, ...(choices ? { clarificationOptions: choices } : {}), ...(cards.length ? {scheduleCards: cards}:{}), ...(answered ? { supplemental: true } : {}) }) })
       if (text.trim() !== '' && !event.data.message.content.some(block => block.type === 'tool-call')) { answered = true; cards=[] }
