@@ -157,8 +157,9 @@ it('opens memory directly and visits all seven settings sections without applyin
     expect(screen.getByRole('button', { name: t(key), current: 'page' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(key === 'nav.memory' ? '测试记忆页' : t(key))
     if (key === 'lab.title') {
-      expect(await screen.findAllByRole('switch')).toHaveLength(5)
-      expect(screen.getByRole('switch', {name:t('lab.audit')}).getAttribute('aria-checked')).toBe('true')
+      expect(await screen.findAllByRole('switch')).toHaveLength(1)
+      expect(screen.getByRole('switch', {name:t('lab.compare')}).getAttribute('aria-checked')).toBe('false')
+      expect(screen.queryByRole('switch',{name:t('lab.audit')})).toBeNull()
     }
     if (key === 'capabilities.tools') {
       click('工具连接')

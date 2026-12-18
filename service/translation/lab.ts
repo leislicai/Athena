@@ -7,6 +7,10 @@ const required = [...modes,'compare'] as const
 const switches = [...required,'personalize'] as const
 type Flag = typeof switches[number]
 export type LabConfig = Record<typeof required[number],boolean> & {personalize?:boolean;style?:QuestionStyle;count?:number;isolation?:2}
+// Normal chat never borrows the last comparison's permissions, model calls or preference.
+const daily:Readonly<Record<Flag,boolean>>=Object.freeze({
+  guide:true, continuity:true, parse:false, audit:false, compare:false, personalize:false,
+})
 const patterns = { A:'0000', B:'1000', C:'1100', D:'1110', E:'1101' } as const
 export function groupOf(settings:LabConfig) {
   const bits=modes.map(k=>Number(settings[k])).join('')
@@ -29,20 +33,30 @@ export class TranslationLab {
   view() { return {...this.read(), preference:this.preferences.read()} }
 
   willPin(session:string) {
-    return !!this.pinned(session) || (this.read().compare && !!this.db.prepare(
-      "SELECT 1 FROM athena_side_chats WHERE session_id=? AND title='' AND NOT EXISTS(SELECT 1 FROM tr_run WHERE session=?)"
-    ).get(session,session))
+    return !!this.pinned(session) || (this.read().compare && this.emptySide(session))
   }
 
+  private emptySide(session:string) {
+    return !!this.db.prepare(
+      "SELECT 1 FROM athena_side_chats WHERE session_id=? AND title='' AND NOT EXISTS(SELECT 1 FROM tr_run WHERE session=?)"
+    ).get(session,session)
+  }
+
+  /** Only edits the NEXT comparison. Old global switches must not silently start one on upgrade. */
   read(): LabConfig {
-    const rows=this.db.prepare("SELECT capability_id,enabled FROM athena_capability_state WHERE kind='lab-v2'").all()
-    return Object.fromEntries(switches.map(key=>[key,rows.some(r=>r.capability_id===key && r.enabled===1)])) as Record<Flag,boolean>
+    const config={...daily}
+    const rows=this.db.prepare("SELECT capability_id,enabled FROM athena_capability_state WHERE kind='lab-v3'").all()
+    for(const key of switches){
+      const row=rows.find(r=>r.capability_id===key)
+      if(row)config[key]=row.enabled===1
+    }
+    return config
   }
 
   /** The caller wraps a preset change in a single database transaction. */
   set(key:Flag|keyof typeof patterns, enabled:boolean) {
     if(typeof key!=='string' || typeof enabled!=='boolean') throw new Error('无效的实验室设置。')
-    const put=this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v2',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
+    const put=this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v3',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
     if(Object.hasOwn(patterns,key) && enabled) {
       const bits=patterns[key as keyof typeof patterns]
       modes.forEach((mode,i)=>put.run(mode,Number(bits[i])))
@@ -65,16 +79,17 @@ export class TranslationLab {
 
   get(session:string,request?:string) {
     const row=request ? this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request) : undefined
-    return decode(row) ?? this.pinned(session) ?? this.read()
+    return decode(row) ?? this.pinned(session) ?? {...daily,style:this.preferences.read().effective}
   }
 
   capture(session:string,request:string,text:string,refs:readonly {fileId:string;versionId:string;purpose?:string;excerpt?:string;sourceExtractionId?:string;blockIds?:readonly string[];excerptSha256?:string}[]) {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
     if (existing) return existing
     const pinned=this.pinned(session)
-    const config=pinned ?? this.read()
-    const first=!pinned && config.compare && this.willPin(session)
-    const compare=!!first || !!pinned
+    const selected=pinned ?? this.read()
+    const first=!pinned && selected.compare && this.emptySide(session)
+    const compare=first || !!pinned
+    const config:LabConfig=compare ? selected : daily
     const style=pinned ? pinned.style??'balanced'
       : compare && (!config.personalize || (!config.guide && !config.parse)) ? 'balanced' : this.preferences.read().effective
     const actual:LabConfig={...config,compare,style,...(first?{count:refs.length,isolation:2 as const}:{})}

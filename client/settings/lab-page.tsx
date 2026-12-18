@@ -42,20 +42,20 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
       {value && <>
         <div className={css.compare} aria-busy={!!saving}>
           <header>
-            <h2>{t('lab.presets')} · {group ?? t('lab.custom')}</h2>
+            <h2>{t('lab.presets')}{value.compare && <> · {group ?? t('lab.custom')}</>}</h2>
             <button type="button" role="switch" className={css.pin} aria-checked={value.compare}
               disabled={!!saving} onClick={()=>void store.change('compare')}>
               {t('lab.compare')} <span className={css.switch} aria-hidden="true" />
             </button>
           </header>
+          <p>{t('lab.compareDetail')}</p>
+          {value.compare && <>
           <div className={css.groups} role="group" aria-label={t('lab.presets')}>
             {presets.map(([key,bits,label])=><button key={key} type="button" aria-pressed={signature===bits}
               disabled={!!saving} onClick={()=>void store.change(key)}>
               <strong>{key}</strong><span>{t(label)}</span>
             </button>)}
           </div>
-          <p>{t('lab.compareDetail')}</p>
-          {value.compare && <>
             <p>{t('lab.compareHint')}</p>
             <button type="button" role="switch" className={css.pin} aria-checked={!!value.personalize}
               disabled={!!saving} onClick={()=>void store.change('personalize')}>
@@ -64,7 +64,7 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
             <p>{t('lab.personalizeHint')}</p>
           </>}
         </div>
-        <div className={css.list} aria-busy={!!saving}>
+        {value.compare && <div className={css.list} aria-busy={!!saving}>
           {features.map(([key,label,detail]) => (
             <button type="button" key={key} className={css.row} role="switch" aria-checked={value[key]}
               aria-labelledby={id+key} aria-describedby={id+key+'-detail'} aria-disabled={!!saving}
@@ -78,7 +78,7 @@ export function LabPage({t, store}: { t: (key: AthenaKey) => string; store: LabS
               <span className={css.switch} aria-hidden="true" />
             </button>
           ))}
-        </div>
+        </div>}
         <p className={css.note} role="status">{t(saving ? 'lab.saving' : 'lab.note')}</p>
       </>}
     </section>

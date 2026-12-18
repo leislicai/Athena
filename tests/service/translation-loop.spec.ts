@@ -104,24 +104,23 @@ it('round-trips one blocking question through the native loop and keeps chat set
   expect(store.translation.ledger.state(sideId,'t').turns?.at(-1)?.text).toBe('Ω')
 })
 
-it('makes only explicitly enabled auxiliary requests with no tools',async()=>{
-  const {store,adapter,send,db,sideId}=await setup([
-    textResponse('α'),textResponse(JSON.stringify({goal:'Φ',action:'direct'})),textResponse('β'),
-    textResponse('γ'),textResponse(JSON.stringify({verdict:'match',reason:'',quote:''})),
-  ])
+it('keeps ordinary chat on the everyday policy when another pane starts or stops comparing',async()=>{
+  const {store,adapter,send,db,sideId,mainId}=await setup([textResponse('α'),textResponse('β'),textResponse('γ')])
   const lab=store.translation.lab
   await send('x','X')
-  expect(adapter.requests).toHaveLength(1)
-  expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))??'').not.toContain(guidance.split('\n')[0]!)
   lab.set('D',true)
   await send('y','Y')
+  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
   lab.set('E',true)
   await send('z','Z')
-  expect(adapter.requests).toHaveLength(5)
-  expect(adapter.requests[1]?.tools??[]).toHaveLength(0)
-  expect(adapter.requests[4]?.tools??[]).toHaveLength(0)
-  const rows=db.prepare('SELECT request,reader,reviewer FROM tr_run WHERE session=? ORDER BY request').all(sideId)
-  expect(rows).toMatchObject([{request:'x',reader:null,reviewer:null},{request:'y',reader:'proposal',reviewer:null},{request:'z',reader:null,reviewer:'match'}])
+  expect(adapter.requests).toHaveLength(3)
+  expect(JSON.stringify(adapter.requests[0]?.messages.find(m=>m.role==='system'))).toContain(guidance.split('\n')[0]!)
+  expect(lab.pinned(sideId)).toBeUndefined()
+  expect(db.prepare('SELECT reader,reviewer FROM tr_run WHERE session=?').all(sideId))
+    .toEqual(Array.from({length:3},()=>({reader:null,reviewer:null})))
+  lab.set('compare',false)
+  store.addSideSession(mainId,'new','new')
+  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
 })
 
 it('isolates sources, blocks before execution, and carries an explicit answer to the reviewer',async()=>{

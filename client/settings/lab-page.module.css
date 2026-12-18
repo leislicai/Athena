@@ -35,7 +35,10 @@
   .switch::after { background: ButtonText; }
 }
 
-.compare {margin-bottom:22px; color:var(--athena-text)}
+.compare {margin-bottom:16px; padding:18px 22px; color:var(--athena-text); border:1px solid var(--athena-chat-line); border-radius:18px}
+.compare p:last-child {margin-bottom:0}
+.compare header + p {margin-top:12px}
+.compare .pin[disabled] {cursor:progress}
 .compare header,.pin,.groups button {display:flex;align-items:center;gap:10px}
 .compare header {justify-content:space-between;flex-wrap:wrap}
 .compare h2 {font-size:16px; font-weight:600;margin:0}

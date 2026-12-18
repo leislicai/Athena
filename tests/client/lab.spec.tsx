@@ -15,7 +15,7 @@ const ok=(value:AthenaLabSettings)=>({ok:true as const,value})
 afterEach(cleanup)
 
 it('writes the correct field for all four switches and reads the host again on return',async()=>{
-  let value = off
+  let value = {...off,compare:true}
   const get=vi.fn(async()=>ok(value))
   const set=vi.fn(async({key,enabled}:AthenaLabUpdate)=>{
     value={...value,[key]:enabled}
@@ -34,12 +34,12 @@ it('writes the correct field for all four switches and reads the host again on r
   expect(set).toHaveBeenCalledTimes(4)
   view.unmount()
   render(<LabPage store={new LabStore({get,set})} t={t}/>)
-  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(4)
+  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(5)
   expect(get).toHaveBeenCalledTimes(2)
 })
 
 it('does not guess disabled defaults while offline, and reconciles a dropped reply with the host',async()=>{
-  let value=off
+  let value={...off,compare:true}
   const get=vi.fn(async()=>ok(value)).mockRejectedValueOnce(new Error('offline'))
   const set=vi.fn(async()=>{
     value={...value,guide:true}
