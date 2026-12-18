@@ -98,3 +98,16 @@ it('does not flash a false approval during streaming, correction, interruption, 
     event(5,'turn/end',{reason:{kind:'aborted'}})] as never)
   expect(failed.at(-1)).toMatchObject({role:'reply-failed',text:''})
 })
+
+it('projects a delivery once, only for the final matching host receipt',()=>{
+  const event=(seq:number,type:string,data:unknown)=>({type:'event',event:{seq,type,data}})
+  const host=(seq:number,fields:object)=>event(seq,'user/message',{source:{kind:'plugin:athena-work',requestId:'p',...fields},content:[]})
+  const lead=[event(1,'turn/start',{turn:1}),host(2,{reviewDraft:true}),
+    event(3,'user/message',{source:{kind:'user',rpcId:'p'},content:[{type:'text',text:'α'}]}),
+    event(4,'assistant/message',{message:{content:[{type:'text',text:'β'},{type:'tool-call',name:'athena_submit_reply',id:'k',arguments:{body:'γ'}}]}})]
+  const receipt=(seq:number,callId:string)=>host(seq,{draftResult:{messageSeq:4,submission:{callId,text:'Ω'}}})
+  const replies=(tail:unknown[])=>messagesOf([...lead,...tail] as never).filter(m=>m.role==='assistant').map(m=>m.text)
+  expect(replies([])).toEqual([])
+  expect(replies([receipt(5,'x')])).toEqual([])
+  expect(replies([receipt(5,'k'),receipt(6,'k')])).toEqual(['Ω'])
+})

@@ -18,7 +18,9 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
       readonly labReview?: { readonly outcome: string; readonly detail?: string }
       readonly reviewDraft?: true
-      readonly draftResult?: { readonly messageSeq: number; readonly issue?: string }
+      readonly deliveryRepair?: true
+      readonly draftResult?: { readonly messageSeq: number; readonly issue?: string
+        readonly submission?: { readonly callId: string; readonly text: string } }
       readonly clarification?: { readonly question: string; readonly options: readonly string[] }
       readonly sections: readonly { readonly name: string; readonly text: string }[]
     }
@@ -50,6 +52,7 @@ export function workMessage(source: Omit<AthenaWorkSource, 'kind' | 'sections'> 
       ...(source.labReader ? {labReader:source.labReader} : {}),
       ...(source.labReview ? {labReview:source.labReview} : {}),
       ...(source.reviewDraft ? { reviewDraft: true } : {}),
+      ...(source.deliveryRepair ? { deliveryRepair: true } : {}),
       ...(source.draftResult ? { draftResult: source.draftResult } : {}),
       ...(source.clarification ? { clarification: source.clarification } : {}),
       sections,

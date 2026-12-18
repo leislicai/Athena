@@ -18,6 +18,7 @@ import type { AthenaAssistantConfig, AthenaAssistantOptionsValue,
 import type { AthenaAssistantRequestBindingSnapshot } from '../../../../contracts/types.ts'
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import { isWorkSource } from '../work/message.ts'
+import { submitName } from '../../../../contracts/visibility.ts'
 import { isTemporaryContextEvent } from './message.ts'
 import { routeCategory } from '../../../../service/assistant/routing.ts'
 import { BUILTIN_SKILLS } from '../../../../service/assistant/builtins.ts'
@@ -85,7 +86,8 @@ export class AssistantRuntime {
   async toolsCatalog(sessionId?: SessionId): Promise<AthenaToolsValue> {
     const view = await this.directoryView(sessionId)
     try {
-      const active = this.ctx.tools.definitions(view.scope).map(tool => ({
+      // The comparison's internal reply channel is not a configurable user tool.
+      const active = this.ctx.tools.definitions(view.scope).filter(tool => tool.name !== submitName).map(tool => ({
         name: tool.name, description: tool.description,
         inputSchema: JSON.stringify(tool.parameters, null, 2), outputSchema: JSON.stringify(tool.output.schema, null, 2),
         enabled: this.isSystemTool(tool.name) || (this.capabilities?.enabled('tool', tool.name) ?? true),

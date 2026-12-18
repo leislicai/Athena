@@ -60,11 +60,13 @@ export class DeliveryCheck {
   }
 }
 
+export const submitName = 'athena_submit_reply'
+
 /** Suppress provisional drafts. Only the host may select the final checked message of this request. */
 export class DraftPresentation {
   private requested?: string
   private activeId: string | undefined
-  private pending: { seq:number; text:string } | undefined
+  private pending: { seq:number; text:string; callId?:string } | undefined
   shown = false
 
   get active() { return !!this.activeId }
@@ -79,6 +81,13 @@ export class DraftPresentation {
     this.pending = { seq, text }
   }
 
+  // Do not read the model's raw arguments. Only a matching host receipt can supply text.
+  submission(seq: number, blocks: readonly {type:string; name?:string; id?:string}[]): void {
+    const calls = blocks.filter(block => block.type === 'tool-call')
+    const tool = calls.length === 1 ? calls[0] : undefined
+    this.pending = tool?.name === submitName && tool.id ? {seq, text:'', callId:tool.id} : undefined
+  }
+
   context(source: unknown): { seq:number; text:string } | undefined {
     if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'plugin:athena-work'
       || !('requestId' in source) || typeof source.requestId !== 'string' || !source.requestId) return
@@ -88,7 +97,15 @@ export class DraftPresentation {
     if (!result || typeof result !== 'object' || !('messageSeq' in result) || result.messageSeq !== this.pending.seq) return
     const issue = 'issue' in result ? result.issue : undefined
     if (issue !== undefined && (typeof issue !== 'string' || !issue.trim() || issue.length > 400)) return
+    let text = this.pending.text
+    const submission = 'submission' in result ? result.submission : undefined
+    if (this.pending.callId) {
+      if (!submission || typeof submission !== 'object' ||
+          !('callId' in submission) || submission.callId !== this.pending.callId ||
+          !('text' in submission) || typeof submission.text !== 'string' || (!issue && !submission.text.trim())) return
+      text = submission.text
+    } else if (submission !== undefined) return
     this.shown = true
-    return {seq:this.pending.seq,text:issue ?? this.pending.text}
+    return {seq:this.pending.seq,text:issue ?? text}
   }
 }

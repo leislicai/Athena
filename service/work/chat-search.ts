@@ -46,7 +46,11 @@ export function* publicMessages(events: readonly SessionEvent[], includeNotices=
         receipt.call(b.id,b.name)
         check.call(b.id,b.name)
       }
-      if (receipt.active || blocks.some(b=>b.type==='tool-call')) continue
+      if (receipt.active) continue
+      if (blocks.some(b=>b.type==='tool-call')) {
+        if (draft.active) draft.submission(seq,blocks)
+        continue
+      }
       const body=blocks.flatMap(b=>b.type==='text'?[b.text]:[]).join('').trim()
       if (draft.active) draft.candidate(seq,body)
       else if (body && !check.text) yield {seq,role:'assistant',body}

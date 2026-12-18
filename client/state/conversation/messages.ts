@@ -181,7 +181,8 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       if (receipt.active) continue
       const intermediate = event.data.message.content.some(block => block.type === 'tool-call')
       if (draft.active) {
-        if (!intermediate) draft.candidate(event.seq, textOf(event.data.message.content))
+        if (intermediate) draft.submission(event.seq, event.data.message.content)
+        else draft.candidate(event.seq, textOf(event.data.message.content))
         continue
       }
       const text = audit.text ? (intermediate || shownCheck === audit.text ? '' : audit.text) : textOf(event.data.message.content)

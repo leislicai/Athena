@@ -20,6 +20,7 @@ import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
 import { LibraryStore } from '../../service/library/store.ts'
 import { GoalStore } from '../../service/goal/store.ts'
 import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
+import { publicMessages } from '../../service/work/chat-search.ts'
 import { WorkStore } from '../../service/work/store.ts'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 
@@ -63,7 +64,7 @@ async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
     side.followup(prompt(text, rpcId))
     await side.whenIdle()
   }
-  return {ctx,store,mainId,sideId,adapter,send,db,library,root,runtime}
+  return {ctx,store,mainId,sideId,side,adapter,send,db,library,root,runtime}
 }
 
 it('binds each single choice to one explicit answer, with no fallback for malformed results',()=>{
@@ -98,6 +99,7 @@ it('round-trips one blocking question through the native loop and keeps chat set
   const sending=send('r','Φ')
   await Promise.race([ready.promise,sending.then(()=>{throw Error('loop finished without awaiting user input')})])
   expect(adapter.requests).toHaveLength(1)
+  expect(JSON.stringify(adapter.requests[0])).not.toContain('athena_submit_reply')
   lab.set('A',true)
   answer.resolve({answers:[{id:'q',selected:[],custom:'Ω'}]})
   await sending
@@ -231,4 +233,42 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
   expect(lab.get(sideId).style).toBe('balanced')
   pref.update({action:'forget'})
   expect(pref.read()).toEqual({mode:'auto',effective:'balanced',votes:[]})
+})
+
+it('keeps one delivery repair in the native loop and reuses grounded constraints after an update',async()=>{
+  const {store,side,sideId,adapter,send}=await setup([
+    toolCallResponse('s1','athena_submit_reply',{action:'new',anchor:'α',requirements:[{quote:'β',test:'maxLines',limit:1}],body:'Ω\nΔ'}),
+    toolCallResponse('s2','athena_submit_reply',{action:'continue',requirements:[],body:'Ω'}),
+    toolCallResponse('s3','athena_submit_reply',{action:'update',anchor:'γ',requirements:[],body:'Θ'}),
+  ])
+  store.translation.lab.set('F',true)
+  await send('r1','α β')
+  expect(adapter.requests).toHaveLength(2)
+  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('超过 1 行')
+  await send('r2','γ')
+  expect(adapter.requests).toHaveLength(3)
+  expect(JSON.stringify(adapter.requests[2]?.messages)).toContain('maxLines')
+  expect(store.translation.ledger.state(sideId,null).delivery).toMatchObject({
+    goal:{quote:'α'},change:{quote:'γ'},rules:[{quote:'β',test:'maxLines',limit:1}],
+  })
+  expect([...publicMessages(side.session.snapshotEvents())].filter(m=>m.role==='assistant').map(m=>m.body)).toEqual(['Ω','Θ'])
+})
+
+it('uses the actual answer for delivery and stops at one correction when the requirement still fails',async()=>{
+  const {ctx,store,side,sideId,adapter,send}=await setup([
+    toolCallResponse('k','ask_user_question',{questions:[
+      {id:'q',question:'Φ?',options:[{label:'α'},{label:'β'}],multi_select:false}
+    ]}),
+    toolCallResponse('s1','athena_submit_reply',{action:'new',anchor:'Φ',requirements:[{quote:'Ω',test:'contains',literal:'Ω'}],body:'Δ'}),
+    toolCallResponse('s2','athena_submit_reply',{action:'new',anchor:'Φ',requirements:[],body:'Θ'}),
+  ])
+  store.translation.lab.set('F',true)
+  ctx.on('user-questions/request',async()=>({answers:[{id:'q',selected:[],custom:'Ω'}]}))
+  await send('r','Φ')
+  expect(adapter.requests).toHaveLength(3)
+  expect(store.translation.ledger.state(sideId,null).delivery?.rules).toMatchObject([{quote:'Ω'}])
+  const events=side.session.snapshotEvents()
+  expect([...publicMessages(events)].filter(m=>m.role==='assistant').map(m=>m.body)).toEqual(['Θ'])
+  expect(events.some(event=>event.type==='user/message' && event.data.source.kind==='plugin:athena-work' &&
+    event.data.source.labReview?.outcome==='unverified')).toBe(true)
 })

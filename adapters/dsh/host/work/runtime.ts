@@ -23,6 +23,8 @@ import { isScheduledRun } from './schedule-delivery.ts'
 import { workBrief } from '../../../../service/translation/collaboration.ts'
 import { describeRequirements } from '../../../../service/translation/dialogue.ts'
 import { summaryLabels } from '../../../../service/translation/expression.ts'
+import { isDeliveryGroup } from '../../../../service/translation/lab.ts'
+import { registerSubmission, submitName } from '../translation/submission.ts'
 import { humanText, TranslationRuntime } from '../translation/runtime.ts'
 import { includeDeliveredSummaries, mainSummaryPrompt } from './main-summary.ts'
 import { isWorkSource, workMessage, type AthenaWorkSource } from './message.ts'
@@ -129,6 +131,9 @@ export class WorkRuntime {
   /** Attach session and pre-step listeners; returns their disposer. */
   install(): () => void {
     const disposers = [
+      registerSubmission(this.ctx,agent=>agent.session.header.origin!=='subagent' &&
+        isDeliveryGroup(this.store.translation.lab.pinned(agent.session.id)),
+        agent=>this.translations.submission(this.bindingOf(agent.session.id))),
       this.ctx.systemPrompt.section({
         name:'athena:clarification',order:this.ctx.systemPrompt.getSectionOrder('TEAM_POLICY')+60,
         text:({agent})=>agent ? this.translations.policy(agent.session.id) : '',
@@ -147,8 +152,10 @@ export class WorkRuntime {
           this.translations.stage(session,user?.source.rpcId)
         }
         const setup=await next()
-        if(!this.store.translation.lab.pinned(session))return setup
-        return {...setup,allowedToolNames:(setup.allowedToolNames??['ask_user_question']).filter(name=>name==='ask_user_question')}
+        const pinned=this.store.translation.lab.pinned(session)
+        if(!pinned)return setup
+        const allowed=isDeliveryGroup(pinned)?['ask_user_question',submitName]:['ask_user_question']
+        return {...setup,allowedToolNames:allowed.filter(name=>!setup.allowedToolNames || setup.allowedToolNames.includes(name))}
       }),
       this.ctx.on('session/event', (session, event) => {
         this.track(session.id, event)
@@ -171,6 +178,7 @@ export class WorkRuntime {
   }
 
   guardIntent(sessionId: string, name: string, args: unknown): string | undefined {
+    if(name===submitName)return this.translations.guard(this.bindingOf(sessionId),name,args)
     if(name!=='ask_user_question' && this.store.translation.lab.pinned(sessionId))
       return '对照旁聊只使用本对话及随消息选择的资料，不能调用其他工具。'
     if (this.isGoalTurn(sessionId) || this.isScheduledTurn(sessionId)) return
@@ -564,7 +572,8 @@ export class WorkRuntime {
     const input = human && this.store.mainFor(sessionId) === sessionId
       ? includeDeliveredSummaries(payload.agent, decision.messages) : decision.messages
     const workDecision = { ...decision,
-      messages: isolated ? input.filter(m=>m.source.kind==='user' || m.source.kind==='plugin:athena-assistant')
+      messages: isolated ? input.filter(m=>m.source.kind==='user' || m.source.kind==='plugin:athena-assistant' ||
+        (m.source.kind==='plugin:athena-work' && m.source.deliveryRepair && m.source.requestId===requestId && !human))
         : this.inject(input, binding, payload.turn, decision.startsRequestSeries === true,
         human === undefined ? undefined : decision.messages[human.index]) }
     const libraryDecision = this.libraryRuntime === undefined ? workDecision
