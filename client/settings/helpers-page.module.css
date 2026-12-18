@@ -4,13 +4,13 @@
 .muted, .notice { font-size: 13px; color: var(--athena-muted); }
 .notice { margin-bottom: 12px; color: var(--athena-success); }
 .history, .history label, .pagination { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.history label { min-width: 0; font-size: 13px; }
+.history label { min-width: 0; max-width: 100%; font-size: 13px; }
 .form, .skillFieldset { margin: 0; padding: 0; border: none; min-width: 0; }
 .form:not(:has(> :not([hidden]))) { display: none; }
 .basics, .overview { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; }
 .overview { line-height: 1.65; font-size: 14px; overflow-wrap: anywhere; }
-.overview h3 { font-size: 13px; margin: 0 0 5px; color: var(--athena-text-secondary); font-weight: 550; }
-.overview p { white-space: pre-wrap; margin: 0; }
+.overview h3 { font-size: 14px; margin: 0 0 6px; color: var(--athena-text); font-weight: 580; }
+.overview p { color: var(--athena-text-secondary); white-space: pre-wrap; margin: 0; }
 .overview p + p { margin-top: 6px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; color: var(--athena-text-secondary); }
 .tags span { padding: 3px 9px; background: var(--athena-chat-hover); border-radius: 8px; font-size: 13px; color: var(--athena-text); }
@@ -18,17 +18,20 @@
 .advanced label { margin-top: 14px; }
 .pagination[hidden] { display: none; }
 .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; color: var(--athena-text-secondary); font-size: 13px; }
-.field textarea { resize: vertical; }
+.field textarea { resize: vertical; line-height: 1.65; }
 .field :is(input, textarea):read-only:not(:disabled) { background: var(--athena-chat-hover); border-color: transparent; }
 .skillFieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .skillFieldset legend { padding: 0 0 6px; }
 .skillFieldset[hidden], .basics[hidden] { display: none; }
 .checkList { display: grid; gap: 4px; }
-.checkRow { display: flex; align-items: start; gap: 9px; padding-block: 6px; }
+.checkRow { display: flex; align-items: start; gap: 9px; padding: 10px 8px; border-radius: 10px; cursor: pointer; }
+.checkRow:hover { background: var(--athena-chat-hover); }
+.checkRow:has(input:checked) { background: var(--athena-choice); }
 .checkRow span { display: grid; min-width: 0; gap: 4px; }
 .checkRow small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pagination { justify-content: space-between; }
 .detail > div:last-of-type { justify-content: flex-end; }
+.version { border-radius: 8px; padding: 3px 8px; background: var(--athena-chat-hover); }
 @container (max-width: 540px) {
   .basics { grid-template-columns: minmax(0, 1fr); }
 }

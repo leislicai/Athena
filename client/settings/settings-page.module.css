@@ -1,24 +1,144 @@
-.frame {height:100%;min-height:0;container:settings / inline-size;color:var(--athena-text)}
-.page {height:100%;min-height:0;display:flex;overflow:hidden;max-width:1410px;margin:auto}
-.content {flex:1;min-width:0;min-height:0;overflow:clip}
-.content[hidden] {display:none}
-.tabs {padding:14px 14px 24px;flex:none;width:183px;box-sizing:border-box;overflow:auto;border-right:1px solid var(--athena-chat-line)}
-.tabs small {display:block;padding:16px 12px 8px;font-size:12px;color:var(--athena-text-secondary)}
-.tabs button {cursor:pointer;border:0;color:inherit;display:flex;align-items:center;gap:10px;width:100%;font:inherit;font-size:14px;line-height:20px;text-align:left;padding:11px 12px;border-radius:13px;background:none;margin-bottom:3px}
-.tabs svg {flex:none}
-.tabs button:hover {background:var(--athena-chat-hover)}
-.tabs button[aria-current=page] {background:var(--athena-choice);color:var(--athena-choice-ink);font-weight:550}
-.tabs button:focus-visible {outline:2px solid var(--athena-marker);outline-offset:-2px}
-.content > :is(section,div) {padding-top:24px}
-@container settings (max-width:980px) {
- .page {flex-direction:column}
- .tabs {width:100%;padding:5px 20px;display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;border-right:none;border-bottom:1px solid var(--athena-chat-line)}
- .tabs small {display:none}
- .tabs button {white-space:nowrap;padding:8px 12px;font-size:13px;gap:7px;margin:0}
- .content > :is(section,div) {padding-top:18px}
+.frame {
+  height: 100%;
+  min-height: 0;
+  container: settings / inline-size;
+  color: var(--athena-text);
 }
-@container settings (max-width:730px) {
- .tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6px 10px;gap:2px}
- .tabs button {justify-content:center;padding:6px 3px;white-space:normal;text-align:center;line-height:17px;font-size:12px}
- .tabs svg {display:none}
+.page { display: flex; height: 100%; min-height: 0; }
+.content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  container: preferences / inline-size;
+}
+.content[hidden], .paneBody[hidden] { display: none; }
+.content > :is(section, div) {
+  --page-width: 1080px;
+  padding: 24px max(clamp(18px, 4cqi, 48px), (100% - var(--page-width)) / 2) 32px;
+}
+.content > :is(section, div) > header {
+  align-items: center;
+  margin-bottom: 22px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--athena-chat-line);
+}
+.content > :is(section, div) > header h1 { font-size: 23px; line-height: 32px; font-weight: 600; }
+.content > :is(section, div) > header p { font-size: 14px; line-height: 1.6; margin-top: 5px; color: var(--athena-text-secondary); }
+.content > :is(section, div) > header button { min-height: 36px; padding-inline: 16px; font-weight: 500; }
+.content :is(input, textarea, select):not([type=checkbox], [type=radio]) { font-size: 14px; }
+.content :is(input[type=checkbox], input[type=radio]) { width: 16px; height: 16px; flex: none; vertical-align: middle; }
+
+/* Navigation and the catalog share the same control, including when folded. */
+.navigation, .index {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+.navigation {
+  flex: none;
+  width: clamp(192px, 19cqi, 224px);
+  padding: 18px 12px 14px;
+  border-inline-end: 1px solid var(--athena-chat-line);
+  background: color-mix(in srgb, var(--athena-chat-hover) 40%, var(--athena-chat-ground));
+}
+.paneBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.paneBody > * { flex: none; min-width: 0; }
+.navigation .paneBody { padding-top: 12px; gap: 16px; }
+.toggle, .group summary, .group button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  border-radius: 10px;
+  border: none;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 21px;
+}
+.toggle { flex: none; font-weight: 550; }
+.toggle svg, .group svg { flex: none; }
+.toggle svg { margin-inline-start: auto; color: var(--athena-text-secondary); }
+.toggle small { color: var(--athena-text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.navigation .toggle { font-size: 18px; font-weight: 600; min-height: 40px; }
+.group summary { list-style: none; font-size: 12px; color: var(--athena-text-secondary); font-weight: 500; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 0 auto;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+}
+.group[open] summary::after { transform: translateY(-2px) rotate(45deg); }
+.group:not([open]):has([aria-current]) summary { color: var(--athena-marker); }
+.group button { min-height: 40px; margin-top: 2px; }
+.group button[aria-current=page] { background: var(--athena-choice); color: var(--athena-choice-ink); font-weight: 550; }
+.toggle:hover, .group summary:hover, .group button:hover { background: var(--athena-hover); }
+.navigation :is(button, summary):focus-visible, .toggle:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: -2px; }
+.navigation[data-open=false] { width: 56px; padding-inline: 9px; }
+:is(.navigation, .index)[data-open=false] .toggle { justify-content: center; padding-inline: 0; }
+:is(.navigation, .index)[data-open=false] .toggle svg { margin: 0; }
+:is(.navigation, .index)[data-open=false] .toggle :is(span, small) { display: none; }
+
+.index .toggle { margin-bottom: 8px; }
+.index .paneBody { gap: 5px; padding-inline-end: 2px; }
+.index .paneBody > nav { width: 100%; margin-bottom: 6px; }
+.index .paneBody > :is(input, select) { width: 100%; margin-bottom: 4px; border-radius: 11px; }
+.index .paneBody > label { display: flex; align-items: center; padding: 2px 4px 8px; gap: 6px; font-size: 13px; color: var(--athena-text-secondary); }
+.index .paneBody > p { font-size: 13px; padding: 12px 8px; color: var(--athena-text-secondary); }
+
+/* In a narrow pane keep the six destinations accessible without a second rail. */
+@container settings (max-width: 880px) {
+  .page { flex-direction: column; }
+  .navigation, .navigation[data-open=false] {
+    width: 100%;
+    max-height: 34%;
+    padding: 4px 12px 6px;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--athena-chat-line);
+  }
+  .navigation .toggle, .navigation[data-open=false] .toggle { font-size: 14px; min-height: 32px; padding: 4px 8px; justify-content: start; }
+  .navigation[data-open=false] .toggle span { display: inline; }
+  .navigation[data-open=false] .toggle svg { margin-left: auto; }
+  .navigation .paneBody { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; gap: 6px; }
+  .navigation .paneBody[hidden] { display: none; }
+  .group summary, .group button { padding: 5px 8px; font-size: 13px; min-height: 32px; margin: 0; }
+  .group summary { font-size: 12px; }
+  .group svg { width: 16px; }
+}
+@container settings (max-width: 540px) {
+  .navigation .paneBody { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .group[open] button { padding-left: 18px; }
+}
+@container preferences (max-width: 720px) {
+  .content > :is(section, div) { padding-top: 16px; }
+  .content > :is(section, div) > header { margin-bottom: 14px; padding-bottom: 14px; }
+  .content > :is(section, div) > header h1 { font-size: 21px; line-height: 28px; }
+  .content > :is(section, div) > header p { font-size: 13px; }
+  .content > :is(section, div) > header button { min-height: 32px; padding-inline: 12px; }
+  .index .paneBody { max-height: clamp(160px, 32dvh, 260px); }
+  .index[data-open=false] .toggle { padding: 6px 10px; margin: 0; }
+  .index[data-open=false] .toggle :is(span, small) { display: inline; }
+  .index[data-open=false] .toggle svg { margin-left: auto; }
 }

@@ -4,6 +4,7 @@ import type { SettingsPathOpView } from '@athena/platform/api-remotes/client'
 import type { AthenaKey } from '../locales.ts'
 import type { SharedConversation } from '../state/shared-conversation.ts'
 import type { ModelConnectionsStore, ProviderConnectionView } from '../state/model-connections.ts'
+import { SettingsPane } from './panes.tsx'
 import { CatalogCard } from './catalog-card.tsx'
 import { AddProvider } from './add-provider.tsx'
 import { StatusChip } from '../shell/status-chip.tsx'
@@ -74,9 +75,8 @@ export function ModelConnectionsPage({ t, store, conversation, selectedProvider 
     {state.status === 'error' ? <p className={ui.error} role="alert">{t('connections.loadError')}
       <button type="button" onClick={() => { void store.refresh() }}>{t('connections.retry')}</button></p> : null}
     {state.status === 'loading' && providers.length === 0 ? <p>{t('connections.loading')}</p> : null}
-    <div className={`${ui.split} ${ui.catalog}`}>
-      <nav className={ui.index} aria-label={t('connections.providers')}>
-        <h2>{t('prefs.connected')}</h2>
+    <div className={ui.catalog}>
+      <SettingsPane t={t} title={t('prefs.connected')} count={providers.length} label={t('connections.providers')}>
         {providers.map(item => <CatalogCard key={item.provider} t={t} title={item.row.entry.displayName}
           selected={provider?.provider === item.provider} busy={removing}
           onSelect={() => setSelected(item.provider)}
@@ -85,7 +85,7 @@ export function ModelConnectionsPage({ t, store, conversation, selectedProvider 
           {state.catalog?.default.provider === item.provider ? <small>{t('connections.default')}</small> : null}
           <ProviderStatus t={t} provider={item} />
         </CatalogCard>)}
-      </nav>
+      </SettingsPane>
       {provider === undefined ? <div className={ui.detail}>{t('connections.empty')}</div>
         : <ProviderDetails key={provider.provider} t={t} store={store} provider={provider} conversation={conversation} editRequest={editTarget?.provider === provider.provider ? editTarget.request : 0} />}
     </div>

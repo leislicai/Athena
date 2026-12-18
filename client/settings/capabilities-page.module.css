@@ -18,7 +18,7 @@
   background: var(--athena-chat-hover);
   color: var(--athena-text);
 }
-.schemaBody { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin: 0; border-radius: var(--athena-radius-md); font-size: 13px; }
+.schemaBody { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin: 0; border-radius: var(--athena-radius-md); font-size: 13px; line-height: 1.65; }
 .sourceDialog[role=dialog] {
   display: flex;
   flex-direction: column;
@@ -28,6 +28,8 @@
 .sourceDialog > * { flex: none; }
 .sourceGrid { align-items: start; gap: 18px; }
 .sourceGrid aside > div { display: grid; gap: 6px; }
+.sourceGrid aside > div > button { background: transparent; }
+.sourceGrid aside > div > button:hover { background: var(--athena-chat-hover); }
 .sourceGrid aside > div > button { display: grid; text-align: start; border-radius: var(--athena-radius-md); }
 .sourceGrid aside button[aria-pressed=true] { background: var(--athena-choice); }
 .sourceForm { min-width: 0; }
@@ -36,9 +38,9 @@
   .sourceGrid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.guide { line-height: 1.75; overflow-wrap: anywhere; font-size: 15px; }
-.guide h3 { font-size: 14px; margin: 22px 0 8px; }
-.guide p { margin: 0 0 14px; white-space: pre-wrap; }
+.guide { line-height: 1.75; overflow-wrap: anywhere; font-size: 14px; max-width: 68ch; }
+.guide h3 { font-size: 14px; font-weight: 580; margin: 20px 0 6px; }
+.guide p { color: var(--athena-text-secondary); margin: 0 0 14px; white-space: pre-wrap; }
 .guide summary { cursor: pointer; font-size: 13px; color: var(--athena-text-secondary); margin-bottom: 10px; }
 .guide details { border-top: 1px solid var(--athena-chat-line); padding-top: 14px; margin-top: 20px; }
 .sourceForm .hint { margin: 0; padding: 12px 14px; background: var(--athena-chat-hover); border-radius: 12px; line-height: 1.6; font-size: 13px; }

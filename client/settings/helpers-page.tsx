@@ -11,6 +11,7 @@ import type {
 import type { AthenaKey } from '../locales.ts'
 import type { AssistantState, AssistantStore } from '../state/assistants.ts'
 import { describeTool, skillGuide, toolLabel } from './capability-labels.ts'
+import { SettingsPane } from './panes.tsx'
 import { CatalogCard } from './catalog-card.tsx'
 import ui from '../theme/page.module.css'
 import css from './helpers-page.module.css'
@@ -233,9 +234,8 @@ export function HelpersPage({ t, store, state, models }: Props) {
       </header>
       {state.error !== null ? <p className={ui.error} role="alert">{t(state.error === 'load' ? 'assistant.loadError' : 'assistant.actionError')} <button type="button" className={ui.subtle} disabled={state.loading} onClick={() => { void store.load(state.sessionId) }}>{t('capabilities.retry')}</button></p> : null}
       {state.notice !== null ? <p className={css.notice} role="status">{t(`assistant.notice.${state.notice}`)}</p> : null}
-      <div className={`${ui.split} ${ui.catalog}`}>
-        <aside className={ui.index} aria-label={t('assistant.list')}>
-          <h2>{t('assistant.list')}</h2>
+      <div className={ui.catalog}>
+        <SettingsPane t={t} title={t('assistant.list')} count={listedAssistants.length}>
           <nav className={ui.tabs}>{(['default', 'personal'] as const).map(value => <button type="button" key={value} aria-pressed={origin === value} onClick={() => { setTab('basics'); setOrigin(value); setSelectedAssistantId(null); setNewConfig(null); setConfig(null); setEditing(false) }}>{t(value === 'default' ? 'prefs.builtin' : 'prefs.mine')}</button>)}</nav>
           {state.loading && listedAssistants.length === 0 ? <p className={css.muted}>{t('assistant.loading')}</p> : null}
           {!editingNew && !state.loading && listedAssistants.length === 0 ? <p className={css.muted}>{t(origin === 'personal' ? 'prefs.emptyHelpers' : 'prefs.noHelpers')}</p> : null}
@@ -257,7 +257,7 @@ export function HelpersPage({ t, store, state, models }: Props) {
               </li>
             ))}
           </ul>
-        </aside>
+        </SettingsPane>
         <div className={`${ui.detail} ${css.detail}`}>
           {form === null || (!editingNew && detail === null) ? (
             <p className={css.muted}>{t(state.loading ? 'assistant.loading' : 'assistant.selectHint')}</p>

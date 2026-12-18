@@ -4,6 +4,7 @@ import type { AthenaAtomicTool, AthenaPersonalToolConfig } from '@athena/contrac
 import type { AthenaKey } from '../locales.ts'
 import type { AssistantState, AssistantStore } from '../state/assistants.ts'
 import { describeTool, toolLabel } from './capability-labels.ts'
+import { SettingsPane } from './panes.tsx'
 import { CatalogCard } from './catalog-card.tsx'
 import { ToolSources } from './tool-sources.tsx'
 import ui from '../theme/page.module.css'
@@ -50,8 +51,8 @@ export function ToolsPage({ t, store, state }: {
         <button type="button" className={ui.primary} onClick={() => { setSourcesOpen(true); void store.loadToolSources() }}>{t('prefs.sources')}</button></div></header>
     {state.toolsError ? <p className={ui.error} role="alert">{t('capabilities.error')}</p> : null}
     {state.toolSourceError === null ? null : <p className={ui.error} role="alert">{state.toolSourceError}</p>}
-    <div className={`${ui.split} ${ui.catalog}`}>
-      <aside className={ui.index}><h2>工具列表</h2>
+    <div className={ui.catalog}>
+      <SettingsPane t={t} title={t('settings.toolList')} count={matches.length}>
         <nav className={ui.tabs}><button type="button" aria-pressed={origin === 'default'} onClick={() => switchOrigin('default')}>{t('prefs.builtin')}</button><button type="button" aria-pressed={origin === 'personal'} onClick={() => switchOrigin('personal')}>{t('prefs.mine')}</button></nav>
         <input type="search" aria-label={t('capabilities.searchTools')} placeholder={t('capabilities.searchTools')} value={search} onChange={event => setSearch(event.target.value)} />
         <select aria-label="工具来源" value={source} onChange={event => setSource(event.target.value)}>
@@ -72,7 +73,7 @@ export function ToolsPage({ t, store, state }: {
           } : undefined}>
           <span className={css.excerpt}>{description(tool)}</span><small>{sourceLabel(tool.source)}{tool.source === 'mcp' && tool.sourceLabel ? ` · ${tool.sourceLabel}` : ''} · {tool.available === false ? '等待连接' : t(tool.system ? 'capabilities.system' : tool.enabled ? 'capabilities.enabled' : 'capabilities.disabled')}</small>
         </CatalogCard>)}
-      </aside>
+      </SettingsPane>
       <section className={`${ui.detail} ${css.detail}`}>
         {current === undefined ? <p>{t('capabilities.chooseTool')}</p> : <>
           <header className={ui.row}><h2>{draft === null ? label(current) : '个人工具配置'}</h2>

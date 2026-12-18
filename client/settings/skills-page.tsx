@@ -4,6 +4,7 @@ import type { AthenaSkillDetail, AthenaSkillSaveRequest } from '@athena/contract
 import type { AthenaKey } from '../locales.ts'
 import type { AssistantState, AssistantStore } from '../state/assistants.ts'
 import { skillGuide } from './capability-labels.ts'
+import { SettingsPane } from './panes.tsx'
 import { CatalogCard } from './catalog-card.tsx'
 import ui from '../theme/page.module.css'
 import css from './capabilities-page.module.css'
@@ -112,8 +113,8 @@ export function SkillsPage({ t, store, state }: {
         <button type="button" onClick={() => { void store.loadSkills() }}>{t('capabilities.retry')}</button>
       </p>
     )}
-    <div className={`${ui.split} ${ui.catalog}`}>
-      <aside className={ui.index}><h2>技能列表</h2>
+    <div className={ui.catalog}>
+      <SettingsPane t={t} title={t('settings.skillList')} count={matches.length}>
         <nav className={ui.tabs}><button type="button" aria-pressed={origin === 'default'} onClick={() => { setOrigin('default'); setCreating(false); setEditing(false); setTab('instructions'); setNotice(null); if (creating) setDraft(null) }}>{t('prefs.builtin')}</button><button type="button" aria-pressed={origin === 'personal'} onClick={() => { setOrigin('personal'); setCreating(false); setEditing(false); setTab('instructions'); setNotice(null); if (creating) setDraft(null) }}>{t('prefs.mine')}</button></nav>
         <input type="search" aria-label={t('capabilities.searchSkills')} placeholder={t('capabilities.searchSkills')}
         value={search} onChange={event => setSearch(event.target.value)} />
@@ -138,7 +139,7 @@ export function SkillsPage({ t, store, state }: {
             {skill.provider === undefined ? '' : ` · ${skill.provider}`}
             {skill.version === undefined ? '' : ` · v${skill.version}`} · {t(skill.enabled ? 'capabilities.enabled' : 'capabilities.disabled')}</small>
         </CatalogCard>)}
-      </aside>
+      </SettingsPane>
       <div className={`${ui.detail} ${css.detail}`}>
         {loading ? <p>{t('capabilities.loading')}</p> : draft === null ? <p>{t('capabilities.chooseSkill')}</p> : <>
           <header className={ui.row}><h2>{creating ? t('capabilities.newSkill') : current?.name ?? detail?.skill.name}</h2>

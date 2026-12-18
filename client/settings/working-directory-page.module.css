@@ -1,13 +1,14 @@
 .card, .location, .action, .confirm, .result { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.card { max-width: 760px; gap: 20px; }
+.card { gap: 22px; }
 .label, .buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .path {
-  padding: 16px;
+  padding: 14px 16px;
   border-radius: var(--athena-radius-lg);
   background: var(--athena-chat-hover);
   color: var(--athena-text);
   font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .action > button { justify-self: start; }
 .confirmText, .offline, .notice, .warning { font-size: 13px; color: var(--athena-text-secondary); }
@@ -15,9 +16,13 @@
 .notice { color: var(--athena-success); }
 .warning { color: var(--athena-warning); }
 
-.card { padding: clamp(16px, 3cqi, 28px); border-radius: 18px; border: 1px solid var(--athena-chat-line); }
-.label { font-size: 15px; font-weight: 500; }
+.card { padding: clamp(16px, 3cqi, 28px); border-radius: 16px; border: 1px solid var(--athena-chat-line); background: var(--athena-panel); }
+.location { border-bottom: 1px solid var(--athena-chat-line); padding-bottom: 22px; }
+.location svg { color: var(--athena-marker); }
+.label { font-size: 16px; font-weight: 570; }
 .advice { display: grid; gap: 5px; font-size: 13px; line-height: 1.65; color: var(--athena-text-secondary); }
-.advice h3 { color: var(--athena-text); }
+.advice h3 { color: var(--athena-text); font-weight: 570; }
+.advice p { display: flex; gap: 9px; }
+.advice p::before { content: ""; background: var(--athena-muted); border-radius: 50%; width: 4px; height: 4px; flex: none; margin-top: 9px; }
 .confirm { padding-top: 18px; border-top: 1px solid var(--athena-chat-line); }
 .confirm .path { background: var(--athena-choice); color: var(--athena-choice-ink); }

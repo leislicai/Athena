@@ -146,12 +146,23 @@ it('opens memory directly and visits all six settings sections without applying 
     conversation={models.conversation as never} modelConnections={models.store} libraryStore={library} libraryState={library.getSnapshot()}
     assistantStore={assistants} assistantState={assistants.getSnapshot()} pickDirectory={pickDirectory} />)
   expect(screen.queryByRole('button', { name:t('lab.title') })).toBeNull()
+  click('收起设置')
+  expect(screen.queryByRole('button', { name: t('settings.models') })).toBeNull()
+  click('展开设置')
   expect(onMemory).toHaveBeenCalledOnce()
   expect(screen.getByRole('heading', { name: '测试记忆页' })).toBeTruthy()
   for (const key of ['settings.assistants', 'capabilities.skills', 'capabilities.tools', 'settings.models', 'settings.workingDirectory', 'nav.memory'] as const) {
     click(t(key))
     expect(screen.getByRole('button', { name: t(key), current: 'page' })).toBeTruthy()
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(key === 'nav.memory' ? '测试记忆页' : t(key))
+    if (key === 'capabilities.skills') {
+      const query = screen.getByRole('searchbox')
+      change(query, 'abc')
+      click('收起技能列表')
+      expect(screen.queryByRole('searchbox')).toBeNull()
+      click('展开技能列表')
+      expect(screen.getByRole('searchbox')).toHaveProperty('value', 'abc')
+    }
     if (key === 'capabilities.tools') {
       click('工具连接')
       expect(screen.getByRole('dialog')).toBeTruthy()
