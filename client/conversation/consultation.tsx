@@ -31,7 +31,7 @@ export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:str
   const lab=useContext(LabContext)
   const pref=lab?.state.value?.preference
   if(!lab || !pref)return null
-  const vote=pref.votes.find(v=>v.requestId===requestId)?.value
+  const vote=pref.votes.find(v=>v.sessionId===sessionId && v.requestId===requestId)?.value
   return <select className={css.rate} disabled={!!lab.state.saving} aria-label={t('lab.feedback')} title={t('lab.feedback')}
     value={vote??''} onChange={event=>{
       const value=event.currentTarget.value as NonNullable<AthenaQuestionUpdate['value']>

@@ -107,11 +107,13 @@ it('submits a single explicit answer, never a stale choice or empty custom value
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
   const base={...off,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{
-    ...off,preference:{...base.preference,votes:[{requestId:'r',value:'missed'}]}}:base))
-  const store=new LabStore({get:async()=>ok(base),set:async()=>ok(base),preferences})
+    ...off,preference:{...base.preference,votes:[{sessionId:'s',requestId:'r',value:'missed'}]}}:base))
+  const other={...base,preference:{...base.preference,votes:[{sessionId:'other',requestId:'r',value:'right' as const}]}}
+  const store=new LabStore({get:async()=>ok(other),set:async()=>ok(base),preferences})
   render(<LabProvider store={store}><QuestionFeedback t={t} requestId="r" sessionId="s"/>
     <QuestionPreferencePanel t={t}/></LabProvider>)
-  const select=await screen.findByRole('combobox')
+  const select=await screen.findByRole('combobox') as HTMLSelectElement
+  expect(select.value).toBe('')
   fireEvent.change(select,{target:{value:'missed'}})
   await screen.findByText(t('lab.undo'))
   expect(preferences).toHaveBeenCalledExactlyOnceWith({action:'rate',sessionId:'s',requestId:'r',value:'missed'})

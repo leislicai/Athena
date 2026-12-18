@@ -1,7 +1,7 @@
 import UserQuestions from '../../../interaction/user-questions/src/index.ts'
 import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
 import { singleChoice, submittedAnswer } from '../../contracts/clarification.ts'
-import { guidance } from '../../service/translation/guidance.ts'
+import { guidance, styleHint } from '../../service/translation/guidance.ts'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -122,8 +122,12 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
   const {store,adapter,send,db,sideId,mainId}=await setup([textResponse('α'),textResponse('β'),textResponse('γ')])
   const lab=store.translation.lab
   await send('x','X')
+  lab.preferences.update({action:'set',mode:'fewer'})
   lab.set('D',true)
   await send('y','Y')
+  const second=adapter.requests[1]!.messages
+  expect(JSON.stringify(second.find(m=>m.role==='system'))).not.toContain(styleHint('fewer'))
+  expect(JSON.stringify(second.filter(m=>m.role==='user'))).toContain(styleHint('fewer'))
   expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,continuity:true,parse:false,audit:false})
   lab.set('E',true)
   await send('z','Z')
@@ -212,6 +216,7 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
   }
   rate('3','missed')
   expect(pref.read().votes).toHaveLength(3)
+  expect(pref.read().votes[0]).toMatchObject({sessionId:mainId,requestId:'3',value:'missed'})
   expect(pref.read().effective).toBe('more')
   lab.set('D',true)
   expect(lab.capture(sideId,'4','Ω',[]).style).toBe('balanced')

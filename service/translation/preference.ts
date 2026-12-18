@@ -18,8 +18,8 @@ export class QuestionPreferences {
 
   read() {
     const mode = (this.db.prepare('SELECT mode FROM tr_preference WHERE id=1').get()?.mode ?? 'auto') as Mode
-    const votes = this.db.prepare('SELECT request AS requestId,value FROM tr_feedback ORDER BY seq DESC LIMIT 12')
-      .all() as unknown as {requestId:string; value:Feedback}[]
+    const votes = this.db.prepare('SELECT session AS sessionId,request AS requestId,value FROM tr_feedback ORDER BY seq DESC LIMIT 12')
+      .all() as unknown as {sessionId:string; requestId:string; value:Feedback}[]
     const delta = votes.reduce((n,v) => n + (v.value==='missed' ? 1 : v.value==='excess' ? -1 : 0),0)
     const effective:QuestionStyle = mode!=='auto' ? mode : delta>=3 ? 'more' : delta<=-3 ? 'fewer' : 'balanced'
     return {mode,effective,votes}

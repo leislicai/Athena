@@ -15,6 +15,7 @@ export interface AthenaQuestionPreference {
   readonly mode: 'auto' | 'fewer' | 'balanced' | 'more'
   readonly effective: 'fewer' | 'balanced' | 'more'
   readonly votes: readonly {
+    readonly sessionId: string
     readonly requestId: string
     readonly value: 'missed' | 'right' | 'excess'
   }[]

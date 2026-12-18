@@ -18,7 +18,7 @@ export const guidance=[
 export const isolation='当前是独立旁聊，只使用本对话与随消息选择的资料。不能搜索其他来源、创建或登记文件、对外操作、保存偏好或声称已完成这些操作。若任务必需的资料缺失，提示用输入框旁的加号选择资料。只在聊天中答复。'
 
 export function styleHint(style?:QuestionStyle) {
-  if(style==='fewer')return '用户倾向少被打断。成本相近时，可逆的选择优先采用合理默认，不替用户作不可逆的决定。'
-  if(style==='more')return '用户希望在关键方向不明时参与选择。成本相近且选错会导致明显返工时，优先确认。普通细节仍自行处理。'
-  return ''
+  if(style==='fewer')return '本轮提问偏好为少打断。成本相近时，可逆的选择优先采用合理默认，不替用户作不可逆的决定。'
+  if(style==='more')return '本轮提问偏好为多确认。成本相近且选错会导致明显返工时，优先确认。普通细节仍自行处理。'
+  return '本轮提问偏好为均衡，按常规标准判断。'
 }
