@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Collaboration, IntentChange, IntentFrame, WorkInput } from '../../contracts/translation.ts'
+import type { Collaboration, DeliveryIntent, IntentChange, IntentFrame, WorkInput } from '../../contracts/translation.ts'
 import { advanceIntent } from './dialogue.ts'
 import { acceptOutput, holds, outputBasis, rememberTurn, advanceWork, fingerprint, importFrame, protection, BLOCK_SEND, BLOCK_WRITE, BLOCK_FILES } from './collaboration.ts'
 
@@ -152,6 +152,21 @@ export class WorkLedger {
     const status: "needs_resolution"|"applied"|"unchanged"=applied.state.pending.length ? 'needs_resolution' : update ? 'applied' : 'unchanged'
     this.db.prepare("UPDATE tr_input SET status=?,revision=? WHERE seq=? AND status='queued'").run(status,revision,ticket.seq)
     return {status,revision,stale,...applied} as const
+  }
+
+  /** Only the current admitted request can publish a new delivery snapshot. Called inside atomic(). */
+  commitDelivery(session:string, request:string, owner:string, task:string|null, intent:DeliveryIntent) {
+    const work=this.find(owner,task)
+    if(!work)return false
+    const row=this.db.prepare(`SELECT seq FROM tr_input WHERE source=? AND request=? AND work=? AND origin='chat'
+      AND revision=? AND status IN ('applied','unchanged')`).get(session,request,work.id,work.head)
+    if(!row || this.fence(work.id))return false
+    const state=this.at(work.id,work.head)
+    if(state.delivery && fingerprint(intent)===fingerprint(state.delivery))return true
+    state.delivery=intent
+    const revision=this.save(work,state,'delivery/'+String(row.seq))
+    this.db.prepare('UPDATE tr_input SET revision=? WHERE seq=?').run(revision,Number(row.seq))
+    return true
   }
 
   basis(owner:string,task:string|null) {
