@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, useMemo, useRef, useSyncExternalStore } from 'react'
-import { canDraft, type QuestionDecision } from '../../contracts/clarification.ts'
+import { canDeferFact, canDraft, type QuestionDecision } from '../../contracts/clarification.ts'
 import type { AthenaKey } from '../locales.ts'
 import { answerLimit, answerTooLong, QuestionQueue, type PendingQuestion } from '../state/questions.ts'
 import { reviewQuestion } from '../state/conversation/active-question.ts'
@@ -22,7 +22,7 @@ export function QuestionRecap({decision,t,compact=false}:{
 }){
   return <aside className={css.recap} data-compact={compact}>
     <span>{decision.question}</span>
-    <div><small>{t('question.result')}</small>{decision.answer}</div>
+    <div><small>{t(decision.chatOnly==='unknown'?'question.unconfirmed':decision.chatOnly?'question.undecided':'question.result')}</small>{decision.answer}</div>
     {decision.optionDescription && <div><small>{t('question.explanation')}</small>{decision.optionDescription}</div>}
   </aside>
 }
@@ -42,6 +42,7 @@ function QuestionForm({item,t,stop,state,library}:QuestionPanelProps){
   const context=useMemo(()=>!stopping && state ? reviewQuestion(state,item) : undefined,[stopping,state,item])
   const choice=typeof picked==='number' ? item.options[picked] : undefined
   const typed=!hasChoices || picked==='custom' ? custom.trim() : ''
+  const defer=canDeferFact(item.id,item.options.length)
   const overflow=answerTooLong(typed)
   const valid=!stopping && !overflow && !!(choice?.label.trim() || typed)
   const input=<textarea className={hasChoices ? css.input : css.openInput}
@@ -86,6 +87,10 @@ function QuestionForm({item,t,stop,state,library}:QuestionPanelProps){
           {input}
         </div>
       </div> : input}
+      {defer && <p className={css.hint} id={id+'-defer'}>
+        <span aria-hidden={!!typed}>{t('question.unknownHint')}</span>
+        <span aria-hidden={!typed}>{t('question.clearFirst')}</span>
+      </p>}
     </div>
     {(overflow || status==='failed') && <div className={css.notices}>
       {overflow && <p role="alert" id={id+'-limit'}>{t('question.limit').replace('{n}',String(answerLimit))}</p>}
@@ -93,6 +98,11 @@ function QuestionForm({item,t,stop,state,library}:QuestionPanelProps){
     </div>}
     <footer>
       <button type="button" className={css.stop} disabled={stopping} onClick={()=>void draft.cancel(stop)}>{t('question.stop')}</button>
+      {defer && <button type="button" className={css.draft} disabled={stopping || !!typed}
+        aria-describedby={id+'-defer'} title={t(typed?'question.clearFirst':'question.unknownAnswer')}
+        onClick={()=>{
+          if(!composing.current && !draft.snapshot().custom.trim())item.submit({custom:t('question.unknownAnswer')})
+        }}>{t('question.unknown')}</button>}
       {canDraft(item.id,item.options.length) &&
         <button type="button" className={css.draft} disabled={stopping} title={t('question.draftAnswer')}
           onClick={()=>item.submit({custom:t('question.draftAnswer')})}>{t('question.draft')}</button>}

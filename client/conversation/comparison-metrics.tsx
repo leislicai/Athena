@@ -42,6 +42,7 @@ export function ComparisonStats({ t, metrics }: {
       <span>{t('metrics.retries')} {count(activity.retries)}</span>
       <span>{t('metrics.questions')} {count(activity.questions)}</span>
       <span>{t('metrics.answers')} {count(activity.answers)}</span>
+      {!!activity.deferred && <span>{t('metrics.deferred')} {count(activity.deferred)}</span>}
     </div>}
     {timing && timing.questionMs > 0 && <div>
       <span>{t('metrics.elapsed')} {duration(timing.responseMs + timing.questionMs)}</span>

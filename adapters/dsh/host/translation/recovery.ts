@@ -20,6 +20,10 @@ export class ClarificationRecovery {
     this.record(seq, { 助手提问: question, 用户回答: answer, ...(optionDescription ? { 助手提供的选项说明: optionDescription } : {}) })
   }
 
+  chatOnly(seq:number,question:string,instruction:string) {
+    this.record(seq,{助手提问:question,用户未确认答案:instruction})
+  }
+
   private record(seq: number, value: Record<string, string>) {
     if (Object.values(value).some(text => text.length >= this.remaining)) return
     const json = JSON.stringify(value)

@@ -12,6 +12,9 @@
 .body small,.body p {font-size:13px; line-height:1.55; color:var(--athena-text-secondary)}
 .body header small {white-space:nowrap; flex:none; color:var(--athena-muted)}
 .body p {margin:0 6px 10px; overflow-wrap:anywhere; white-space:pre-wrap}
+.body p.hint {display:grid; font-size:12px; line-height:1.45; margin-top:-3px}
+.hint span {grid-area:1/1}
+.hint span[aria-hidden=true] {visibility:hidden}
 .row {font-size:14px; line-height:1.5; padding:12px; border-radius:12px; cursor:pointer; border:1px solid transparent; margin:2px 0; overflow-wrap:anywhere}
 .row small {display:block; margin-top:3px}
 .row:hover {background:var(--athena-hover)}
@@ -36,6 +39,7 @@
 .panel button:disabled {opacity:.35;cursor:default}
 @container(max-width:380px){
   .body {padding:12px 10px 2px}
+  .openInput {min-height:min(calc(2lh + 26px),24vh)}
   .row:has(textarea) {flex-direction:column; align-items:stretch; gap:6px}
   .input {flex:none; width:100%; box-sizing:border-box}
   .panel footer {gap:5px; padding:8px}

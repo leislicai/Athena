@@ -7,7 +7,7 @@ import { guidance, isolation, styleHint } from '../../../../service/translation/
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
 import { ClarificationRecovery } from './recovery.ts'
-import { canDraft, draftAnswer, singleQuestion, submittedResponse, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
+import { canDraft, draftAnswer, unknownAnswer, singleQuestion, submittedResponse, questionKey, type QuestionDecision, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
@@ -32,6 +32,7 @@ type Turn = {
   comparisonInput?:string
   recovery?:ClarificationRecovery
   drafts:number; effects:AbortController; resume?:boolean
+  chatOnly?:QuestionDecision['chatOnly']
   request:string; config:Pick<LabConfig,'guide'|'compare'>; stale?:boolean
   waiting?:{callId:string; choice:SingleChoice|undefined; multiple:boolean; resolved:boolean}
 }
@@ -43,7 +44,7 @@ function deferredLimit(turn: Turn, choice: SingleChoice) {
 // Do not offer a host action as a model-authored option. Leave historical
 // replay unchanged and require a successful custom response at execution.
 function reservedOption(choice:SingleChoice) {
-  return choice.labels.has(draftAnswer.zh) || choice.labels.has(draftAnswer.en)
+  return [draftAnswer.zh,draftAnswer.en,unknownAnswer.zh,unknownAnswer.en].some(label=>choice.labels.has(label))
 }
 
 function repeatOf(turn: Turn, key: ReturnType<typeof identityOf>) {
@@ -125,8 +126,10 @@ export class TranslationRuntime {
     const turn=this.active.get(binding.session_id)
     if(step.kind!=='enter' || !turn?.resume || turn.request!==binding.request_id)return step
     delete turn.resume
-    const text=turn.effects.signal.aborted
-      ? '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
+    const text=turn.chatOnly==='unknown'
+      ? '用户没有提供所问事实。只在聊天中简要整理已知内容、仍缺的信息及因此无法确定的结果。不猜测，不提问，不索取补充，不执行操作。'
+      : turn.chatOnly==='draft'
+        ? '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
       : turn.unanswered.size
         ? '刚才的回答只适用于对应问题。此前仍有提问未收到有效回答。如需继续，请单独重试原题并保留原选项，或给出已知部分并说明缺口。'
         : '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
@@ -146,7 +149,7 @@ export class TranslationRuntime {
 
   restore(binding: BindingRow, step: PreStepDecision): PreStepDecision {
     const turn = this.active.get(binding.session_id)
-    if (step.kind !== 'enter' || !turn?.resolved.size || turn.request !== binding.request_id || turn.stale) return step
+    if (step.kind !== 'enter' || !turn || (!turn.resolved.size && !turn.chatOnly) || turn.request !== binding.request_id || turn.stale) return step
     const note = turn.recovery?.prepare(turn.request)
     return note ? { ...step, messages: [...step.messages, note] } : step
   }
@@ -227,15 +230,19 @@ export class TranslationRuntime {
     if(!Array.isArray(msg.content) || reservedOption(wait.choice))return
     const response=submittedResponse(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
     if(!response)return
-    const {answer:text,optionDescription}=response.decision
-    turn.recovery?.answer(seq,wait.choice.question,text,optionDescription)
-    const identity=identityOf(wait.choice)
-    turn.unanswered.delete(identity.exact)
-    turn.resolved.add(identity.exact)
-    if(identity.alias)turn.resolved.add(identity.alias)
-    if(canDraft(wait.choice.id,wait.choice.labels.size)) {
-      if(wait.choice.id.startsWith('draft-'))turn.drafts++
-      if(response.form==='custom' && (text===draftAnswer.zh || text===draftAnswer.en))turn.effects.abort()
+    const {answer:text,optionDescription,chatOnly}=response.decision
+    if(chatOnly){
+      // The question remains unresolved. No approval, fact or choice is derived.
+      turn.chatOnly=chatOnly
+      turn.recovery?.chatOnly(seq,wait.choice.question,text)
+      turn.effects.abort()
+    }else{
+      turn.recovery?.answer(seq,wait.choice.question,text,optionDescription)
+      const identity=identityOf(wait.choice)
+      turn.unanswered.delete(identity.exact)
+      turn.resolved.add(identity.exact)
+      if(identity.alias)turn.resolved.add(identity.alias)
+      if(canDraft(wait.choice.id,wait.choice.labels.size) && wait.choice.id.startsWith('draft-'))turn.drafts++
     }
     turn.resume=turn.config.guide || turn.effects.signal.aborted
     // Release only at the next model decision. Another tool in this batch did not see the answer.
@@ -247,6 +254,7 @@ export class TranslationRuntime {
     const {session_id:session,task_id:task}=binding
     const turn=this.active.get(session)
     const current=turn?.request===binding.request_id ? turn : undefined
+    if(current?.chatOnly==='unknown')return '用户尚不确定，只在聊天中说明已知内容和缺口。不再提问或执行工具。'
     if(current?.effects.signal.aborted)return '用户只要聊天草稿，不再提问或执行工具。请直接给出已知部分。'
     if(name==='ask_user_question'){
       const choice=singleQuestion(args)

@@ -5,6 +5,7 @@ import { comparisonMetricsOf, lazyComparisonMetrics } from '../../client/state/c
 import { ComparisonStats } from '../../client/conversation/comparison-metrics.tsx'
 import { comparisonRows, finalReplyIds } from '../../client/conversation/turn-presentation.ts'
 import { en, zh, type AthenaKey } from '../../client/locales.ts'
+import { unknownAnswer } from '../../contracts/clarification.ts'
 
 type Entry = Parameters<typeof comparisonMetricsOf>[0][number]
 const t = (key: AthenaKey) => zh[key]
@@ -126,6 +127,22 @@ it('distinguishes accepted answers from refusals and ordinary tools, and keeps t
   expect(view.getByText(en['metrics.answers']+' 1')).toBeTruthy()
   expect(view.getByText(en['metrics.steps']+' 2')).toBeTruthy()
   expect(view.queryByText('周一')).toBeNull()
+})
+
+it('distinguishes successful requests to leave a fact unknown from supplying a value',()=>{
+  for (const [custom,deferred] of [[unknownAnswer.zh,1],['暂时不知道。',0],['0',0]] as const) {
+    const ask={name:'ask_user_question',callId:'call',arguments:JSON.stringify({questions:[{id:'q',question:'人数？'}]})}
+    const result={toolCallId:'call',isError:false,content:[{type:'text',text:JSON.stringify({answers:[{id:'q',selected:[],custom}]})}]}
+    const data=comparisonMetricsOf([...turn(tokens).slice(0,3),event(4,'tool/call',ask),
+      event(5,'tool/result',{message:result}),event(6,'step/end'),event(7,'turn/end',{reason:{kind:'completed'}})]).get(1)
+    expect(data?.activity?.answers).toBe(1)
+    expect(data?.activity?.deferred??0).toBe(deferred)
+    expect(data?.answerRecords?.()[0]?.form).toBe(deferred?'unknown':'custom')
+    const view=render(<ComparisonStats t={t} metrics={data}/>)
+    expect(!!view.queryByText(zh['metrics.deferred']+' 1')).toBe(!!deferred)
+    expect(view.container.textContent).not.toContain(unknownAnswer.zh)
+    view.unmount()
+  }
 })
 
 it('counts only exact accepted question results, including zero as a user answer',()=>{

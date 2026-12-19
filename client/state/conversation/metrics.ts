@@ -9,7 +9,7 @@ interface Exchange {
   question:string
   options:string
   descriptions:string
-  form:'choice'|'custom'
+  form:'choice'|'custom'|'draft'|'unknown'
   answer:string
 }
 
@@ -26,6 +26,8 @@ export interface ComparisonMetrics {
     readonly retries: number
     readonly questions: number
     readonly answers: number
+    /** Subset of submitted responses that explicitly leave the issue open. */
+    readonly deferred?: number
     readonly completed?: boolean
   }
 }
@@ -79,14 +81,16 @@ function activityOf(events: readonly SessionEvent[]) {
         records.push({
           question:questionKey(choice.question),options:JSON.stringify(labels),
           descriptions:JSON.stringify(labels.map(label=>questionKey(choice.descriptions.get(label)??''))),
-          form:response.form,answer:questionKey(response.decision.answer),
+          form:response.decision.chatOnly??response.form,answer:questionKey(response.decision.answer),
         })
       }
     }
   }
   const end = events.at(-1)
   const reason = end?.type === 'turn/end' && end.data.reason?.kind
-  const activity = { steps, retries, questions, answers: records.length, ...(reason && { completed: reason === 'completed' }) }
+  const deferred=records.filter(r=>r.form==='draft'||r.form==='unknown').length
+  const activity = { steps, retries, questions, answers: records.length, ...(deferred && {deferred}),
+    ...(reason && { completed: reason === 'completed' }) }
   return { activity, ...(records.length && { answerRecords: () => records }) }
 }
 

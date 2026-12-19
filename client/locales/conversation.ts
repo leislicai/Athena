@@ -1,4 +1,4 @@
-import { draftAnswer } from '../../contracts/clarification.ts'
+import { draftAnswer, unknownAnswer } from '../../contracts/clarification.ts'
 
 /** 简体中文 */
 export const zh = {
@@ -13,6 +13,12 @@ export const zh = {
   'question.limit':'请把回答缩短到 {n} 个字符以内。输入已完整保留。',
   'question.draft':'先给一版',
   'question.draftAnswer':draftAnswer.zh,
+  'question.unknown':'暂时不知道',
+  'question.unknownHint':'选“暂时不知道”，让助手只在聊天里整理已知信息和缺口。本次不再调用工具。',
+  'question.unknownAnswer':unknownAnswer.zh,
+  'question.clearFirst':'若要选“暂时不知道”，请先清空已填内容。',
+  'question.unconfirmed':'事实未确认',
+  'question.undecided':'暂不选择',
   'question.submit':'继续',
   'question.stop':'停止本轮',
   'question.stopFailed':'未能确认本轮已停止。你可以重试或继续回答。',
@@ -250,6 +256,12 @@ export const en = {
   'question.limit':'Shorten your answer to {n} characters or fewer. All your text is still here.',
   'question.draft':'Show a draft',
   'question.draftAnswer':draftAnswer.en,
+  'question.unknown':'Not sure yet',
+  'question.unknownHint':'“Not sure yet” asks for known facts and gaps in chat. No more tools will run for this request.',
+  'question.unknownAnswer':unknownAnswer.en,
+  'question.clearFirst':'Clear your answer first to choose “Not sure yet”.',
+  'question.unconfirmed':'Fact unconfirmed',
+  'question.undecided':'Choice deferred',
   'question.submit':'Continue',
   'question.stop':'Stop this turn',
   'question.stopFailed':'Could not confirm that this turn stopped. You can try again or answer the question.',

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { draftAnswer } from '../../contracts/clarification.ts'
-import { QuestionPanel, QuestionsContext, usePendingQuestion } from '../../client/conversation/question-panel.tsx'
+import { draftAnswer, unknownAnswer } from '../../contracts/clarification.ts'
+import { QuestionPanel, QuestionRecap, QuestionsContext, usePendingQuestion } from '../../client/conversation/question-panel.tsx'
 import { en, zh, type AthenaKey } from '../../client/locales.ts'
 import { QuestionQueue } from '../../client/state/questions.ts'
 
@@ -177,6 +177,48 @@ it('asks for one fact without offering a radio option, draft or default answer',
   expect(queue.snapshot()).toHaveLength(0)
 })
 
+it.each(['zh','en'] as const)('can explicitly leave a fact unknown in %s, but never replace a typed answer',lang=>{
+  const dict=lang==='zh'?zh:en
+  const queue=new QuestionQueue()
+  const submit=vi.fn()
+  queue.add({session:'s',id:'count',title:'Actual?',options:[],submit})
+  const item=queue.snapshot()[0]!
+  const view=render(<QuestionPanel item={item} stop={vi.fn()} t={key=>dict[key]}/>)
+  const unknown=button(dict['question.unknown'])
+  const input=screen.getByRole('textbox')
+  expect(unknown.title).toBe(unknownAnswer[lang])
+  expect(screen.getByText(dict['question.unknownHint'])).toBeTruthy()
+  expect(button(dict['question.submit']).disabled).toBe(true)
+  fireEvent.keyDown(input,{key:'Enter'})
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.change(input,{target:{value:' 0 '}})
+  expect(unknown.disabled).toBe(true)
+  expect(screen.getByText(dict['question.unknownHint']).getAttribute('aria-hidden')).toBe('true')
+  expect(screen.getByText(dict['question.clearFirst']).getAttribute('aria-hidden')).toBe('false')
+  expect(button(dict['question.submit']).disabled).toBe(false)
+  fireEvent.click(unknown)
+  expect(submit).not.toHaveBeenCalled()
+  expect(item.draft.snapshot().custom).toBe(' 0 ')
+  fireEvent.change(input,{target:{value:''}})
+  expect(unknown.disabled).toBe(false)
+  fireEvent.click(unknown)
+  fireEvent.click(unknown)
+  expect(submit).toHaveBeenCalledExactlyOnceWith({custom:unknownAnswer[lang]})
+  expect(queue.snapshot()).toHaveLength(0)
+  view.rerender(<QuestionRecap decision={{question:'Actual?',answer:unknownAnswer[lang],chatOnly:'unknown'}}
+    t={key=>dict[key]}/>)
+  expect(screen.getByText(dict['question.unconfirmed'])).toBeTruthy()
+  expect(screen.queryByText(dict['question.result'])).toBeNull()
+})
+
+it.each(['','  ','athena-work-1',' athena-work-2'])('never offers the unknown action without an ordinary open question: %s',id=>{
+  const queue=new QuestionQueue()
+  queue.add({session:'s',id,title:'乙?',options:[],submit:vi.fn()})
+  render(<QuestionPanel item={queue.snapshot()[0]!} stop={vi.fn()} t={t}/>)
+  expect(screen.queryByText(t('question.unknown'))).toBeNull()
+  expect(screen.queryByText(t('question.unknownHint'))).toBeNull()
+})
+
 it.each(['zh','en'] as const)('sends the explicit %s draft instruction once, without choosing a direction',lang=>{
   const dict=lang==='zh' ? zh : en
   const queue=new QuestionQueue()
@@ -184,6 +226,7 @@ it.each(['zh','en'] as const)('sends the explicit %s draft instruction once, wit
   queue.add({session:'s',id:'regular',title:'Φ?',options:choices,submit})
   render(<QuestionPanel item={queue.snapshot()[0]!} stop={vi.fn()} t={key=>dict[key]}/>)
   const draft=button(dict['question.draft'])
+  expect(screen.queryByText(dict['question.unknown'])).toBeNull()
   expect(draft.title).toBe(draftAnswer[lang])
   expect(button(dict['question.submit']).disabled).toBe(true)
   fireEvent.submit(screen.getByRole('form'))

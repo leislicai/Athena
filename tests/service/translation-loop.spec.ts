@@ -1,6 +1,6 @@
 import { compactSurfaceRegion } from '../../../compaction/compaction-basic/src/region.ts'
 import { ClarificationRecovery } from '../../adapters/dsh/host/translation/recovery.ts'
-import { singleChoice, singleQuestion, draftAnswer, submittedAnswer } from '../../contracts/clarification.ts'
+import { singleChoice, singleQuestion, draftAnswer, unknownAnswer, submittedAnswer, submittedResponse } from '../../contracts/clarification.ts'
 import { guidance, styleHint } from '../../service/translation/guidance.ts'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -806,6 +806,68 @@ it('keeps another live session and a new steered request independent of a chat-o
   await first
   expect(adapter.requests.map(r=>r.tools?.map(t=>t.name)??[])).toEqual([['ask_user_question'],[],['ask_user_question'],['ask_user_question']])
   expect(side.session.snapshotEvents().filter(e=>e.type==='turn/start')).toHaveLength(1)
+})
+
+it.each(['zh','en'] as const)('recognizes the exact %s unknown instruction only on a verified open question',lang=>{
+  const instruction=unknownAnswer[lang]
+  const response=(id:string,custom:string,withChoices=false,selected:string[]=[],replyId=id)=>{
+    const choice=singleQuestion({questions:[{id,question:'人数？',...(withChoices?{options:[{label:instruction},{label:'甲'}]}:{})}]})!
+    return submittedResponse(choice,{answers:[{id:replyId,selected,custom}]})?.decision
+  }
+  expect(response('count',' '+instruction+' ')).toMatchObject({chatOnly:'unknown',answer:instruction})
+  expect(response('count','0')).toEqual({question:'人数？',answer:'0'})
+  for(const text of ['暂时不知道。','I don’t know yet.',draftAnswer[lang],instruction+' 下次补充'])
+    expect(response('count',text)?.chatOnly).toBeUndefined()
+  expect(response('athena-work-test',instruction)?.chatOnly).toBeUndefined()
+  expect(response(' athena-work-test',instruction)?.chatOnly).toBeUndefined()
+  expect(response('count',instruction,true)?.chatOnly).toBeUndefined()
+  expect(response('count','',true,[instruction])?.chatOnly).toBeUndefined()
+  expect(response('count',instruction,false,[],'other')).toBeUndefined()
+})
+
+it.each(['smart','native','compare'] as const)('keeps an unknown fact unconfirmed across compaction in %s',async mode=>{
+  const guards:(string|undefined)[]=[]
+  const {ctx,store,runtime,sideId,adapter,send,side}=await setup([
+    ask('a','count','退票几张？'),
+    ()=>{
+      for(const name of ['write','ask_user_question','read','athena_send_to_main'])
+        guards.push(runtime.guardIntent(sideId,name,{}))
+      return textResponse('缺少退票数')
+    },
+    ask('b','count','退票几张？'),textResponse('3440'),
+  ])
+  store.translation.lab.set(mode,true)
+  const reply=mode==='native'?unknownAnswer.en:unknownAnswer.zh
+  let seen=0,compacted=false
+  ctx.on('user-questions/request',async()=>({answers:[{id:'count',selected:[],custom:seen++?'0':reply}]}))
+  ctx.on('agent/pre-step',async ({agent},next)=>{
+    if(seen===1 && !compacted){
+      const {session}=agent
+      const start=session.surface.nodes.find(seq=>session.eventAt(seq)?.type!=='system/message')!
+      const end=session.surface.nodes.find(seq=>session.eventAt(seq)?.type==='tool/result')!
+      await compactSurfaceRegion({
+        meter:ctx.tokenMeter,recover:()=>false,
+        summarize:async()=>({summary:[{type:'text',text:'简略摘要'}],provider:'mock',model:'mock'}),
+      },session,start,end,agent,{owner:'current-turn',stability:'whole-surface'})
+      compacted=true
+    }
+    return next()
+  })
+  // A compact checkpoint needs to save space even in a minimal comparison.
+  const original='准确算出票款。'+'售票明细未列退票张数。'.repeat(30)
+  await send('first',original)
+  expect(side.session.snapshotEvents().filter(e=>e.type==='turn/end').map(e=>e.data.reason)).toEqual([{kind:'completed'}])
+  const text=adapter.requests[1]!.messages.flatMap(m=>m.content.flatMap(c=>c.type==='text'?[c.text]:[])).join('\n')
+  expect(compacted).toBe(true)
+  expect(text).toContain(original)
+  expect(text).toContain('用户没有提供所问事实')
+  expect(text).toContain('"用户未确认答案":"'+reply+'"')
+  expect(text).not.toContain('"用户回答"')
+  expect(text).not.toContain('刚才的问题已有回答')
+  expect(guards).toEqual(Array(4).fill(expect.any(String)))
+  await send('second','重新计算')
+  expect(seen).toBe(2)
+  expect(adapter.requests.map(r=>r.tools?.length??0)).toEqual([1,0,1,1])
 })
 
 it('limits deferrable choices without treating a refusal to answer as a decision',async()=>{
