@@ -1,3 +1,4 @@
+import { citationFields } from '../../contracts/resource-reference.ts'
 import { pickerFilesFor } from '../conversation/picker-files.ts'
 import { useEffect, useRef, useState } from 'react'
 import { type ResourcePickerScope, type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
@@ -77,11 +78,7 @@ export function useDrawerInputs({
   useEffect(() => {
     setPickerSelection(libraryState.pendingInputs.map(ref => ({ fileId: ref.fileId, versionId: ref.versionId,
       fileName: ref.fileName, versionNumber: ref.versionNumber,
-      ...(ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: ref.sourceExtractionId }),
-      ...(ref.blockIds === undefined ? {} : { blockIds: ref.blockIds }),
-      ...(ref.excerpt === undefined ? {} : { excerpt: ref.excerpt }),
-      ...(ref.excerptSha256 === undefined ? {} : { excerptSha256: ref.excerptSha256 }),
-      ...(ref.location === undefined ? {} : { location: ref.location }) })))
+      ...citationFields(ref) })))
   }, [libraryState.pendingInputs])
 
   const pickerFiles = pickerFilesFor(libraryState)

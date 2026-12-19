@@ -1,5 +1,5 @@
 import { pickerLabels } from '../conversation/picker-files.ts'
-import type { AthenaResourceRef } from '@athena/contracts'
+import { citationFields, resourceRef } from '../../contracts/resource-reference.ts'
 import { ResourcePicker } from '../conversation/resource-picker.tsx'
 import { folderSourcesOf } from '../state/library.ts'
 import { type TaskDrawerProps } from './drawer-types.tsx'
@@ -59,11 +59,7 @@ export function renderDrawerPicker({
         if (file !== undefined && version?.readable) {
           setPickerSelection(current => [...current.filter(item => item.fileId !== fileId),
             { fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber,
-              ...(version.sourceExtractionId === undefined ? {} : { sourceExtractionId: version.sourceExtractionId }),
-              ...(version.blockIds === undefined ? {} : { blockIds: version.blockIds }),
-              ...(version.excerpt === undefined ? {} : { excerpt: version.excerpt }),
-              ...(version.excerptSha256 === undefined ? {} : { excerptSha256: version.excerptSha256 }),
-              ...(version.location === undefined ? {} : { location: version.location }) }])
+              ...citationFields(version) }])
         }
       }}
       onVersionChange={(fileId, versionId) => {
@@ -72,11 +68,7 @@ export function renderDrawerPicker({
         if (file !== undefined && version?.readable) {
           setPickerSelection(current => [...current.filter(item => item.fileId !== fileId),
             { fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber,
-              ...(version.sourceExtractionId === undefined ? {} : { sourceExtractionId: version.sourceExtractionId }),
-              ...(version.blockIds === undefined ? {} : { blockIds: version.blockIds }),
-              ...(version.excerpt === undefined ? {} : { excerpt: version.excerpt }),
-              ...(version.excerptSha256 === undefined ? {} : { excerptSha256: version.excerptSha256 }),
-              ...(version.location === undefined ? {} : { location: version.location }) }])
+              ...citationFields(version) }])
         }
       }}
       onRequestVersions={(fileId) => { void library.loadFileVersions(fileId) }}
@@ -84,14 +76,7 @@ export function renderDrawerPicker({
       onClose={() => setPickerOpen(false)}
       onRegisterSources={sources => library.registerPickedSources(sources)}
       onConfirm={async (selection) => {
-        const refs: AthenaResourceRef[] = selection.map((item) => {
-          return { fileId: item.fileId, versionId: item.versionId, purpose: 'task-input',
-            ...(item.excerpt === undefined ? {} : { excerpt: item.excerpt }),
-            ...(item.sourceExtractionId === undefined ? {} : { sourceExtractionId: item.sourceExtractionId }),
-            ...(item.blockIds === undefined ? {} : { blockIds: item.blockIds }),
-            ...(item.location === undefined ? {} : { location: item.location }),
-            ...(item.excerptSha256 === undefined ? {} : { excerptSha256: item.excerptSha256 }) }
-        })
+        const refs = selection.map(item => resourceRef({ ...item, purpose:'task-input' }))
         if (detail !== null) {
           if (await library.setTaskInputs(detail.taskId, refs) !== null) setPickerOpen(false)
         }

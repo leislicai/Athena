@@ -38,7 +38,8 @@ export class GoalPlanning {
 
   /** @param goalId - goal to analyze. @returns actual materials, outcomes and previous analysis. */
   async prepare(goalId: string, sessionId?: string): Promise<GoalPlanningContext> {
-    const references = this.materials(goalId).map(link => ({ fileId: link.fileId, versionId: link.versionId, name: link.fileName }))
+    const selected = this.materials(goalId)
+    const references = selected.map(link => ({ fileId: link.fileId, versionId: link.versionId, name: link.fileName }))
     const tasks = (sessionId ? this.work.personalTasks(sessionId) : this.work.tasks()).filter(task => task.goal_id === goalId)
     const outcomes: string[] = []
     for (const task of tasks) {
@@ -54,7 +55,8 @@ export class GoalPlanning {
     const unique = [...new Map(references.map(ref => [`${ref.fileId}:${ref.versionId}`, ref])).values()]
     const documents: string[] = []
     for (const source of unique) {
-      const value = await this.library.readAllContent(source.fileId, source.versionId)
+      const citation = selected.find(ref => ref.fileId===source.fileId && ref.versionId===source.versionId)
+      const value = await this.library.readAllContent(source.fileId, source.versionId, citation)
       documents.push(`资料《${source.name}》\n${value.content}`)
     }
     const previous = this.read(goalId)

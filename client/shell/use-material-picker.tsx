@@ -1,4 +1,5 @@
 import { pickerFilesFor } from '../conversation/picker-files.ts'
+import { citationFields, resourceRef } from '../../contracts/resource-reference.ts'
 import { useCallback } from 'react'
 import { type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
 import { type LibraryDraftResource } from '../state/library.ts'
@@ -43,8 +44,8 @@ export function useMaterialPicker({
     setPickerGoalId(null)
     setQuickPickerTaskId(null)
     setQuickPickerInputsTaskId(taskId)
-    setQuickPickerSelection(pendingInputs.map(({ fileId, versionId, fileName, versionNumber, excerpt }) =>
-      ({ fileId, versionId, fileName, versionNumber, ...(excerpt === undefined ? {} : { excerpt }) })))
+    setQuickPickerSelection(pendingInputs.map(item =>
+      ({ fileId:item.fileId, versionId:item.versionId, ...citationFields(item), fileName:item.fileName, versionNumber:item.versionNumber })))
     setQuickPickerScope('folders')
     if (libraryState.roots.length === 0) void library.start()
     else void library.openFolders()
@@ -74,12 +75,7 @@ export function useMaterialPicker({
   const confirmQuickPicker = (selection: readonly ResourcePickerSelection[]): void | Promise<void> => {
     if (pickerGoalId !== null) return saveGoalMaterials(pickerGoalId, selection)
     const next: LibraryDraftResource[] = selection.map(item => ({
-      ref: { fileId: item.fileId, versionId: item.versionId, purpose: quickPickerInputsTaskId === null ? 'conversation-message' : 'task-input',
-        ...(item.sourceExtractionId === undefined ? {} : { sourceExtractionId: item.sourceExtractionId }),
-        ...(item.blockIds === undefined ? {} : { blockIds: item.blockIds }),
-        ...(item.excerpt === undefined ? {} : { excerpt: item.excerpt }),
-        ...(item.excerptSha256 === undefined ? {} : { excerptSha256: item.excerptSha256 }),
-        ...(item.location === undefined ? {} : { location: item.location }) },
+      ref: resourceRef({ ...item, purpose: quickPickerInputsTaskId === null ? 'conversation-message' : 'task-input' }),
       fileName: item.fileName, versionNumber: item.versionNumber,
     }))
     if (quickPickerInputsTaskId !== null) return library.setTaskInputs(quickPickerInputsTaskId, next.map(item => item.ref)).then(async saved => {

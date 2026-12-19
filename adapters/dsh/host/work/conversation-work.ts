@@ -6,7 +6,7 @@ import type { Agent } from '@athena/platform/agent'
 import { defineTool } from '@athena/platform/tools'
 import type { GoalStore } from '../../../../service/goal/store.ts'
 import type { LibraryStore } from '../../../../service/library/store.ts'
-import type { AthenaConversationWorkAction } from '../../../../contracts/types.ts'
+import type { AthenaConversationWorkAction, AthenaResourceRef } from '../../../../contracts/types.ts'
 import type { WorkRuntime } from './runtime.ts'
 import type { BindingRow, TaskRow, WorkStore } from '../../../../service/work/store.ts'
 import {
@@ -335,7 +335,7 @@ export class ConversationWork {
     const result = detail.results.at(-1)
     const goal = task.goal_id === null ? undefined : this.goals.get(task.goal_id)
     const artifacts = this.store.taskArtifactRecords(task.task_id, undefined, 12).rows
-    const files = new Map<string, { fileId: string; versionId: string; fileName: string }>()
+    const files = new Map<string, Omit<AthenaResourceRef,'purpose'> & {fileName:string}>()
     for (const ref of [
       ...artifacts.map(row => ({ fileId: row.file_id, versionId: row.version_id, fileName: row.name })),
       ...this.library.selection(task.task_id).refs,
@@ -351,7 +351,7 @@ export class ConversationWork {
     const ref = matches[0]
     if (matches.length === 1 && ref !== undefined) {
       try {
-        const value = await this.library.readAllContent(ref.fileId, ref.versionId)
+        const value = await this.library.readAllContent(ref.fileId, ref.versionId, ref)
         source = { name: ref.fileName, excerpt: value.content.slice(0, 6_000) }
         consulted(ref.versionId)
       } catch {

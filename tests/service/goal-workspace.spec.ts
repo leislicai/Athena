@@ -31,8 +31,20 @@ async function fixture() {
     const value = await library.importFile(path)
     return { fileId: value.file.fileId, versionId: value.version.versionId }
   }
-  return { db, work, goals, goalId, main, side, read, save, planning, file }
+  return { db, work, goals, goalId, main, side, read, save, planning, file, library }
 }
+
+it('invalidates an open goal material selection when the passage changes in place', async () => {
+  const { goalId, library, file, read, save, planning } = await fixture()
+  const ref = await file('notes.md','early statement\nupdated statement')
+  const write = (excerpt:string) => library.link({ ...ref, targetKind:'goal', targetId:goalId, purpose:'note', excerpt })
+  const first = write('early statement')
+  const before = read().selection
+  expect(write('updated statement').linkId).toBe(first.linkId)
+  expect(read().selection).not.toBe(before)
+  expect(() => save(before, [])).toThrow(/selection changed/)
+  expect((await planning.prepare(goalId)).text).not.toContain('early statement')
+})
 
 it('finds the next task across pages and filters link candidates before pagination', async () => {
   const { db, work, goals, goalId, main, side, read } = await fixture()

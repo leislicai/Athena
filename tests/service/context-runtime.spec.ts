@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -228,6 +228,39 @@ describe('Athena execution and request context snapshots', () => {
     const snapshot = work.contextSnapshotsForRequest('request-office')[0]!
     expect(snapshot.files[0]).toMatchObject({ sourceExtractionId: extracted.extractionId, blockIds: [block.blockId], locations: [block.location],
       excerpt: block.text, excerptSha256: expect.any(String), content: block.text })
+  })
+
+  it('preserves original binaries for whole documents and narrows explicit blocks on disk', async () => {
+    library.setDocumentParserProvider(async () => ({ name:'parser',version:'1',extract:async()=>[
+      {kind:'paragraph',text:'only here',location:{kind:'docx-paragraph',paragraph:1}},
+      {kind:'paragraph',text:'private paragraph',location:{kind:'docx-paragraph',paragraph:2}},
+    ] }))
+    const path=join(directory,'whole.docx')
+    const binary=Buffer.from([0,1,255,128,3])
+    writeFileSync(path,binary)
+    const {file,version}=await library.importFile(path)
+    const ref={fileId:file.fileId,versionId:version.versionId,purpose:'selection'}
+    const input=async (selection:typeof ref)=>{
+      const task=work.createTask({title:'t',objective:'read',complex:false,sessionId:'s'})
+      library.setSelection(task.task_id,[selection])
+      const execution=await context.createExecution({taskId:task.task_id,sessionId:'s'})
+      return library.executionInputs(execution.execution_id).items[0]!
+    }
+    const whole=await input(ref)
+    expect(whole.sourceExtractionId).toBeTruthy()
+    expect(whole.blockIds).toBeUndefined()
+    const target=await library.copyInput(whole,join(directory,'a'))
+    expect(target.endsWith('.docx')).toBe(true)
+    expect(readFileSync(target)).toEqual(binary)
+    const doc=await library.readDocument(ref,await library.documentParser())
+    const cited={...ref,sourceExtractionId:doc.extractionId!,blockIds:[doc.blocks[0]!.blockId]}
+    const partial=await input(cited)
+    expect(partial).toMatchObject(cited)
+    library.setDocumentParserProvider(async()=>({name:'parser',version:'2',extract:async()=>{throw Error('unexpected parse')}}))
+    const copy=await library.copyInput(partial,join(directory,'b'))
+    expect(readFileSync(copy,'utf8')).toContain('only here')
+    expect(readFileSync(copy,'utf8')).not.toContain('private paragraph')
+    await expect(library.copyInput({...partial,sha256:'bad'},directory)).rejects.toThrow(/manifest/)
   })
 
   it('builds overviews from task facts only, excluding actual and next file or memory selections', async () => {

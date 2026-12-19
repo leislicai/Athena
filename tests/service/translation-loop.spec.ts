@@ -221,6 +221,35 @@ it.each(['smart','native'] as const)('keeps one copy of selected material throug
   expect(side.session.snapshotEvents().filter(e=>e.type==='user/message' && e.data.source.kind==='plugin:athena-library')).toHaveLength(1)
 })
 
+it.each([false,true])('keeps Office block boundaries after a question settles (comparison %s)',async compare=>{
+  const {ctx,store,sideId,adapter,send,library,root}=await setup([
+    ask('a','time','何时？'),textResponse('完成'),
+  ])
+  library.setDocumentParserProvider(async()=>({name:'mock',version:'1',extract:async()=>[
+    {kind:'paragraph',text:'allowed-ξ',location:{kind:'docx-paragraph',paragraph:1}},
+    {kind:'paragraph',text:'omitted-ζ',location:{kind:'docx-paragraph',paragraph:2}},
+  ]}))
+  const path=join(root,'source.docx')
+  writeFileSync(path,'fixture')
+  const {file,version}=await library.importFile(path)
+  const base={fileId:file.fileId,versionId:version.versionId}
+  const doc=await library.readDocument(base,await library.documentParser())
+  const refs=[{...base,purpose:'answer',sourceExtractionId:doc.extractionId!,
+    blockIds:[doc.blocks[0]!.blockId],location:doc.blocks[0]!.location}]
+  const lab=store.translation.lab
+  lab.set('compare',compare)
+  lab.capture(sideId,'scope','时间',refs)
+  library.stageSend({sessionId:sideId,requestId:'scope',refs,mode:'queue'})
+  ctx.on('user-questions/request',async()=>({answers:[{id:'time',selected:[],custom:'稍晚'}]}))
+  await send('scope','时间')
+  expect(adapter.requests).toHaveLength(2)
+  for(const request of adapter.requests){
+    expect(JSON.stringify(request.messages)).not.toContain('omitted-ζ')
+    expect(JSON.stringify(request.messages).split('allowed-ξ')).toHaveLength(2)
+  }
+  expect(library.messageRefsForRequest(sideId,'scope')).toEqual(refs)
+})
+
 it('keeps explicit ratings reversible and isolates the preference snapshot',async()=>{
   const {store,mainId,sideId}=await setup([])
   const {ledger,lab}=store.translation

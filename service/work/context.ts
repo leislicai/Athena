@@ -46,8 +46,9 @@ export class ContextRuntime {
       const version = this.library.versionValueFor(ref.fileId, ref.versionId)
       const file = this.library.file(ref.fileId)
       const source = await this.library.readAllContent(ref.fileId, ref.versionId, ref)
+      // The baseline records every extracted block. The manifest must distinguish
+      // the user's explicit selection from a full file whose parser returned blocks.
       frozenRefs.push({ ...ref, ...(source.extractionId === undefined ? {} : { sourceExtractionId: source.extractionId }),
-        ...(source.blockIds === undefined ? {} : { blockIds: source.blockIds }), ...(source.locations?.[0] === undefined ? {} : { location: source.locations[0] }),
         ...(source.excerptSha256 === undefined ? {} : { excerptSha256: source.excerptSha256 }) })
       files.push({ fileId: ref.fileId, versionId: ref.versionId, sha256: version.sha256, name: file.name,
         versionNumber: version.versionNumber, purpose: ref.purpose, ...(ref.excerpt ? { excerpt: ref.excerpt } : {}), content: source.content,

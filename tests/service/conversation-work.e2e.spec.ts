@@ -60,9 +60,10 @@ it.each([false, true])('resolves and continues one work item, cross-chat=%s', as
   work.updateTask(b.task_id, { status: 'paused' })
   work.setFocus(c.task_id)
   const interviewPath = join(root, 'interview.md')
-  writeFileSync(interviewPath, '访谈限定三位窗口人员，每位二十分钟。')
+  const excerpt='访谈限定三位窗口人员，每位二十分钟。'
+  writeFileSync(interviewPath, excerpt+'\n未选的第二段。')
   const interview = await library.importFile(interviewPath)
-  library.setSelection(c.task_id, [{ fileId: interview.file.fileId, versionId: interview.version.versionId, purpose: '访谈安排' }], 0)
+  library.setSelection(c.task_id, [{ fileId: interview.file.fileId, versionId: interview.version.versionId, purpose: '访谈安排',excerpt }], 0)
 
   const adapter = new MockAdapter([
     textResponse('三个工作日。'),
@@ -120,6 +121,7 @@ it.each([false, true])('resolves and continues one work item, cross-chat=%s', as
   await send('implicit-c', '那安排了几个人？')
   expect(JSON.stringify(adapter.requests[3]?.messages)).toContain('previous\\":true')
   expect(JSON.stringify(adapter.requests[4]?.messages)).toContain('访谈限定三位窗口人员')
+  expect(JSON.stringify(adapter.requests[4]?.messages)).not.toContain('未选的第二段')
   expect(work.conversation(sessionId).discussionTaskIds).toEqual([c.task_id])
 
   await send('switch-b', '预算梳理现在是什么状态？')

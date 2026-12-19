@@ -110,21 +110,21 @@ export function ResourceReader({
     if (!canQuote) return
     setSelection(null)
     setHint(null)
-    const current = window.getSelection()
-    if (!current?.rangeCount || current.isCollapsed) return
+    const current = dialog.current?.ownerDocument.getSelection()
+    if (current?.rangeCount !== 1 || current.isCollapsed) return
     const range = current.getRangeAt(0)
-    if (!dialog.current?.querySelector('[data-reader-content]')?.contains(range.commonAncestorContainer)) return
-    const selected = current.toString().trim()
+    const root = dialog.current?.querySelector('[data-reader-content]')
+    if (!root?.contains(range.commonAncestorContainer)) return
+    // Office addresses are labels, not document text. Clip each paragraph to
+    // the selected range and use the same separator as the host validator.
+    const parts = blocks.length ? documentSelection(root, range, blocks) : []
+    const selected = (blocks.length ? parts.map(p => p.text).join('\n') : current.toString()).trim()
     if (!selected) return
     if (selected.length > 2000) { setHint('library.readerQuoteLimit'); return }
     const excerpt = preview ? markdownQuote(text ?? '', range) : selected
     if (!excerpt) { setHint('library.readerQuoteSource'); return }
-    const selectedBlocks = blocks.filter((block) => {
-      const element = document.getElementById(`resource-block-${block.blockId}`)
-      return element !== null && range.intersectsNode(element)
-    })
-    setSelection({ excerpt, blockIds: selectedBlocks.map(block => block.blockId),
-      ...(selectedBlocks[0] === undefined ? {} : { location: selectedBlocks[0].location }) })
+    setSelection({ excerpt, blockIds: parts.map(p => p.block.blockId),
+      ...(parts[0] === undefined ? {} : { location: parts[0].block.location }) })
   }, [canQuote, preview, text, blocks])
   useEffect(() => {
     if (!canQuote) return
@@ -220,6 +220,21 @@ export function ResourceReader({
       </section>
     </div>
   )
+}
+
+function documentSelection(root: Element, range: Range, blocks: readonly AthenaDocumentBlockValue[]) {
+  const parts: { block: AthenaDocumentBlockValue; text: string }[] = []
+  root.querySelectorAll('article[data-resource-block] > p').forEach((paragraph, index) => {
+    const block = blocks[index]
+    if (!block || block.blockId !== paragraph.parentElement?.getAttribute('data-resource-block') || !range.intersectsNode(paragraph)) return
+    const clipped = paragraph.ownerDocument.createRange()
+    clipped.selectNodeContents(paragraph)
+    if (paragraph.contains(range.startContainer)) clipped.setStart(range.startContainer, range.startOffset)
+    if (paragraph.contains(range.endContainer)) clipped.setEnd(range.endContainer, range.endOffset)
+    const text = clipped.toString()
+    if (text || !block.text) parts.push({block, text})
+  })
+  return parts
 }
 
 function formatLocation(location: AthenaDocumentBlockValue['location']): string {

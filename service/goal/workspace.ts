@@ -1,6 +1,7 @@
 /** Goal-wide decisions, independent of the active chat, pane or client cursor. */
 import { pickGoalWork } from './action.ts'
 import { createHash } from 'node:crypto'
+import { resourceRef } from '../../contracts/resource-reference.ts'
 import type { AthenaGoalOverview, AthenaGoalSetMaterialsRequest, AthenaResourceLinkValue } from '../../contracts/types.ts'
 import type { LibraryStore } from '../library/store.ts'
 import type { WorkStore } from '../work/store.ts'
@@ -11,7 +12,7 @@ type FileRef = { readonly fileId: string; readonly versionId: string }
 const identity = ({ fileId, versionId }: FileRef) => JSON.stringify([fileId, versionId])
 
 function selectionOf(links: readonly AthenaResourceLinkValue[]): string {
-  const keys = links.map(link => JSON.stringify([link.linkId, identity(link)])).sort()
+  const keys = links.map(link => JSON.stringify([link.linkId, resourceRef(link)])).sort()
   return createHash('sha256').update(JSON.stringify(keys)).digest('hex')
 }
 

@@ -59,6 +59,10 @@ DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
 
 ## 文件阅读与引用
 
+引用的共同字段由 [resource-reference.ts](../contracts/resource-reference.ts) 定义。界面只修改用途和显示字段。消息按提交时的顺序和范围匹配持久化链接，不能凭后来挂上的同名文件扩大读取。任务清单保存原选择，执行基线另记实际读取的解析结果。选中全文产生的全部块编号只属于读取记录，不能凭这些编号把全文重写成选段。
+
+读取固定 Office 或 PDF 解析结果时，按原解析记录、版本、块编号和首段位置校验。段落之间用换行符连接，禁止跳段拼接一条连续引文。显式选段在工作目录中保存为只读文本。旧清单如已记录所有段落且无法判断原来的选择意图，重新生成输入时按选段处理。此处不清理历史副本，也不改变用户打开、下载原件的操作。
+
 - 聊天、资料库和工作详情共用 `client/conversation/resource-reader.tsx`。Markdown 默认用平台提供的 `MarkdownText` 只读渲染，禁用原始 HTML。切换源码和下载沿用同一文件版本。
 - `client/conversation/markdown-quote.ts` 将选区还原为原文片段。无法核对时提示从源码引用。`service/library/store.ts` 在发送前按归档版本再次校验，并兼容阅读时已统一的 Windows 换行。回归用例见 `tests/client/secondary-pages.spec.tsx` 和 `tests/service/library-runtime.spec.ts`。
 - 图片、PDF、Word、PowerPoint 和表格由 `libraryPreviewRead` 按文件和版本读取。`adapters/dsh/client/document-view.tsx` 复用上游 PDF、表格和缩放组件，`adapters/dsh/web-package/tsdown.config.ts` 一并加载上游 Worker、字体和许可证。保持 DSH 通用右侧栏关闭。升级时检查这两个入口及 `imports.json`，用实际样稿确认懒加载分包能打开。

@@ -1,8 +1,8 @@
 import { pickerFilesFor } from './picker-files.ts'
+import { citationFields, resourceRef } from '../../contracts/resource-reference.ts'
 import { useMemo, useRef } from 'react'
-import type { AthenaResourceLinkValue } from '@athena/contracts'
 import { type LibraryDraftResource } from '../state/library.ts'
-import { type ResourcePickerFileView, type ResourcePickerScope, type ResourcePickerSelection } from './resource-picker.tsx'
+import { type ResourcePickerFileView, type ResourcePickerVersionView, type ResourcePickerScope, type ResourcePickerSelection } from './resource-picker.tsx'
 import { type ConversationPageProps } from './page-types.tsx'
 import type { useChatState } from './use-chat-state.tsx'
 
@@ -24,7 +24,7 @@ export function useChatResources({
     if (pickerScope === 'all' || pickerScope === 'folders' || pickerScope === 'recent') {
       return pickerFilesFor(libraryState)
     }
-    const grouped = new Map<string, { fileId: string; fileName: string; versions: Map<string, { versionId: string; versionNumber: number; readable: boolean; sourceExtractionId?: string; blockIds?: readonly string[]; excerpt?: string; excerptSha256?: string; location?: NonNullable<AthenaResourceLinkValue['location']> }> }>()
+    const grouped = new Map<string, { fileId: string; fileName: string; versions: Map<string, ResourcePickerVersionView> }>()
     for (const link of pickerLinks) {
       let file = grouped.get(link.fileId)
       if (file === undefined) {
@@ -32,9 +32,7 @@ export function useChatResources({
         grouped.set(link.fileId, file)
       }
       file.versions.set(link.versionId, { versionId: link.versionId, versionNumber: link.versionNumber, readable: true,
-        ...(link.sourceExtractionId === undefined ? {} : { sourceExtractionId: link.sourceExtractionId }),
-        ...(link.blockIds === undefined ? {} : { blockIds: link.blockIds }), ...(link.excerpt === undefined ? {} : { excerpt: link.excerpt }),
-        ...(link.excerptSha256 === undefined ? {} : { excerptSha256: link.excerptSha256 }), ...(link.location === undefined ? {} : { location: link.location }) })
+        ...citationFields(link) })
     }
     return [...grouped.values()].map(file => ({ fileId: file.fileId, fileName: file.fileName,
       versions: [...file.versions.values()] }))
@@ -48,9 +46,7 @@ export function useChatResources({
     setPickerLinksCursor(undefined)
     setPickerSelection(draftFiles.map(item => ({ fileId: item.ref.fileId,
       versionId: item.ref.versionId, fileName: item.fileName, versionNumber: item.versionNumber,
-      ...(item.ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: item.ref.sourceExtractionId }),
-      ...(item.ref.blockIds === undefined ? {} : { blockIds: item.ref.blockIds }), ...(item.ref.excerpt === undefined ? {} : { excerpt: item.ref.excerpt }),
-      ...(item.ref.excerptSha256 === undefined ? {} : { excerptSha256: item.ref.excerptSha256 }), ...(item.ref.location === undefined ? {} : { location: item.ref.location }) })))
+      ...citationFields(item.ref) })))
     void library.openFolders()
     setPickerOpen(true)
   }
@@ -91,9 +87,7 @@ export function useChatResources({
     if (file === undefined || version === undefined || !version.readable) return
     setPickerSelection(previous => [...previous.filter(item => item.fileId !== fileId), {
       fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber,
-      ...(version.sourceExtractionId === undefined ? {} : { sourceExtractionId: version.sourceExtractionId }),
-      ...(version.blockIds === undefined ? {} : { blockIds: version.blockIds }), ...(version.excerpt === undefined ? {} : { excerpt: version.excerpt }),
-      ...(version.excerptSha256 === undefined ? {} : { excerptSha256: version.excerptSha256 }), ...(version.location === undefined ? {} : { location: version.location }),
+      ...citationFields(version),
     }])
   }
 
@@ -103,19 +97,13 @@ export function useChatResources({
     if (file === undefined || version === undefined || !version.readable) return
     setPickerSelection(previous => [...previous.filter(item => item.fileId !== fileId), {
       fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber,
-      ...(version.sourceExtractionId === undefined ? {} : { sourceExtractionId: version.sourceExtractionId }),
-      ...(version.blockIds === undefined ? {} : { blockIds: version.blockIds }), ...(version.excerpt === undefined ? {} : { excerpt: version.excerpt }),
-      ...(version.excerptSha256 === undefined ? {} : { excerptSha256: version.excerptSha256 }), ...(version.location === undefined ? {} : { location: version.location }),
+      ...citationFields(version),
     }])
   }
 
   const confirmPicker = (selection: readonly ResourcePickerSelection[]): void => {
     const next: LibraryDraftResource[] = selection.map(item => ({
-      ref: { fileId: item.fileId, versionId: item.versionId, purpose: 'conversation-message',
-        ...(item.excerpt === undefined ? {} : { excerpt: item.excerpt }),
-        ...(item.sourceExtractionId === undefined ? {} : { sourceExtractionId: item.sourceExtractionId }),
-        ...(item.blockIds === undefined ? {} : { blockIds: item.blockIds }),
-        ...(item.excerptSha256 === undefined ? {} : { excerptSha256: item.excerptSha256 }), ...(item.location === undefined ? {} : { location: item.location }) },
+      ref: resourceRef({...item,purpose:'conversation-message'}),
       fileName: item.fileName,
       versionNumber: item.versionNumber,
     }))

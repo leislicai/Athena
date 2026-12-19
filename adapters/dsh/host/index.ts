@@ -1,5 +1,6 @@
 import type {} from '@deepseek-ai/dsh-workspace'
 import { ConversationWork } from './work/conversation-work.ts'
+import { resourceRef } from '../../../contracts/resource-reference.ts'
 /**
  * Athena application API: the `athena` Remote namespace.
  *
@@ -785,7 +786,7 @@ export class AthenaAppApi extends TypertRemoteService {
     if (result.disposition === 'created' && selection.revision === 0) {
       const materials = this.goalPlanning.materials(result.goal.goalId)
       library.setSelection(result.task.taskId, materials.map(item => ({
-        fileId: item.fileId, versionId: item.versionId, purpose: '开展目标工作的参考资料',
+        ...resourceRef(item), purpose: '开展目标工作的参考资料',
       })), selection.revision)
     }
     return result

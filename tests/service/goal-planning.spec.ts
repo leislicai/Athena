@@ -22,9 +22,10 @@ it('analyzes selected material, saves the analysis and creates goal work from it
     const goals = new GoalStore(db, work)
     const goal = goals.create({ title: '确认窗口协同需求' })
     const file = join(directory, '调研纪要.md')
-    writeFileSync(file, '窗口补充材料通过电话通知，办理人员无法查看补充进展。')
+    const excerpt='窗口补充材料通过电话通知，办理人员无法查看补充进展。'
+    writeFileSync(file, excerpt+'\n未选择的原文。')
     const imported = await library.importFile(file)
-    library.link({ fileId: imported.file.fileId, versionId: imported.version.versionId, purpose: '调研资料', targetKind: 'goal', targetId: goal.goalId })
+    library.link({ fileId: imported.file.fileId, versionId: imported.version.versionId, purpose: '调研资料', targetKind: 'goal', targetId: goal.goalId, excerpt })
     const planning = new GoalPlanning(() => directory, library, work)
     const sessionId = 'goal-planning-session' as SessionId
     let captured: ReturnType<typeof goalMessage> | undefined
@@ -33,6 +34,7 @@ it('analyzes selected material, saves the analysis and creates goal work from it
     const runtime = new GoalRuntime(ctx, goals, work, planning)
     const generation = await runtime.suggest(goal.goalId, sessionId)
     expect(captured?.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining('办理人员无法查看补充进展') })]))
+    expect(JSON.stringify(captured?.content)).not.toContain('未选择的原文')
     runtime.submit(sessionId, generation.generationId, [{ complexity: 'complex', title: '分析补充材料协同需求', objective: '形成补充材料流程和需求清单' }], {
       view: { kind: 'checklist', items: [{ label: '条件', state: 'unknown' }] },
       concerns: [{ title: '待核对', detail: '需要补充信息', state: 'dependency' }],

@@ -1,3 +1,4 @@
+import { citationFields } from '../../contracts/resource-reference.ts'
 import { pickerLabels } from '../conversation/picker-files.ts'
 import { ResourcePicker } from '../conversation/resource-picker.tsx'
 import { folderSourcesOf } from '../state/library.ts'
@@ -61,7 +62,7 @@ export function renderWorkspacePicker({
         if (file === undefined || version === undefined) return
         setQuickPickerSelection(previous => [
           ...previous.filter(item => item.fileId !== fileId),
-          { fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber },
+          { fileId, versionId, ...citationFields(version), fileName: file.fileName, versionNumber: version.versionNumber },
         ])
       }}
       onVersionChange={(fileId, versionId) => {
@@ -70,7 +71,7 @@ export function renderWorkspacePicker({
         if (file === undefined || version === undefined) return
         setQuickPickerSelection(previous => [
           ...previous.filter(item => item.fileId !== fileId),
-          { fileId, versionId, fileName: file.fileName, versionNumber: version.versionNumber },
+          { fileId, versionId, ...citationFields(version), fileName: file.fileName, versionNumber: version.versionNumber },
         ])
       }}
       onRequestVersions={(fileId) => { void library.loadFileVersions(fileId) }}

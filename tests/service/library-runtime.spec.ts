@@ -1,5 +1,6 @@
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -341,6 +342,100 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(injected?.source).toMatchObject({ form: 'message-references', requestId: 'send-accepted', refs: [{ fileId: imported.file.fileId, versionId: imported.version.versionId }] })
     expect(injected?.source).not.toHaveProperty('executionId')
     expect(injected?.source).not.toHaveProperty('excerpt')
+  })
+
+  it.each([true,false])('keeps quoted Office text through task adoption and local inputs (bound first %s)', async bound => {
+    const source = join(directory,'input.docx')
+    writeFileSync(source,'unselected-original')
+    const {file,version} = await library.importFile(source)
+    const base = { fileId:file.fileId, versionId:version.versionId, purpose:'answer' }
+    const excerpt = 'same words'
+    library.setDocumentParserProvider(async()=>({name:'office',version:'1',extract:async()=>[
+      {kind:'paragraph',text:excerpt+' rest of paragraph',location:{kind:'docx-paragraph',paragraph:1}},
+      {kind:'paragraph',text:excerpt+' omitted text',location:{kind:'docx-paragraph',paragraph:2}},
+    ]}))
+    const doc = await library.readDocument(base,await library.documentParser())
+    const cite = (index:number)=>({...base,sourceExtractionId:doc.extractionId!,
+      blockIds:[doc.blocks[index]!.blockId],location:doc.blocks[index]!.location,excerpt,
+      excerptSha256:createHash('sha256').update(excerpt).digest('hex')})
+    const requestId='quoted'
+    const task=work.createTask({title:'one',objective:'two',complex:false,sessionId:'s'})
+    const id=task.task_id
+    library.stageSend({sessionId:'s',requestId,mode:'queue',refs:[cite(1)]})
+    if (!bound) library.adoptRequestToTask('s',requestId,id)
+    library.bindSendMessage(requestId,'s',5)
+    expect(library.messageRefsForRequest('s',requestId)).toEqual([cite(1)])
+    library.attachMessageToTask('s',5,requestId,id)
+    expect(library.selection(id)).toMatchObject({revision:1,refs:[cite(1)]})
+    expect(library.setSelection(id,[cite(1)],1).selectionRevision).toBe(1)
+    expect(library.setSelection(id,[cite(0)],1).selectionRevision).toBe(2)
+    expect(library.selection(id).refs[0]).toMatchObject(cite(0))
+    const {execution_id:execution}=work.startExecution({sessionId:'s',taskId:id})
+    expect(library.freezeExecution(execution,id).refs[0]).toMatchObject(cite(0))
+    library.setSelection(id,[base],2)
+    const runtime=new LibraryRuntime(library)
+    await runtime.prepareWorkspaceInputs(execution,directory)
+    await runtime.prepareWorkspaceInputs(execution,directory)
+    const input=join(directory,'01_输入')
+    const names=readdirSync(input)
+    expect(names).toHaveLength(1)
+    const copy=join(input,names[0]!)
+    expect(copy.endsWith('.txt')).toBe(true)
+    expect(statSync(copy).mode & 0o777).toBe(0o400)
+    expect(readFileSync(copy,'utf8')).toBe(excerpt)
+    expect(readFileSync(source,'utf8')).toBe('unselected-original')
+  })
+
+  it('reads pinned passages across pages without invoking the current Office runtime', async () => {
+    const path = join(directory,'long.docx')
+    writeFileSync(path,'long binary')
+    const { file, version } = await library.importFile(path)
+    const base = { fileId:file.fileId, versionId:version.versionId, purpose:'read' }
+    const parser = { name:'a', version:'1', extract:async()=>Array.from({length:502}, (_,i)=>({
+      kind:'paragraph' as const, text:`start ${i} end`, location:{kind:'docx-paragraph' as const,paragraph:i},
+    })) }
+    const first = await library.readDocument({...base,limit:500},parser)
+    expect(first.blocks).toHaveLength(500)
+    const last = await library.readDocument({...base,cursor:first.nextCursor!},parser)
+    expect(last.blocks.map(b=>b.ordinal)).toEqual([500,501])
+    expect(last.nextCursor).toBeUndefined()
+    const citation = { ...base, sourceExtractionId:first.extractionId!,
+      blockIds:[first.blocks[499]!.blockId,last.blocks[0]!.blockId],
+      location:{paragraph:499,kind:'docx-paragraph' as const}, excerpt:'499 end\nstart 500' }
+    const send = (ref:typeof citation) => library.stageSend({sessionId:'s',requestId:'q',mode:'queue',refs:[ref]})
+    expect(()=>send(citation)).not.toThrow()
+    const value = await library.readAllContent(base.fileId,base.versionId,citation)
+    expect(value).toMatchObject({content:citation.excerpt,blockIds:citation.blockIds,extractionId:citation.sourceExtractionId})
+    const byLocation = { sourceExtractionId:first.extractionId!, location:citation.location }
+    const read = (ref:typeof byLocation & { excerpt?:string;blockIds?:string[] }) =>
+      library.readAllContent(base.fileId,base.versionId,ref)
+    expect((await read(byLocation)).blockIds).toEqual([first.blocks[499]!.blockId])
+    await expect(read({...byLocation,excerpt:'500 end'})).rejects.toThrow(/excerpt/)
+    await expect(read({...citation,blockIds:[first.blocks[499]!.blockId,last.blocks[1]!.blockId],excerpt:'499 end\nstart 501'})).rejects.toThrow(/excerpt/)
+    await expect(read({...byLocation,blockIds:['missing']})).rejects.toThrow(/block/)
+    await expect(library.readAllContent(base.fileId,base.versionId,{sourceExtractionId:first.extractionId!,blockIds:[]})).rejects.toThrow(/empty/)
+    await expect(library.readAllContent(base.fileId,base.versionId,{blockIds:citation.blockIds})).rejects.toThrow(/extraction/)
+  })
+
+  it('retains submitted order, ignores unrelated links and rejects changed scope after binding',async()=>{
+    const source=join(directory,'source.md')
+    writeFileSync(source,'visible\nnot in the quote')
+    const {file,version}=await library.importFile(source)
+    const first={fileId:file.fileId,versionId:version.versionId,purpose:'source',excerpt:'visible'}
+    const refs=[first]
+    for(let i=0;i<50;i++){
+      writeFileSync(source,'visible\nversion '+String(i))
+      const next=await library.importFile(source)
+      refs.unshift({...first,versionId:next.version.versionId})
+    }
+    library.stageSend({requestId:'many',sessionId:'s',mode:'queue',refs})
+    library.bindSendMessage('many','s',10)
+    library.link({...first,purpose:'other',targetKind:'message',targetId:'s:10'})
+    expect(library.requestRefsForContext('s','many')).toEqual(refs)
+    expect(library.messageRefsForRequest('x','many')).toEqual([])
+    expect(()=>library.messageRefsForRequest('s','many',11)).toThrow()
+    library.link({fileId:first.fileId,versionId:first.versionId,purpose:first.purpose,targetKind:'message',targetId:'s:10'})
+    expect(()=>library.requestRefsForContext('s','many')).toThrow(/citation changed/)
   })
 
   it('previews the archived file, rejects mixed identities and never converts an unapproved version', async () => {

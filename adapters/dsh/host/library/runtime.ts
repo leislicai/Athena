@@ -53,7 +53,7 @@ export class LibraryRuntime {
     const manifest = this.store.executionInputs(executionId)
     if (!manifest.frozen) return
     const inputDirectory = join(workspacePath, '01_输入')
-    for (const input of manifest.items) await this.store.copyVersionToInput(input.fileId, input.versionId, inputDirectory)
+    for (const input of manifest.items) await this.store.copyInput(input, inputDirectory)
   }
 
   /** Add only the current human message refs or the execution's immutable manifest to this accepted model request. */

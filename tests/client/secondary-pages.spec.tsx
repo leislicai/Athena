@@ -302,6 +302,29 @@ it('quotes a literal source slice across formatting and drops it when the reader
   selection.removeAllRanges()
 })
 
+it('quotes only the selected characters across Office paragraphs and never quotes location labels', () => {
+  const props = readerProps()
+  const blocks = ['前言甲乙','丙丁','戊己附注'].map((text, ordinal) => ({
+    text, ordinal, blockId:String(ordinal), kind:'paragraph' as const, location:{kind:'docx-paragraph' as const,paragraph:ordinal},
+  }))
+  const view = render(<ResourceReader {...props} blocks={blocks} fileName="sample.docx"/>)
+  const range = document.createRange()
+  range.setStart(screen.getByText('前言甲乙').firstChild!,2)
+  range.setEnd(screen.getByText('戊己附注').firstChild!,2)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  fireEvent.mouseUp(screen.getByText('戊己附注'))
+  const quote = screen.getByRole('button',{name:props.quoteLabel})
+  fireEvent.click(quote)
+  expect(props.onQuote).toHaveBeenCalledWith('甲乙\n丙丁\n戊己',{blockIds:['0','1','2'],location:blocks[0]!.location})
+  const label = view.container.querySelector('article small')!
+  selection.selectAllChildren(label)
+  fireEvent.mouseUp(label)
+  expect(quote.hasAttribute('disabled')).toBe(true)
+  selection.removeAllRanges()
+})
+
 it('opens a visual preview independently from text extraction and cancels it when switching to text', () => {
   const props = readerProps()
   const loadPreview = vi.fn((_signal: AbortSignal) => new Promise<never>(() => {}))

@@ -7,6 +7,7 @@ import {
   IconFolderOpenOutlineRegular, IconGoalOutlineRegular, IconSearchOutlineRegular, useModalLayer,
 } from '@athena/platform/client-ui-primitives'
 import type { AthenaDocumentLocation } from '@athena/contracts'
+import { citationFields } from '../../contracts/resource-reference.ts'
 import type { LibraryDraftResource, LibraryFolderSource } from '../state/library.ts'
 import { formatSize } from '../library/records.tsx'
 import ui from '../theme/page.module.css'
@@ -260,8 +261,7 @@ function OpenResourcePicker(picker: Picker) {
       const prepared = pickedSources.length === 0 ? [] : await picker.onRegisterSources(pickedSources)
       if (prepared === null) { setSourceError(true); return }
       const selected = new Map<string, ResourcePickerSelection>(prepared.map(({ ref, fileName, versionNumber }) => [ref.fileId,
-        { fileId: ref.fileId, versionId: ref.versionId, fileName, versionNumber,
-          ...(ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: ref.sourceExtractionId }) }]))
+        { fileId:ref.fileId, versionId:ref.versionId, ...citationFields(ref), fileName, versionNumber }]))
       for (const item of selection) selected.set(item.fileId, item)
       await picker.onConfirm([...selected.values()])
     } catch (_error: unknown) {

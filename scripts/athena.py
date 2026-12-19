@@ -112,10 +112,16 @@ def compile_tree():
                            "team": {"team"}, "contracts": {"contracts", "team"}}
                 if layer in allowed and resolved.parts[0] not in allowed[layer]:
                     raise ValueError(f"Application layer violation {src}: {name}")
-                # Compile dependency-free interaction contracts under each TS project root.
-                if layer == "client" and resolved in {Path("contracts/visibility.ts"), Path("contracts/clarification.ts")}:
+                # Runtime helpers are built under both TS roots. Client type imports
+                # must point at the public API, never a file in the host source tree.
+                if layer == "client" and resolved in {Path("contracts/visibility.ts"), Path("contracts/clarification.ts"),
+                                                       Path("contracts/resource-reference.ts")}:
                     shared = CLIENT / "src" / resolved
-                    output[str(shared)] = (ROOT / resolved).read_bytes()
+                    content = (ROOT / resolved).read_text()
+                    output[str(shared)] = IMPORT.sub(
+                        lambda m: m["lead"] + imports["@athena/contracts"] if m["path"] == "./types.ts" else m[0],
+                        content,
+                    ).encode()
                     return match["lead"] + relative(dest, shared) + mark + query
                 return match["lead"] + relative(dest, mapping[resolved]) + mark + query
             source = IMPORT.sub(convert, data.decode())

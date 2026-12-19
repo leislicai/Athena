@@ -5,6 +5,8 @@ import { createReadStream, readFileSync } from 'node:fs'
 import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
+import { resourceRef } from '../../contracts/resource-reference.ts'
 import { RemoteError } from '@athena/platform/typert-protocol'
 import type {
   AthenaExecutionFileInputValue, AthenaExecutionFileInputsValue, AthenaLibraryBrowseEntry, AthenaLibraryFileValue,
@@ -94,6 +96,19 @@ interface ExtractionRow {
   state: AthenaExtractionState
   error_code: string | null
   error_message: string | null
+}
+type Citation = Omit<AthenaResourceRef, 'fileId' | 'versionId' | 'purpose'>
+type BlockRow = { block_id: string; ordinal: number; kind: AthenaDocumentBlockValue['kind']; text: string; location_json: string }
+
+function documentBlock(row: BlockRow): AthenaDocumentBlockValue {
+  return { blockId:row.block_id, ordinal:row.ordinal, kind:row.kind, text:row.text, location:JSON.parse(row.location_json) }
+}
+
+function documentContent(extraction: ExtractionRow, selected: readonly AthenaDocumentBlockValue[], excerpt?: string): LibraryContentValue {
+  const content = excerpt ?? selected.map(block => `${block.text}\n[source block=${block.blockId} location=${JSON.stringify(block.location)}]`).join('\n\n')
+  return { content, extractionId:extraction.extraction_id, extractorName:extraction.extractor_name, extractorVersion:extraction.extractor_version,
+    blockIds:selected.map(block => block.blockId), locations:selected.map(block => block.location),
+    ...(excerpt === undefined ? {} : { excerptSha256:sha256(Buffer.from(content)) }) }
 }
 export interface LibraryDocumentParser {
   readonly name: string
@@ -267,37 +282,20 @@ export class LibraryStore {
   }
 
   /** Return exact text or a parser-cited projection of one exact binary version. */
-  async readAllContent(fileId: string, versionId: string, citation?: Pick<AthenaResourceRef, 'sourceExtractionId' | 'blockIds' | 'excerpt'>): Promise<LibraryContentValue> {
+  async readAllContent(fileId: string, versionId: string, citation?: Citation): Promise<LibraryContentValue> {
     const version = this.version(fileId, versionId)
+    const ref = { ...citation, fileId, versionId, purpose:'read' }
+    const pinned = this.validateReference(ref, true)
+    if (pinned) return documentContent(pinned.extraction,pinned.blocks,ref.excerpt)
     if (isTextMime(version.mime_type)) {
       const content = citation?.excerpt ?? await this.readAllText(fileId, versionId)
       return { content, ...(citation?.excerpt === undefined ? {} : { excerptSha256: sha256(Buffer.from(content)) }) }
     }
-    const parser = await this.documentParser()
-    const accumulated: AthenaDocumentBlockValue[] = []
-    let cursor: string | undefined
-    let first: AthenaLibraryDocumentReadValue | undefined
-    do {
-      const page = await this.readDocument({ fileId, versionId,
-        ...(citation?.sourceExtractionId === undefined ? {} : { extractionId: citation.sourceExtractionId }),
-        ...(cursor === undefined ? {} : { cursor }), limit: 500 }, parser)
-      first ??= page
-      if (page.error !== undefined) throw new Error(`athena-library: ${page.error.message}`)
-      accumulated.push(...page.blocks)
-      cursor = page.nextCursor
-    } while (cursor !== undefined)
-    if (first === undefined || !first.readable) throw new Error(`athena-library: document version is not readable (${first?.extractionState ?? 'failed'})`)
-    const citedBlockIds = citation?.blockIds?.length ? citation.blockIds : undefined
-    const selected = citedBlockIds === undefined ? accumulated : accumulated.filter(block => citedBlockIds.includes(block.blockId))
-    if (citedBlockIds !== undefined && selected.length !== new Set(citedBlockIds).size) {
-      throw new Error('athena-library: citation block does not belong to this exact extraction')
-    }
-    const content = citation?.excerpt ?? selected.map(block => `${block.text}\n[source block=${block.blockId} location=${JSON.stringify(block.location)}]`).join('\n\n')
-    return { content, ...(first.extractionId === undefined ? {} : { extractionId: first.extractionId }),
-      ...(first.extractorName === undefined ? {} : { extractorName: first.extractorName }),
-      ...(first.extractorVersion === undefined ? {} : { extractorVersion: first.extractorVersion }),
-      blockIds: selected.map(block => block.blockId), locations: selected.map(block => block.location),
-      ...(citation?.excerpt === undefined ? {} : { excerptSha256: sha256(Buffer.from(content)) }) }
+    const first = await this.readDocument({ fileId, versionId, limit:1 }, await this.documentParser())
+    if (first.error) throw new Error(`athena-library: ${first.error.message}`)
+    if (!first.readable || !first.extractionId) throw new Error(`athena-library: document version is not readable (${first.extractionState})`)
+    const full = this.documentCitation({ ...ref, sourceExtractionId:first.extractionId })
+    return documentContent(full.extraction,full.blocks)
   }
 
   /** List the virtual managed root and explicitly attached roots. */
@@ -808,19 +806,30 @@ export class LibraryStore {
     return target
   }
 
-  /** Copy one exact immutable input version into the task's fixed, read-only input folder. */
-  async copyVersionToInput(fileId: string, versionId: string, inputDirectory: string): Promise<string> {
+  /** Materialize only the frozen scope. A citation is a text input, never a copy of the entire original. */
+  async copyInput(input: AthenaExecutionFileInputValue, inputDirectory: string): Promise<string> {
+    const {fileId,versionId} = input
     const version = this.version(fileId, versionId)
     const file = this.file(fileId)
-    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
-    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    if (input.sha256 !== version.sha256) throw new Error('athena-library: input manifest does not match version')
+    const partial = input.excerpt !== undefined || input.blockIds !== undefined || input.location !== undefined
+    let bytes: Uint8Array
+    if (partial) {
+      const content = await this.readAllContent(fileId,versionId,input)
+      bytes = Buffer.from(content.content)
+    } else {
+      bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
+      if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    }
+    const checksum = partial ? sha256(bytes) : version.sha256
     const extension = extname(file.name)
     const stem = basename(file.name, extension).replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_') || 'file'
-    const target = join(inputDirectory, `${stem}__${fileId.slice(0, 8)}${extension}`)
+    const suffix = partial ? `__选段_${checksum.slice(0,12)}.txt` : extension
+    const target = join(inputDirectory, `${stem}__${fileId.slice(0, 8)}${suffix}`)
     await mkdir(inputDirectory, { recursive: true, mode: 0o700 })
     if (await pathExists(target)) {
       const existing = new Uint8Array(await readFile(target))
-      if (sha256(existing) !== version.sha256) throw new Error('athena-library: fixed input version copy was altered')
+      if (sha256(existing) !== checksum) throw new Error('athena-library: fixed input version copy was altered')
       return target
     }
     const temporary = `${target}.${randomUUID()}.tmp`
@@ -890,14 +899,13 @@ export class LibraryStore {
     }
     if (extraction === undefined) throw new Error('athena-library: extraction state was not recorded')
     const offset = documentOffset(input.cursor, extraction.extraction_id)
-    const all = this.db.prepare('SELECT block_id,ordinal,kind,text,location_json FROM library_document_blocks WHERE extraction_id=? ORDER BY ordinal').all(extraction.extraction_id) as
-      { block_id: string; ordinal: number; kind: AthenaDocumentBlockValue['kind']; text: string; location_json: string }[]
-    const blocks = all.slice(offset, offset + limit).map(row => ({ blockId: row.block_id, ordinal: row.ordinal, kind: row.kind,
-      text: row.text, location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }))
-    const readable = (extraction.state === 'ready' || extraction.state === 'partial') && all.length > 0
+    const rows = this.db.prepare(`SELECT block_id,ordinal,kind,text,location_json FROM library_document_blocks
+      WHERE extraction_id=? AND ordinal>=? ORDER BY ordinal LIMIT ?`).all(extraction.extraction_id,offset,limit+1) as BlockRow[]
+    const blocks = rows.slice(0,limit).map(documentBlock)
+    const readable = (extraction.state === 'ready' || extraction.state === 'partial') && rows.length > 0
     return { fileId: input.fileId, versionId: input.versionId, extractionId: extraction.extraction_id,
       extractorName: extraction.extractor_name, extractorVersion: extraction.extractor_version, extractionState: extraction.state,
-      readable, blocks, ...(offset + blocks.length < all.length ? { nextCursor: Buffer.from(JSON.stringify({ extractionId: extraction.extraction_id, offset: offset + blocks.length })).toString('base64url') } : {}),
+      readable, blocks, ...(rows[limit] ? { nextCursor: Buffer.from(JSON.stringify({ extractionId: extraction.extraction_id, offset:rows[limit].ordinal })).toString('base64url') } : {}),
       ...(extraction.error_code === null ? {} : { error: { code: extraction.error_code, message: extraction.error_message ?? 'Extraction failed.' } }),
     }
   }
@@ -991,14 +999,19 @@ export class LibraryStore {
   }
 
   /** Read durable message refs for the exact requestId that submitted the prompt. */
-  messageRefsForRequest(sessionId: string, requestId: string): readonly AthenaResourceRef[] {
-    const send = this.db.prepare("SELECT message_seq FROM resource_sends WHERE request_id=? AND session_id=? AND status='bound'")
-      .get(requestId, sessionId) as { message_seq: number | null } | undefined
+  messageRefsForRequest(sessionId: string, requestId: string, expectedSeq?: number): readonly AthenaResourceRef[] {
+    const send = this.db.prepare("SELECT message_seq,refs_json FROM resource_sends WHERE request_id=? AND session_id=? AND status='bound'")
+      .get(requestId, sessionId) as Pick<SendRow,'message_seq'|'refs_json'> | undefined
     if (send === undefined || send.message_seq === null) return []
-    return this.links('message', sessionId + ':' + String(send.message_seq)).items.map(link => ({
-      fileId: link.fileId, versionId: link.versionId, purpose: link.purpose,
-      ...(link.excerpt === undefined ? {} : { excerpt: link.excerpt }),
-    }))
+    if (expectedSeq !== undefined && send.message_seq !== expectedSeq) throw new Error('athena-library: different request message')
+    // Use the submitted order, not link timestamps. Editable links must never turn
+    // a passage into a whole file or add a different source to this request.
+    const refs = JSON.parse(send.refs_json) as AthenaResourceRef[]
+    const links = this.messageLinksForSequences(sessionId,[send.message_seq])[String(send.message_seq)] ?? []
+    const linked = new Map(links.map(link => [JSON.stringify([link.fileId,link.versionId,link.purpose]),resourceRef(link)]))
+    if (refs.some(ref => !isDeepStrictEqual(ref,linked.get(JSON.stringify([ref.fileId,ref.versionId,ref.purpose])))))
+      throw new Error('athena-library: original message citation changed')
+    return refs
   }
 
   /** Read refs for the exact in-flight request before its user message gets a durable sequence. */
@@ -1021,11 +1034,7 @@ export class LibraryStore {
 
   /** Link message refs to a task and initialize the task's next-run selection once. */
   attachMessageToTask(sessionId: string, seq: number, requestId: string, taskId: string): void {
-    const targetId = `${sessionId}:${String(seq)}`
-    const refs = this.links('message', targetId).items
-    this.adoptRefsToTask(requestId, taskId, refs.map(({ fileId, versionId, purpose, excerpt }) => ({
-      fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }),
-    })))
+    this.adoptRefsToTask(requestId, taskId, this.messageRefsForRequest(sessionId,requestId,seq))
   }
 
   /** Adopt this exact request's accepted refs before message persistence, once per task/request. */
@@ -1038,10 +1047,9 @@ export class LibraryStore {
     this.write(() => {
       const adopted = this.db.prepare('SELECT 1 AS present FROM task_input_message_adoptions WHERE task_id=? AND request_id=?').get(taskId, requestId)
       if (adopted !== undefined) return
-      for (const ref of refs) this.link({ ...ref, targetKind: 'task', targetId: taskId, sourceRequestId: requestId })
       const current = this.selection(taskId)
-      this.setSelection(taskId, refs.map(({ fileId, versionId, purpose, excerpt }) =>
-        ({ fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }) })), current.revision)
+      this.setSelection(taskId, refs, current.revision)
+      for (const ref of refs) this.link({ ...ref, targetKind: 'task', targetId: taskId, sourceRequestId: requestId })
       this.db.prepare('INSERT INTO task_input_message_adoptions(task_id,request_id,adopted_at) VALUES (?,?,?)')
         .run(taskId, requestId, new Date().toISOString())
     })
@@ -1056,9 +1064,7 @@ export class LibraryStore {
     const normalized = this.normalizeRefs(refs)
     const current = this.selection(taskId)
     if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new Error('athena-library: input selection revision conflict')
-    const currentNormalized = current.refs.map(({ fileId, versionId, purpose, excerpt }) =>
-      ({ fileId, versionId, purpose, ...(excerpt === undefined ? {} : { excerpt }) }))
-    if (JSON.stringify(currentNormalized) === JSON.stringify(normalized)) {
+    if (isDeepStrictEqual(current.refs.map(resourceRef), normalized)) {
       return { taskId, selectionRevision: current.revision, refs: current.refs }
     }
     const next = current.revision + 1
@@ -1078,9 +1084,8 @@ export class LibraryStore {
     const refs = JSON.parse(row.refs_json) as AthenaResourceRef[]
     return { revision: row.selection_revision, refs: refs.map((ref) => {
       const version = this.version(ref.fileId, ref.versionId)
-      return { linkId: '', fileId: ref.fileId, fileName: this.file(ref.fileId).name, versionId: ref.versionId,
-        versionNumber: version.version_number, targetKind: 'task', targetId: taskId, purpose: ref.purpose,
-        ...(ref.excerpt === undefined ? {} : { excerpt: ref.excerpt }), createdAt: row.updated_at }
+      return { ...resourceRef(ref), linkId: '', fileName: this.file(ref.fileId).name,
+        versionNumber: version.version_number, targetKind: 'task', targetId: taskId, createdAt: row.updated_at }
     }) }
   }
 
@@ -1210,20 +1215,19 @@ export class LibraryStore {
       const key = `${ref.fileId}:${ref.versionId}`
       if (seen.has(key)) continue
       seen.add(key)
-      result.push({ fileId: ref.fileId, versionId: ref.versionId, purpose,
-        ...(ref.excerpt === undefined ? {} : { excerpt: ref.excerpt.slice(0, 2000) }),
-        ...(ref.sourceExtractionId === undefined ? {} : { sourceExtractionId: ref.sourceExtractionId }),
-        ...(ref.blockIds === undefined ? {} : { blockIds: [...ref.blockIds] }),
-        ...(ref.location === undefined ? {} : { location: ref.location }),
-        ...(ref.excerptSha256 === undefined ? {} : { excerptSha256: ref.excerptSha256 }) })
+      result.push(resourceRef({...ref,purpose}))
       if (result.length > 100) throw new Error('athena-library: too many resource refs')
     }
     return result
   }
 
   /** Require a user-selected excerpt to occur in the exact immutable text version. */
-  private validateReference(ref: AthenaResourceRef): void {
+  private validateReference(ref: AthenaResourceRef, reading = false) {
     const version = this.version(ref.fileId, ref.versionId)
+    if (ref.excerpt !== undefined && (!ref.excerpt.trim() || ref.excerpt.length > 2000))
+      throw new Error('athena-library: excerpt must contain at most 2000 characters of selected text')
+    if (ref.excerptSha256 !== undefined && (ref.excerpt === undefined || sha256(Buffer.from(ref.excerpt)) !== ref.excerptSha256))
+      throw new Error('athena-library: excerpt hash does not match its text')
     if (isTextMime(version.mime_type)) {
       if (ref.sourceExtractionId !== undefined || ref.blockIds !== undefined || ref.location !== undefined) throw new Error('athena-library: text references cannot carry Office extraction citations')
       this.validateExcerpt(ref.fileId, ref.versionId, ref.excerpt)
@@ -1233,21 +1237,40 @@ export class LibraryStore {
       if (ref.excerpt !== undefined || ref.blockIds !== undefined || ref.location !== undefined || ref.excerptSha256 !== undefined) throw new Error('athena-library: document excerpts require an exact extraction id')
       return
     }
+    return this.documentCitation({...ref,sourceExtractionId:ref.sourceExtractionId}, reading)
+  }
+
+  /** Validate the same rows we actually read. Pinned citations never run a new extractor. */
+  private documentCitation(ref: AthenaResourceRef & {sourceExtractionId:string}, reading = true) {
     const extractionId = ref.sourceExtractionId
-    const extraction = this.db.prepare('SELECT state FROM library_document_extractions WHERE extraction_id=? AND file_id=? AND version_id=?')
-      .get(extractionId, ref.fileId, ref.versionId) as { state: AthenaExtractionState } | undefined
+    const extraction = this.db.prepare('SELECT * FROM library_document_extractions WHERE extraction_id=? AND file_id=? AND version_id=?')
+      .get(extractionId, ref.fileId, ref.versionId) as ExtractionRow | undefined
     if (extraction === undefined || !['ready', 'partial'].includes(extraction.state)) throw new Error('athena-library: citation extraction is not readable for this exact version')
-    const blocks = ref.blockIds ?? []
-    const candidates = blocks.length ? blocks.map(id => this.db.prepare('SELECT text,location_json FROM library_document_blocks WHERE extraction_id=? AND block_id=?').get(extractionId, id) as { text: string; location_json: string } | undefined)
-      : this.db.prepare('SELECT text,location_json FROM library_document_blocks WHERE extraction_id=?').all(extractionId) as { text: string; location_json: string }[]
-    if (candidates.some(block => block === undefined)) throw new Error('athena-library: citation block does not belong to this exact extraction')
-    const selected = candidates.filter((block): block is { text: string; location_json: string } => block !== undefined)
-    if (ref.location !== undefined && !selected.some(block => JSON.stringify(JSON.parse(block.location_json)) === JSON.stringify(ref.location))) throw new Error('athena-library: citation location does not belong to this exact extraction')
-    const excerpt = ref.excerpt?.trim()
-    if (excerpt !== undefined && !selected.some(block => block.text.includes(excerpt))) {
-      throw new Error('athena-library: excerpt does not belong to the selected document blocks')
+    if (!reading && ref.blockIds === undefined && ref.location === undefined && ref.excerpt === undefined)
+      return { extraction, blocks:[] }
+    const ids = ref.blockIds ?? []
+    if (ref.blockIds !== undefined && !ids.length && ref.excerpt === undefined && ref.location === undefined)
+      throw new Error('athena-library: empty block selection')
+    const query = 'SELECT block_id,ordinal,kind,text,location_json FROM library_document_blocks WHERE extraction_id=?'
+    const rows = (ids.length
+      ? this.db.prepare(query+' AND block_id IN (SELECT value FROM json_each(?)) ORDER BY ordinal').all(extractionId,JSON.stringify(ids))
+      : this.db.prepare(query+' ORDER BY ordinal').all(extractionId)) as BlockRow[]
+    if (ids.length && rows.length !== new Set(ids).size) throw new Error('athena-library: citation block does not belong to this exact extraction')
+    let blocks = rows.map(documentBlock)
+    if (ref.location !== undefined) {
+      // With explicit IDs this is the start address. By itself it bounds the selection.
+      if (!ids.length) blocks = blocks.filter(block => isDeepStrictEqual(block.location,ref.location))
+      if (!isDeepStrictEqual(blocks[0]?.location,ref.location))
+        throw new Error('athena-library: citation location does not belong to this exact extraction')
     }
-    if (ref.excerptSha256 !== undefined && ref.excerpt !== undefined && sha256(Buffer.from(ref.excerpt)) !== ref.excerptSha256) throw new Error('athena-library: excerpt hash does not match its text')
+    if (!blocks.length) throw new Error('athena-library: empty document extraction')
+    const excerpt = ref.excerpt?.trim()
+    if (excerpt !== undefined && !blocks.some(block => block.text.includes(excerpt))) {
+      const contiguous = blocks.every((block, i) => block.ordinal === blocks[0]!.ordinal + i)
+      if (!contiguous || !blocks.map(block => block.text).join('\n').includes(excerpt))
+        throw new Error('athena-library: excerpt does not belong to the selected document blocks')
+    }
+    return { extraction, blocks }
   }
 
   private validateExcerpt(fileId: string, versionId: string, excerpt: string | undefined): void {
