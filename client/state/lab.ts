@@ -1,4 +1,4 @@
-import type { AthenaLabSettings, AthenaLabUpdate, AthenaQuestionUpdate } from '@athena/contracts'
+import type { AthenaLabSettings, AthenaLabUpdate, AthenaQuestionUpdate, AthenaSideChat } from '@athena/contracts'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 
 // Prior experiments use their archived letter as the label.
@@ -7,6 +7,12 @@ export function labModeName(t:(key:import('../locales.ts').AthenaKey)=>string, m
   if(mode==='smart')return t('lab.smart')
   if(mode==='custom')return t('lab.custom')
   return mode
+}
+
+/** A provisional or historical label cannot prove a match. */
+export function labInputLabel(t:(key:import('../locales.ts').AthenaKey)=>string,chat:AthenaSideChat) {
+  if(!chat.labInput)return t('lab.unverified')
+  return chat.labCheck ? chat.labInput : t('lab.oldLabel')+' '+chat.labInput
 }
 
 interface LabRemote {

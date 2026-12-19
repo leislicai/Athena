@@ -26,7 +26,8 @@ function prompt(text: string, rpcId = 'q') {
   return createUserMessage({ source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] })
 }
 
-export async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
+export async function setup(responses: ConstructorParameters<typeof MockAdapter>[0],
+  reasoning?: ConstructorParameters<typeof MockAdapter>[1]) {
   const root = mkdtempSync(join(tmpdir(), 'athena-translation-'))
   const db = await openWorkDatabase(':memory:')
   const ctx = new Context()
@@ -51,7 +52,7 @@ export async function setup(responses: ConstructorParameters<typeof MockAdapter>
   const mainId = SessionId('athena-main')
   const sideId = SessionId('athena-side')
   store.addSideSession(mainId, 's', sideId)
-  const adapter = new MockAdapter(responses)
+  const adapter = new MockAdapter(responses, reasoning)
   ctx.llm.registerAdapter(['mock'], adapter)
   const side = await ctx.agentLoop.create(sideId, { provider: 'mock', model: 'mock' })
   ctx.provide('workingDirectory' as never, { set: async () => {} } as never)

@@ -5,6 +5,8 @@ import { guidance, styleHint } from '../../service/translation/guidance.ts'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { setup } from './translation-loop-fixture.ts'
@@ -23,7 +25,7 @@ it('binds each single choice to one explicit answer, with no fallback for malfor
 })
 
 it('round-trips one blocking question through the native loop and keeps chat settings stable',async()=>{
-  const {ctx,store,mainId,sideId,adapter,send}=await setup([
+  const {ctx,store,mainId,sideId,side,adapter,send}=await setup([
     toolCallResponse('k','ask_user_question',{questions:[
       {id:'q',question:'Φ?',options:[{label:'α'},{label:'β'}],multi_select:false}
     ]}),
@@ -53,7 +55,8 @@ it('round-trips one blocking question through the native loop and keeps chat set
   expect(chat).toMatchObject({labGroup:'smart'})
   store.addSideSession(mainId,'b','b')
   lab.capture('b','r2','Φ',[])
-  lab.seal('b','r2','Φ','',[],['mock','mock'])
+  const header=side.session.requestHeader()!
+  lab.seal('b','r2',lab.prepareInput('b','r2',['Φ'],'',[],[])!,header.config,header.tools ?? [])
   store.nameSideChat('b','Φ')
   const peer=store.conversation(mainId).sideChats?.find(c=>c.id==='b')
   expect(peer).toMatchObject({labGroup:'native',labInput:chat?.labInput})
@@ -61,6 +64,82 @@ it('round-trips one blocking question through the native loop and keeps chat set
   store.translation.attachTask(sideId,'t','r')
   expect(store.translation.ledger.sources(sideId,'t','r')).toMatchObject([{source:sideId,request:'r'}])
   expect(store.translation.currentInstructions(sideId,'t')).toEqual([])
+})
+
+it('separates reasoning selections on the same model while allowing isolated policy comparisons',async()=>{
+  const high=ReasoningEffortId('high'),max=ReasoningEffortId('max')
+  const {ctx,store,adapter,mainId}=await setup(Array.from({length:4},()=>textResponse('done')),{
+    efforts:[{id:high,name:'High'},{id:max,name:'Max'}], defaultEffort:high,
+  })
+  const {lab}=store.translation
+  lab.set('compare',true)
+  async function run(id:string,effort?:typeof high){
+    const session=SessionId('side-'+id)
+    store.addSideSession(mainId,id,session)
+    const agent=await ctx.agentLoop.create(session,{provider:'mock',model:'mock',
+      ...(effort && {reasoningEffort:effort})})
+    agent.followup(createUserMessage({source:{kind:'user',rpcId:'request-'+id},content:[{type:'text',text:'same text'}]}))
+    await agent.whenIdle()
+    return store.conversation(mainId).sideChats!.find(c=>c.id===id)!
+  }
+  const a=await run('a',high)
+  lab.set('native',true,'comparison')
+  const b=await run('b',max),c=await run('c',high),d=await run('d')
+  expect(adapter.requests.map(r=>r.reasoningEffort)).toEqual([high,max,high,high])
+  expect(a.labGroup).toBe('smart')
+  expect(c.labGroup).toBe('native')
+  expect(a.labInput).toMatch(/^[a-f0-9]{8}$/)
+  expect(c.labInput).toBe(a.labInput)
+  expect(b.labInput).not.toBe(a.labInput)
+  // Inherited and explicit values compare by the resolved header.
+  expect(d.labInput).toBe(a.labInput)
+  expect(a.labCheck).toMatchObject({guide:true,requestId:'request-a'})
+  expect(c.labCheck).toMatchObject({guide:false,requestId:'request-c',digest:a.labCheck?.digest})
+  expect(a.labCheck?.digest).toHaveLength(64)
+  expect(JSON.stringify(adapter.requests)).not.toContain(a.labCheck!.digest)
+})
+
+it('keeps equal text from different document blocks separate across isolated chats',async()=>{
+  const {ctx,store,adapter,mainId,library,root}=await setup(Array.from({length:4},()=>textResponse('done')))
+  library.setDocumentParserProvider(async()=>({name:'mock',version:'1',extract:async()=>[1,2].map(paragraph=>({
+    kind:'paragraph' as const,text:'identical paragraph',location:{kind:'docx-paragraph' as const,paragraph},
+  }))}))
+  const path=join(root,'matching.docx')
+  writeFileSync(path,'fixture')
+  const {file,version}=await library.importFile(path)
+  const base={fileId:file.fileId,versionId:version.versionId}
+  const doc=await library.readDocument(base,await library.documentParser())
+  const {lab}=store.translation
+  lab.set('compare',true)
+  async function run(id:string,index:number){
+    const session=SessionId('side-'+id),rpcId='request-'+id
+    store.addSideSession(mainId,id,session)
+    const agent=await ctx.agentLoop.create(session,{provider:'mock',model:'mock'})
+    const block=doc.blocks[index]!
+    const refs=[{...base,purpose:'answer',sourceExtractionId:doc.extractionId!,blockIds:[block.blockId],location:block.location}]
+    lab.capture(session,rpcId,'same text',refs)
+    library.stageSend({sessionId:session,requestId:rpcId,refs,mode:'queue'})
+    agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text:'same text'}]}))
+    await agent.whenIdle()
+    return store.conversation(mainId).sideChats!.find(c=>c.id===id)!.labCheck!
+  }
+  const first=await run('a',0)
+  lab.set('native',true,'comparison')
+  const other=await run('b',1),same=await run('c',0)
+  expect(other.digest).not.toBe(first.digest)
+  expect(same.digest).toBe(first.digest)
+  expect(adapter.requests).toHaveLength(3)
+  const firstDigest=first.digest
+  const agent=await ctx.agentLoop.create(SessionId('side-later'),{provider:'mock',model:'mock'})
+  store.addSideSession(mainId,'later',agent.session.id)
+  // A queued comparison has a pinned policy, but no resolved header to check yet.
+  lab.capture(agent.session.id,'cancel','cancel',[])
+  store.nameSideChat(agent.session.id,'cancel')
+  const pending=store.conversation(mainId).sideChats!.find(c=>c.id==='later')!
+  expect(pending.labGroup).toBe('native')
+  expect(pending.labInput).toBeUndefined()
+  expect(pending.labCheck).toBeUndefined()
+  expect(store.conversation(mainId).sideChats!.find(c=>c.id==='a')?.labCheck?.digest).toBe(firstDigest)
 })
 
 it('keeps ordinary chat on the everyday policy when another pane starts or stops comparing',async()=>{

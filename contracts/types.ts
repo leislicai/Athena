@@ -1119,6 +1119,8 @@ export type AthenaSideChatChange = {
 export interface AthenaSideChat {
   readonly labGroup?: string
   readonly labInput?: string
+  /** Full local comparison key and the exact first request. The short label is display-only. */
+  readonly labCheck?: { readonly digest: string; readonly requestId: string; readonly guide: boolean }
   readonly labCount?: number
   readonly labStyle?: 'balanced' | 'more' | 'fewer'
   readonly labLegacy?: boolean

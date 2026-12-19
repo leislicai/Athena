@@ -1,5 +1,6 @@
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
-import type { ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { EpochHeader } from '@deepseek-ai/dsh-session/types'
 import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
@@ -28,6 +29,7 @@ type Turn = {
   resolved:Set<string>
   /** Failed or missing answers survive subsequent, unrelated tool calls. */
   unanswered:Set<string>
+  comparisonInput?:string
   recovery?:ClarificationRecovery
   drafts:number; effects:AbortController; resume?:boolean
   request:string; config:Pick<LabConfig,'guide'|'compare'>; stale?:boolean
@@ -68,7 +70,7 @@ export class TranslationRuntime {
     return [pinned?isolation:'',config?.guide?guidance:''].filter(Boolean).join('\n')
   }
 
-  prepare(binding:BindingRow,step:PreStepDecision,route:Readonly<ModelSelection>):PreStepDecision {
+  prepare(binding:BindingRow,step:PreStepDecision):PreStepDecision {
     if(step.kind!=='enter' || binding.origin!=='human')return step
     const index=step.messages.findLastIndex(m=>m.source.kind==='user')
     const human=step.messages[index]
@@ -82,17 +84,22 @@ export class TranslationRuntime {
     if(ticket.status!=='queued')return step
     const config=this.store.atomic(()=>lab.capture(session,request,text,[]))
     const basis=ledger.prepare(input,ticket)
+    let comparisonInput:string|undefined
     if(config.isolation===2){
       const selected=step.messages.filter(m=>m.source.kind==='plugin:athena-library' && m.source.requestId===request)
       const sourceText=(m:UserMessage)=>m.content.flatMap(p=>p.type==='text'?[p.text]:[]).join('\n')
       const material=selected.map(sourceText).join('\n')
       const refs=selected.flatMap(m=>m.source.kind==='plugin:athena-library'?m.source.refs:[])
-      const method=step.messages.find(m=>m.source.kind==='plugin:athena-assistant')
-      const assistant=method?.source
-      lab.seal(session,request,text,material,refs,[route.provider,route.model,
-        ...(method && assistant?.kind==='plugin:athena-assistant'?[assistant.assistantId,assistant.assistantVersionId,sourceText(method)]:[])])
+      const methods=step.messages.flatMap(m=>m.source.kind==='plugin:athena-assistant'
+        ? [[m.source.assistantId,m.source.assistantVersionId,sourceText(m)]] : [])
+      const parts=human.content.flatMap(part=>part.type==='text'?[part.text]:[])
+      const input=lab.prepareInput(session,request,parts,material,refs,methods)
+      // A merged inbox or non-text payload cannot be represented by this comparison.
+      if(parts.length===human.content.length && step.messages.filter(m=>m.source.kind==='user').length===1)
+        comparisonInput=input
     }
-    const turn={request,config,basis,drafts:0,effects:new AbortController(),resolved:new Set<string>(),unanswered:new Set<string>()}
+    const turn={request,config,basis,drafts:0,effects:new AbortController(),resolved:new Set<string>(),unanswered:new Set<string>(),
+      ...(comparisonInput && {comparisonInput})}
     this.prepared.set(JSON.stringify([session,request]),turn)
     // Keep the shared policy stable. Mutable context belongs beside this request, before the original text.
     const body=[
@@ -153,6 +160,14 @@ export class TranslationRuntime {
       turn.recovery=new ClarificationRecovery(binding.user_seq,text)
       this.active.set(session,turn)
     }else this.active.delete(session)
+  }
+
+  /** The initial header follows admission and includes the adapter's effective controls. */
+  header(session:string,header:EpochHeader) {
+    const turn=this.active.get(session)
+    if(!turn?.comparisonInput)return
+    this.store.translation.lab.seal(session,turn.request,turn.comparisonInput,header.config,header.tools ?? [])
+    delete turn.comparisonInput
   }
 
   /** The signal follows an already queued action even after the turn is released. */

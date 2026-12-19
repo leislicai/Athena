@@ -146,6 +146,22 @@ it('preserves two pending answers and their pinned modes when comparing is turne
   expect(queue.snapshot()).toHaveLength(0)
 })
 
+it('keeps unverified sessions isolated without treating old labels as comparable keys',()=>{
+  const chat={id:'one',sessionId:'s',title:'Φ',updatedAt:'',tasks:[],labCount:0,labGroup:'native'}
+  const view=render(<ComparisonNote t={t} chat={chat} empty={false}/>)
+  expect(view.container.textContent).toContain(t('lab.unverified'))
+  expect(view.container.textContent).toContain(t('lab.isolated'))
+  expect(view.container.textContent).not.toContain('undefined')
+  const labelled={...chat,labInput:'abcdef00'}
+  view.rerender(<ComparisonNote t={t} chat={labelled} empty={false}/>)
+  expect(view.container.textContent).toContain(t('lab.oldLabel')+' abcdef00')
+  const checked={...labelled,labCheck:{requestId:'secret-rpc',digest:'abcdef00'.repeat(8),guide:false}}
+  view.rerender(<ComparisonNote t={t} chat={checked} empty={false}/>)
+  expect(view.container.textContent).toContain('abcdef00')
+  for(const hidden of [checked.labCheck.requestId,checked.labCheck.digest,t('lab.oldLabel')])
+    expect(view.container.textContent).not.toContain(hidden)
+})
+
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
   const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{

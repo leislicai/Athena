@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type EpochHeader, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -388,6 +388,11 @@ export class WorkRuntime {
     // Goal generation owns the whole turn, including tool and assistant events.
     // Do not let a stale work binding absorb its progress or lifecycle signals.
     if (this.isGoalTurn(sessionId)) return
+    if (event.type === 'request/header') {
+      const data = event.data as { reason: string; header: EpochHeader }
+      if (data.reason === 'initial') this.translations.header(sessionId, data.header)
+      return
+    }
     if (event.type === 'compaction/end') {
       // Compaction rewrites the visible transcript; the next accepted step must
       // receive the current plan and requirements even inside the same turn.
@@ -593,12 +598,12 @@ export class WorkRuntime {
     const libraryDecision = this.libraryRuntime === undefined ? workDecision
       : await this.libraryRuntime.augmentContext(binding, workDecision)
     const translated = human && !payload.signal.aborted
-      ? this.translations.prepare(binding,libraryDecision,payload.modelSelection)
+      ? this.translations.prepare(binding,libraryDecision)
       : this.translations.resume(binding,libraryDecision)
     const prepared = isolated || this.contextRuntime === undefined ? translated
       : await this.contextRuntime.augmentContext(binding, translated,
         { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
-    // Seal comparisons and record the full effective snapshot before avoiding a duplicate append.
+    // Prepare comparison inputs and record the full effective snapshot before avoiding a duplicate append.
     if (human || source || payload.step === 0 || payload.signal.aborted) return prepared
     // A restored quote belongs only to the session, not the work context database.
     return this.translations.restore(binding, reuseLibraryContext(payload.agent.session, prepared))

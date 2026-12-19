@@ -1656,8 +1656,8 @@ export class WorkStore {
 
   private sideChats(session: string): NonNullable<AthenaWorkConversationValue['sideChats']> {
     const main = this.mainFor(session)
-    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, exp.config,exp.input_digest, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats LEFT JOIN tr_experiment exp ON exp.session=session_id WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
-      chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;input_digest:string|null
+    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, exp.config,exp.first_request,exp.input_digest, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats LEFT JOIN tr_experiment exp ON exp.session=session_id WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
+      chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;first_request:string|null;input_digest:string|null
     }[]
     if (chats.length === 0) return []
     const tasks = this.db.prepare('SELECT tasks.* FROM tasks JOIN athena_side_chats c ON c.session_id=tasks.session_id WHERE c.main_session=? ORDER BY tasks.updated_at DESC').all(main) as unknown as TaskRow[]
@@ -1667,7 +1667,10 @@ export class WorkStore {
       rows.push(this.summary(task))
       bySession.set(task.session_id, rows)
     }
-    return chats.map(chat => ({ id: chat.chat_id, ...(chat.config && chat.input_digest ? {...this.translation.lab.describe(chat.config),labInput:chat.input_digest.slice(0,8)} : {}), ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title, updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
+    return chats.map(chat => ({ id: chat.chat_id,
+      ...(chat.config ? this.translation.lab.describe(chat.config,chat.input_digest ?? undefined,chat.first_request ?? undefined) : {}),
+      ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title,
+      updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
   }
 
   conversation(sessionId: string): AthenaWorkConversationValue {

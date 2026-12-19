@@ -59,7 +59,7 @@ test('independent comparisons keep their first settings without altering normal 
   lab.set('native',true,'comparison')
   assert.equal(lab.view().compareMode,'native')
   assert.deepEqual(lab.capture('s','a','α',[]),{...off,compare:true,style:'balanced',isolation:2,count:0})
-  lab.seal('s','a','α','',[],['test','test'])
+  lab.seal('s','a',lab.prepareInput('s','a',['α'],'',[],[]),{provider:'test',model:'test'},[])
   const oldDigest=createHash('sha256').update(JSON.stringify(['agent-loop-v6','α',[],'',['test','test']])).digest('hex')
   assert.notEqual(db.prepare("SELECT input_digest FROM tr_experiment WHERE session='s'").get().input_digest,oldDigest)
   assert.equal(lab.capture('m','b','α',[]).mode,'smart')
@@ -81,6 +81,66 @@ test('independent comparisons keep their first settings without altering normal 
   assert.deepEqual(lab.capture('v4','next','δ',[]),pinned)
   assert.deepEqual(JSON.parse(db.prepare("SELECT config FROM tr_run WHERE session='v4'").get().config),pinned)
   assert.equal(db.prepare("SELECT config FROM tr_experiment WHERE session='v4'").get().config,v4)
+})
+
+test('comparison keys require an initial request, persist only once and cannot relabel old transcripts',async t=>{
+  const db=await openWorkDatabase(':memory:')
+  t.after(()=>db.close())
+  const lab=new TranslationLab(db)
+  lab.set('compare',true)
+  const insert=db.prepare("INSERT INTO athena_side_chats(chat_id,main_session,session_id,title,updated_at) VALUES(?,'m',?,'','0')")
+  const get=id=>db.prepare('SELECT * FROM tr_experiment WHERE session=?').get(id)
+  const describe=row=>lab.describe(row.config,row.input_digest,row.first_request)
+  const route={provider:'mock',model:'m',reasoningEffort:'high'}
+  const refs=[{fileId:'α',versionId:'1'},{fileId:'β',versionId:'2'}]
+  function record(id,{change={},text=['text'],body='body',files=refs,method=['a','1','guide'],tools=['ask']}={}){
+    insert.run(id,id)
+    lab.capture(id,id,'text',refs)
+    const pending=describe(get(id))
+    assert.equal(pending.labGroup,'smart')
+    assert.equal(pending.labCheck,undefined)
+    assert.equal(pending.labInput,undefined)
+    assert.throws(()=>lab.prepareInput(id,id,text,body,[],method))
+    assert.throws(()=>lab.prepareInput(id,id,text,' ',files,method))
+    const prepared=lab.prepareInput(id,id,text,body,files,method)
+    assert.equal(describe(get(id)).labInput,undefined)
+    lab.seal(id,'other',prepared,route,tools)
+    lab.seal(id,id,'invalid',route,tools)
+    assert.equal(describe(get(id)).labCheck,undefined)
+    lab.seal(id,id,prepared,{...route,...change},tools)
+    const sealed=get(id)
+    lab.seal(id,id,prepared,{provider:'other',model:'m'},[])
+    assert.deepEqual(get(id),sealed)
+    assert.equal(lab.prepareInput(id,id,text,'',[],method),undefined)
+    assert.equal(lab.prepareInput(id,'later',text,'',[],method),undefined)
+    const projected=describe(sealed)
+    assert.match(projected.labCheck.digest,/^[a-f0-9]{64}$/)
+    assert.equal(projected.labInput,projected.labCheck.digest.slice(0,8))
+    assert.equal(projected.labCheck.requestId,id)
+    return projected.labCheck.digest
+  }
+  const base=record('first')
+  lab.preferences.update({action:'set',mode:'more'})
+  assert.equal(record('more'),base)
+  const changes=[{change:{provider:'alt'}},{change:{model:'new'}},{change:{reasoningEffort:'max'}},
+    {change:{temperature:0}},{change:{maxTokens:32}},{change:{stop:['stop']}},{tools:[]},
+    {text:['other']},{text:['te','xt']},{body:'body2'},{files:[...refs].reverse()},
+    {files:[refs[0],{...refs[1],versionId:'3'}]},{method:['a','2','guide']},{method:['a','1','new']}]
+  const digests=changes.map((change,i)=>record('diff'+i,change))
+  assert.equal(new Set([base,...digests]).size,changes.length+1)
+  const old=get('first')
+  db.prepare('UPDATE tr_experiment SET input_digest=? WHERE session=?').run(base,'first')
+  assert.equal(describe(get('first')).labInput,base.slice(0,8))
+  assert.equal(describe(get('first')).labCheck,undefined)
+  assert.equal(lab.prepareInput('first','first',['text'],'body',refs,[]),undefined)
+  lab.seal('first','first',base,route,[])
+  assert.equal(get('first').input_digest,base)
+  for(const digest of ['',old.input_digest.slice(0,-1),'old:'+base,'agent-loop-v8:'+base+'0'])
+    assert.equal(lab.describe(old.config,digest,old.first_request).labCheck,undefined)
+  insert.run('canceled','canceled')
+  lab.capture('canceled','c','text',[])
+  lab.discard('canceled','c')
+  assert.equal(get('canceled'),undefined)
 })
 
 test('clarification uses the saved preference while pinned sessions keep their old style policy',async t=>{
