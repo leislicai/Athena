@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { AthenaLabSettings, AthenaLabUpdate, AthenaQuestionUpdate } from '@athena/contracts'
-import { zh, type AthenaKey } from '../../client/locales.ts'
+import { en, zh, type AthenaKey } from '../../client/locales.ts'
 import { LabStore } from '../../client/state/lab.ts'
-import { LabProvider, QuestionFeedback } from '../../client/conversation/consultation.tsx'
-import { QuestionPanel } from '../../client/conversation/question-panel.tsx'
+import { ComparisonNote, LabProvider, QuestionFeedback } from '../../client/conversation/consultation.tsx'
+import { QuestionPanel, QuestionsContext, usePendingQuestion } from '../../client/conversation/question-panel.tsx'
 import { QuestionQueue } from '../../client/state/questions.ts'
 import { LabPage } from '../../client/settings/lab-page.tsx'
 
@@ -104,6 +104,48 @@ it('submits a single explicit answer, never a stale choice or empty custom value
   expect(queue.snapshot()).toHaveLength(0)
 })
 
+it('preserves two pending answers and their pinned modes when comparing is turned off',async()=>{
+  const queue=new QuestionQueue()
+  const left=vi.fn(), right=vi.fn()
+  const question={title:'Φ',options:[{label:'α'},{label:'β'}]}
+  queue.add({...question,session:'left',submit:left})
+  queue.add({...question,session:'right',submit:right})
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,compare:true}
+  const store=new LabStore({get:async()=>ok(value),set:async({key,enabled})=>{
+    if(key==='compare')value={...value,compare:enabled}
+    return ok(value)
+  }})
+  function Pane({session}:{session:'left'|'right'}) {
+    const item=usePendingQuestion(session)
+    const chat={id:session,sessionId:session,title:'Φ',updatedAt:'',tasks:[],
+      labInput:'12345678',labCount:0,labGroup:session==='left'?'smart':'native'}
+    return <section aria-label={session}>
+      <ComparisonNote t={t} chat={chat} empty={false}/>
+      {item && <QuestionPanel key={item.token} item={item} t={t} stop={vi.fn()} />}
+    </section>
+  }
+  render(<LabProvider store={store}><QuestionsContext.Provider value={queue}>
+    <Pane session="left"/><Pane session="right"/><LabPage store={store} t={t}/>
+  </QuestionsContext.Provider></LabProvider>)
+  const a=within(screen.getByRole('region',{name:'left'}))
+  const b=within(screen.getByRole('region',{name:'right'}))
+  fireEvent.click(a.getByRole('radio',{name:'β'}))
+  fireEvent.change(b.getByRole('textbox'),{target:{value:' Ω '}})
+  fireEvent.click(screen.getByRole('button',{name:t('lab.comparison')}))
+  fireEvent.click(await screen.findByRole('switch',{name:t('lab.compare'),checked:true}))
+  await screen.findByRole('switch',{name:t('lab.compare'),checked:false})
+  expect(a.getByText(/12345678/).textContent).toContain(t('lab.smart'))
+  expect(b.getByText(/12345678/).textContent).toContain(t('lab.native'))
+  expect(left).not.toHaveBeenCalled()
+  expect(right).not.toHaveBeenCalled()
+  fireEvent.click(b.getByRole('button',{name:t('question.submit')}))
+  expect(right).toHaveBeenCalledExactlyOnceWith({custom:'Ω'})
+  expect(a.getByRole('radio',{name:'β'})).toHaveProperty('checked',true)
+  fireEvent.click(a.getByRole('button',{name:t('question.submit')}))
+  expect(left).toHaveBeenCalledExactlyOnceWith({choice:'β'})
+  expect(queue.snapshot()).toHaveLength(0)
+})
+
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
   const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{
@@ -138,9 +180,17 @@ it('nests the shared preference under clarification without unlocking presets or
   render(<LabPage store={new LabStore({get:async()=>ok(value),set,preferences})} t={t}/>)
   const guide=await screen.findByRole('switch',{name:t('lab.guide')})
   expect(guide).toHaveProperty('disabled',true)
+  expect(screen.getByText(t('lab.preference.auto'))).toBeTruthy()
+  expect(screen.getByText(t('lab.effective')+' · '+t('lab.balanced'))).toBeTruthy()
+  const explainer=screen.getByText(t('lab.ratingHelp')).closest('details')!
+  expect(explainer.open).toBe(false)
+  fireEvent.click(screen.getByText(t('lab.ratingHelp')))
+  expect(explainer.open).toBe(true)
+  expect(explainer.textContent).toContain(t('lab.how'))
   const fewer=()=>screen.getByRole('button',{name:t('lab.fewer')})
   fireEvent.click(fewer())
   await waitFor(()=>expect(fewer().getAttribute('aria-pressed')).toBe('true'))
+  expect(screen.getByText(t('lab.preference.fewer'))).toBeTruthy()
   expect(preferences).toHaveBeenCalledExactlyOnceWith({action:'set',mode:'fewer'})
   expect(set).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('radio',{name:t('lab.custom')}))
@@ -151,11 +201,57 @@ it('nests the shared preference under clarification without unlocking presets or
   await waitFor(()=>expect(fewer().getAttribute('aria-pressed')).toBe('true'))
   expect(value.preference?.votes).toEqual(initial.votes)
   fireEvent.click(screen.getByRole('button',{name:t('lab.reset')}))
+  expect(screen.getByText(t('lab.resetDetail'))).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:t('lab.cancel')}))
+  expect(screen.queryByText(t('lab.resetDetail'))).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:t('lab.reset')}))
   expect(preferences).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button',{name:t('lab.confirmReset')}))
   await waitFor(()=>expect(screen.queryByText(t('lab.reset'))).toBeNull())
   expect(preferences).toHaveBeenLastCalledWith({action:'forget'})
   expect(value.mode).toBe('custom')
+})
+
+it('restores only the custom switches and keeps the saved preference and ratings',async()=>{
+  const preference={mode:'more' as const,effective:'more' as const,
+    votes:[{sessionId:'s',requestId:'r',value:'missed' as const}]}
+  const value={...off,audit:true,preference}
+  const set=vi.fn(async()=>ok({...value,guide:true,audit:false}))
+  const preferences=vi.fn(async()=>ok(value))
+  render(<LabPage t={t} store={new LabStore({get:async()=>ok(value),set,preferences})}/>)
+  const restore=await screen.findByRole('button',{name:t('lab.restore')})
+  expect(document.getElementById(restore.getAttribute('aria-describedby')!)?.textContent).toBe(t('lab.restoreDetail'))
+  expect(screen.getByText(t('lab.guideOff'))).toBeTruthy()
+  fireEvent.click(restore)
+  const more=await screen.findByRole('button',{name:t('lab.more')})
+  expect(more.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(text=>text.includes(t('lab.missed')+' 1'))).toBeTruthy()
+  expect(screen.getByRole('radio',{name:t('lab.custom')})).toHaveProperty('checked',true)
+  expect(screen.getByRole('switch',{name:t('lab.guide')}).getAttribute('aria-checked')).toBe('true')
+  expect(screen.getByRole('switch',{name:t('lab.audit')}).getAttribute('aria-checked')).toBe('false')
+  expect(set).toHaveBeenCalledExactlyOnceWith({key:'reset',enabled:true})
+  expect(preferences).not.toHaveBeenCalled()
+})
+
+it('distinguishes everyday protections from optional features and comparison limits in English',async()=>{
+  const value={...off,mode:'native' as const,compare:true,compareMode:'smart' as const}
+  const set=vi.fn(async()=>ok(value))
+  render(<LabPage t={key=>en[key]} store={new LabStore({get:async()=>ok(value),set})}/>)
+  expect(await screen.findByRole('heading',{name:en['lab.always']})).toBeTruthy()
+  expect(screen.getByText(en['lab.note'])).toBeTruthy()
+  expect(screen.getByText(en['lab.nativeHint'])).toBeTruthy()
+  expect(screen.getByText(en['lab.guideOff'])).toBeTruthy()
+  expect(screen.queryByRole('group',{name:en['lab.preference']})).toBeNull()
+  expect(screen.getAllByRole('switch',{checked:false})).toHaveLength(2)
+  fireEvent.click(screen.getByRole('button',{name:en['lab.comparison']}))
+  expect(screen.getByRole('heading',{name:en['lab.isolation']})).toBeTruthy()
+  expect(screen.getByText(en['lab.isolationDetail'])).toBeTruthy()
+  expect(screen.getByText(en['lab.stepFour'])).toBeTruthy()
+  expect(screen.getByText(en['lab.compare.smart'])).toBeTruthy()
+  expect(screen.queryByText(en['lab.smartHint'])).toBeNull()
+  expect(screen.getByRole('radio',{name:en['lab.smart']})).toHaveProperty('checked',true)
+  expect(screen.getByText(en['lab.daily']).textContent).toContain(en['lab.native'])
+  expect(set).not.toHaveBeenCalled()
 })
 
 it('keeps presets locked, explains every switch and scopes the next comparison separately',async()=>{
@@ -166,6 +262,7 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
       this.notify([{target,borderBoxSize:box,contentBoxSize:box,devicePixelContentBoxSize:box,
         contentRect:new DOMRect(0,0,240,56)}],this)
     }
+    unobserve(){}
     disconnect(){}
   })
   let value:AthenaLabSettings={...off,mode:'smart',guide:true}

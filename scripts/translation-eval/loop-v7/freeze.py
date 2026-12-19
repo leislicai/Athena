@@ -1,0 +1,35 @@
+"""Build the historical trial arm without changing the working tree or the live DSH mount."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(root / 'scripts'))
+import athena
+
+revision = '9c4a71cf87126f3f478316c82a851f7d03f100f3'
+target = root / '.tooling/translation-eval/loop-v6-frozen'
+with TemporaryDirectory(prefix='athena-v6-') as tmp:
+    source = Path(tmp).resolve()
+    archive = subprocess.check_output(
+        ['git', 'archive', revision, 'adapters/dsh', 'client', 'service', 'contracts', 'team', 'tests'], cwd=root)
+    subprocess.run(['tar', '-xf', '-', '-C', tmp], input=archive, check=True)
+    athena.ROOT = source
+    athena.ADAPTER = source / 'adapters/dsh'
+    files = {
+        Path(path).relative_to(athena.HOST): data
+        for path, data in athena.compile_tree().items()
+        if path.startswith(str(athena.HOST / 'src') + '/') or path == str(athena.HOST / 'package.json')
+    }
+    if target.exists():
+        for path, data in files.items():
+            if (target / path).read_bytes() != data:
+                raise ValueError(f'Existing snapshot differs in {path}')
+    else:
+        target.mkdir(parents=True)
+        for path, data in files.items():
+            (target / path).parent.mkdir(parents=True, exist_ok=True)
+            (target / path).write_bytes(data)
+        (target / 'node_modules').symlink_to(root / 'vendor/deepseek-harness' / athena.HOST / 'node_modules')
+    print(f'v6 {revision[:7]} · {len(files)} files verified')

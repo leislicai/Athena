@@ -9,8 +9,8 @@ type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
 const smart: Features = {guide:true, audit:false}
 const native: Features = {guide:false, audit:false}
-// A v5 custom arm could omit the style even with clarification on. Do not pair it with new trials.
-const comparisonVersion='agent-loop-v6'
+// Open factual questions and guided resumption change the treatment from v6.
+const comparisonVersion='agent-loop-v7'
 export type LabConfig = Selection & {
   style?:QuestionStyle; count?:number; isolation?:2; legacyGroup?:string
 }

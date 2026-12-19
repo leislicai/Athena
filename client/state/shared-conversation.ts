@@ -354,15 +354,17 @@ export class SharedConversation implements ConversationStore {
     return result.value
   }
 
-  /** Cancel the running turn. */
-  async stop(): Promise<void> {
+  /** Return whether the host accepted cancellation of the running turn. */
+  async stop(): Promise<boolean> {
     const binding = this.binding
-    if (binding === undefined) return
+    if (binding === undefined) return false
     try {
       const result = await binding.session.cancel()
       if (!result.ok) console.warn('[athena-client] cancel rejected', result.error.code)
+      return result.ok
     } catch (error: unknown) {
       console.warn('[athena-client] cancel failed', error)
+      return false
     }
   }
 

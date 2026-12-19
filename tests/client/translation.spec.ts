@@ -1,6 +1,31 @@
 import { expect, it } from 'vitest'
 import { messagesOf } from '../../client/state/shared-conversation.ts'
 
+it('displays the host work answer only once for a successful matching continuation call', () => {
+  const choice = { id: 'athena-work-123', question: '继续哪一项？', answer: '财务部试点' }
+  function replay({ name = 'athena_conversation_work', action = 'continue', toolCallId = 'k',
+    value = choice, isError = false, reset = false } = {}) {
+    const result = { message: {toolCallId, isError, content:[{type:'text',text:'办公室试点'}]}, meta: {athenaWorkChoice:value} }
+    const events = [
+      ['turn/start', {turn:1}],
+      ['tool/call', {callId:'k', name, arguments:JSON.stringify({action})}],
+      ...(reset ? [['turn/start',{turn:2}]] : []),
+      ['tool/result', result],
+      ['tool/result', result],
+    ]
+    return messagesOf(events.map(([type, data], seq) => ({type:'event',event:{type,data,seq}})) as never)
+      .flatMap(row => row.decision ? [row.decision] : [])
+  }
+  expect(replay()).toEqual([{question:choice.question,answer:choice.answer}])
+  expect(replay({name:'other'})).toEqual([])
+  expect(replay({action:'summary'})).toEqual([])
+  expect(replay({toolCallId:'other'})).toEqual([])
+  expect(replay({isError:true})).toEqual([])
+  expect(replay({value:{...choice,answer:'   '}})).toEqual([])
+  expect(replay({value:{...choice,id:'other'}})).toEqual([])
+  expect(replay({reset:true})).toEqual([])
+})
+
 it('offers shortcuts only for the matching visible question on the originating request', () => {
   const project = (rpcId: string, text: string, kind = 'plugin:athena-work') => {
     const events = [
@@ -123,4 +148,20 @@ it('keeps a successful file check separate from the final model reply',()=>{
   ]
   expect(messagesOf(events.map(([type,data],seq)=>({type:'event',event:{type,data,seq}})) as never).at(-1))
     .toMatchObject({text:'Ω',labReview:{outcome:'file',detail:'Δ'}})
+})
+
+it('replays a single open answer only on the matching successful call',()=>{
+  const replay=(id='value',custom=' 0 ',isError=false,selected:string[]=[])=>{
+    const events=[
+      ['turn/start',{turn:1}],
+      ['tool/call',{callId:'q',name:'ask_user_question',arguments:JSON.stringify({questions:[{id:'value',question:'数量？'}]})}],
+      ['tool/result',{message:{toolCallId:'q',isError,content:[{type:'text',text:JSON.stringify({answers:[{id,custom,selected}]})}]}}],
+    ]
+    return messagesOf(events.map(([type,data],seq)=>({type:'event',event:{type,data,seq}})) as never).at(-1)?.decision
+  }
+  expect(replay()).toEqual({question:'数量？',answer:'0'})
+  expect(replay('other')).toBeUndefined()
+  expect(replay('value',' ')).toBeUndefined()
+  expect(replay('value','0',true)).toBeUndefined()
+  expect(replay('value','',false,['0'])).toBeUndefined()
 })

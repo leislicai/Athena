@@ -1,6 +1,9 @@
+export { singleQuestion } from '../../contracts/clarification.ts'
+
 export type Choice = {label:string;description?:string}
 export type PendingQuestion = {
   token:number
+  id?:string
   session:string
   title:string
   detail?:string
@@ -22,7 +25,7 @@ export class QuestionQueue {
     const remove=()=>this.update(this.pending.filter(item=>item.token!==token))
     this.update([...this.pending,{...question,token,submit:value=>{
       if(!this.pending.some(p=>p.token===token))return
-      if('choice' in value ? !question.options.some(o=>o.label===value.choice) : !value.custom.trim())return
+      if('choice' in value ? !value.choice.trim() || !question.options.some(o=>o.label===value.choice) : !value.custom.trim())return
       remove()
       question.submit(value)
     }}])

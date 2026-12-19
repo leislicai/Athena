@@ -1,6 +1,6 @@
 import UserQuestions from '../../../interaction/user-questions/src/index.ts'
 import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
-import { singleChoice, submittedAnswer } from '../../contracts/clarification.ts'
+import { singleChoice, singleQuestion, draftAnswer, submittedAnswer } from '../../contracts/clarification.ts'
 import { guidance, styleHint } from '../../service/translation/guidance.ts'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -229,4 +229,128 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
   expect(lab.get(sideId).style).toBe('balanced')
   pref.update({action:'forget'})
   expect(pref.read()).toEqual({mode:'auto',effective:'balanced',votes:[]})
+})
+
+const ask = (call:string,id:string,question:string,labels?:string[]) => toolCallResponse(call,'ask_user_question',{
+  questions:[{id,question,...(labels ? {options:labels.map(label=>({label}))} : {})}],
+})
+
+it('distinguishes an open fact from a malformed choice and never accepts an invented option',()=>{
+  const open={id:'a',question:'值？'}
+  const parse=(options?:unknown)=>singleQuestion({questions:[{...open,options}]})
+  expect(parse()?.labels.size).toBe(0)
+  expect(parse([])?.labels.size).toBe(0)
+  for(const options of [null,'x',[{label:'A'}],[{label:'A'},{label:'其他'}],Array.from('ABCDE',label=>({label}))])
+    expect(parse(options)).toBeUndefined()
+  expect(singleChoice({questions:[open]})).toBeUndefined()
+  expect(submittedAnswer(parse()!,{answers:[{id:'a',selected:['0']}]})).toBeUndefined()
+  expect(submittedAnswer(parse()!,{answers:[{id:'a',selected:[],custom:' 0 '}]})).toBe('0')
+})
+
+it.each(['smart','native'] as const)('releases the write fence after an open answer only on the next step in %s',async mode=>{
+  const guards:(string|undefined)[]=[]
+  const {ctx,store,runtime,sideId,send,adapter}=await setup([
+    ask('a','fact','数量？'),
+    ()=>{guards.push(runtime.guardIntent(sideId,'write',{}));return textResponse('12')},
+  ])
+  store.translation.lab.set(mode,true)
+  ctx.on('user-questions/request',async ()=>{
+    guards.push(runtime.guardIntent(sideId,'write',{}))
+    return {answers:[{id:'fact',selected:[],custom:'12 人'}]}
+  })
+  ctx.on('session/event',(_,event)=>{
+    if(event.type==='tool/result')guards.push(runtime.guardIntent(sideId,'write',{}))
+  })
+  await send('open','数量')
+  expect(guards).toEqual([expect.any(String),expect.any(String),undefined])
+  const last=JSON.stringify(adapter.requests[1]?.messages)
+  expect(last.split('12 人')).toHaveLength(2)
+  expect(last.includes('刚才的问题已有回答')).toBe(mode==='smart')
+})
+
+it.each(['wrong-id','empty','invented'] as const)('does not release writes on a %s open answer',async kind=>{
+  const guards:(string|undefined)[]=[]
+  const {ctx,runtime,sideId,send}=await setup([
+    ask('a','fact','数量？'),
+    ()=>{guards.push(runtime.guardIntent(sideId,'write',{}));return textResponse('待确认')},
+  ])
+  ctx.on('user-questions/request',async ()=>({answers:[kind==='invented'
+    ? {id:'fact',selected:['12']} : {id:kind==='wrong-id'?'x':'fact',selected:[],custom:kind==='empty'?' ':'12'}]}))
+  await send('open','数量')
+  expect(guards).toEqual([expect.any(String)])
+})
+
+it('rejects reworded choices without losing an independent follow-up or a later request',async()=>{
+  const asked:string[]=[]
+  const {ctx,send}=await setup([
+    ask('a','period','选择范围？',['α','β']),ask('b','period','请选择哪个范围',['β','α']),
+    ask('c','period','另一对象的范围？',['γ','δ']),ask('d','fill','人数？'),ask('e','fill','时间？'),
+    textResponse('完成'),ask('f','period','选择范围？',['α','β']),textResponse('更新'),
+  ])
+  ctx.on('user-questions/request',async req=>{
+    const q=req.questions[0]!
+    asked.push(q.question)
+    return {answers:[{id:q.id,selected:[],custom:'Ω'}]}
+  })
+  await send('first','α')
+  await send('next','β')
+  expect(asked).toEqual(['选择范围？','另一对象的范围？','人数？','时间？','选择范围？'])
+})
+
+it.each([draftAnswer.zh,draftAnswer.en])('honours the draft-only choice until the next user request (%s)',async answer=>{
+  const blocked:(string|undefined)[]=[]
+  const {ctx,runtime,sideId,send,adapter}=await setup([
+    ask('a','draft-goal','目标？',['α','β']),
+    ()=>{
+      for(const name of ['write','athena_conversation_work','athena_send_to_main','ask_user_question'])
+        blocked.push(runtime.guardIntent(sideId,name,{}))
+      return textResponse('草稿')
+    },
+    ()=>{blocked.push(runtime.guardIntent(sideId,'write',{}));return textResponse('下一次')},
+  ])
+  ctx.on('user-questions/request',async ()=>({answers:[{id:'draft-goal',selected:[],custom:answer}]}))
+  await send('first','甲')
+  await send('second','乙')
+  expect(blocked).toEqual([...Array(4).fill(expect.stringContaining('草稿')),undefined])
+  expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('用户只要聊天草稿')
+})
+
+it('limits deferrable choices without treating a refusal to answer as a decision',async()=>{
+  const seen:string[]=[]
+  const {ctx,send}=await setup([
+    ...['α','β','γ'].map(id=>ask(id,'draft-'+id,id,['a','b'])),
+    ask('fact','value','值？'),textResponse('完成'),
+  ])
+  ctx.on('user-questions/request',async req=>{
+    const q=req.questions[0]!
+    seen.push(q.id)
+    return {answers:[{id:q.id,selected:[],custom:'Ω'}]}
+  })
+  await send('first','甲')
+  expect(seen).toEqual(['draft-α','draft-β','value'])
+})
+
+it('applies the chat-only choice to work continuations without a new user message',async()=>{
+  const guards:(string|undefined)[]=[]
+  const {ctx,runtime,sideId,side,store}=await setup([
+    ask('c','scope','范围？',['甲','乙']),
+    ()=>{guards.push(runtime.guardIntent(sideId,'write',{}));return textResponse('草稿')},
+  ])
+  ctx.on('user-questions/request',async()=>({answers:[{id:'scope',selected:[],custom:draftAnswer.zh}]}))
+  ctx.provide('sessionController' as never,{resolveAgent:async()=>({agent:side})} as never)
+  const task=store.createTask({title:'甲',objective:'乙',sessionId:sideId,complex:true,awaitingStart:true})
+  await runtime.followup(task,'继续')
+  await side.whenIdle()
+  expect(guards).toEqual([expect.stringContaining('草稿')])
+})
+
+it('never opens competing question dialogs in a native batch',async()=>{
+  const left=ask('a','one','A?',['甲','乙']).slice(0,-2)
+  const right=ask('b','two','B?',['甲','乙']).map(chunk=>'index' in chunk?{...chunk,index:1}:chunk)
+  const {ctx,store,send}=await setup([[...left,...right],textResponse('等待')])
+  store.translation.lab.set('native',true)
+  let count=0
+  ctx.on('user-questions/request',async()=>{count++;return {answers:[]}})
+  await send('native','选择')
+  expect(count).toBe(0)
 })

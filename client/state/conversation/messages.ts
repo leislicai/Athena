@@ -1,4 +1,4 @@
-import { singleChoice, submittedAnswer, type SingleChoice } from '../../../contracts/clarification.ts'
+import { singleQuestion, submittedAnswer, type SingleChoice } from '../../../contracts/clarification.ts'
 import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './delivery.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
@@ -24,6 +24,17 @@ function textOf(content: readonly ContentBlock[]): string {
   return parts.join('\n')
 }
 
+/** Host-generated work questions are shown inside the work tool. Never infer an answer from its model-facing text. */
+function workDecision(meta: unknown): ConversationMessage['decision'] {
+  if (!meta || typeof meta !== 'object' || !('athenaWorkChoice' in meta)) return
+  const choice = meta.athenaWorkChoice
+  if (!choice || typeof choice !== 'object' ||
+    !('id' in choice) || typeof choice.id !== 'string' || !choice.id.startsWith('athena-work-') ||
+    !('question' in choice) || typeof choice.question !== 'string' || !choice.question.trim() ||
+    !('answer' in choice) || typeof choice.answer !== 'string' || !choice.answer.trim()) return
+  return { question: choice.question, answer: choice.answer }
+}
+
 /**
  * Project the official event window onto transcript rows. Only a
  * `source.kind === 'user'` input is a human message; injected context stays in
@@ -32,11 +43,12 @@ function textOf(content: readonly ContentBlock[]): string {
 export function messagesOf(entries: readonly SessionEventLikeEntry[]): ConversationMessage[] {
   const messages: ConversationMessage[] = []
   const scheduleCalls = new Set<string>()
+  const workCalls = new Set<string>()
   const questions=new Map<string,SingleChoice>()
   const plans=new Map<string,NonNullable<ConversationMessage['labPlan']>>()
   const readers=new Map<string,NonNullable<ConversationMessage['labReader']>>()
   function rememberQuestion(callId:string,raw:string) {
-    const choice=singleChoice(raw)
+    const choice=singleQuestion(raw)
     if(choice)questions.set(callId,choice)
     else questions.delete(callId)
   }
@@ -62,6 +74,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       hint = undefined
       requestId = undefined
       scheduleCalls.clear()
+      workCalls.clear()
       readers.clear()
       plans.clear()
       questions.clear()
@@ -86,6 +99,12 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       receipt = new SummaryPresentation()
     }
     if (event.type === 'tool/call') {
+      workCalls.delete(event.data.callId)
+      if (event.data.name === 'athena_conversation_work') {
+        try {
+          if (JSON.parse(event.data.arguments)?.action === 'continue') workCalls.add(event.data.callId)
+        } catch { /* Never display an answer for a malformed call. */ }
+      }
       if(event.data.name==='ask_user_question')rememberQuestion(event.data.callId,event.data.arguments)
       receipt.call(event.data.callId, event.data.name)
       audit.call(event.data.callId, event.data.name)
@@ -107,7 +126,9 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       const question=questions.get(result.toolCallId)
       questions.delete(result.toolCallId)
       let decision:ConversationMessage['decision']
-      if(question && result.isError===false && !event.data.error){
+      if (workCalls.delete(result.toolCallId) && result.isError === false && !event.data.error) {
+        decision = workDecision(event.data.meta)
+      } else if(question && result.isError===false && !event.data.error){
         const answer=submittedAnswer(question,textOf(result.content))
         if(answer)decision={question:question.question,answer}
       }

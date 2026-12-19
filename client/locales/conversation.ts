@@ -1,11 +1,17 @@
+import { draftAnswer } from '../../contracts/clarification.ts'
+
 /** 简体中文 */
 export const zh = {
   'question.other':'其他',
   'question.choice':'单选',
   'question.input':'输入你的想法…',
+  'question.openInput':'只填需要的信息，可省略无关个人资料…',
+  'question.draft':'先给一版',
+  'question.draftAnswer':draftAnswer.zh,
   'question.submit':'继续',
   'question.stop':'停止本轮',
-  'question.result':'你的选择',
+  'question.stopFailed':'未能确认本轮已停止。你可以重试或继续回答。',
+  'question.result':'你的回答',
   'review.heading': '主聊汇总 · 第 {n} 版',
   'review.edit': '核对正文',
   'review.body': '发送前可修改正文',
@@ -181,9 +187,13 @@ export const en = {
   'question.other':'Other',
   'question.choice':'Choose one',
   'question.input':'Write your own answer…',
+  'question.openInput':'Enter only the detail needed. Omit unrelated personal information.',
+  'question.draft':'Show a draft',
+  'question.draftAnswer':draftAnswer.en,
   'question.submit':'Continue',
   'question.stop':'Stop this turn',
-  'question.result':'Your choice',
+  'question.stopFailed':'Could not confirm that this turn stopped. You can try again or answer the question.',
+  'question.result':'Your answer',
   'review.heading': 'Main chat summary · v{n}',
   'review.edit': 'Review summary',
   'review.body': 'Edit before sending',

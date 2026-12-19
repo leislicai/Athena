@@ -1293,13 +1293,14 @@ export class WorkStore {
   }
 
   /** Persist a work action before it can enter the Agent inbox. */
-  saveConversationAction(sessionId: string, card: AthenaConversationWorkAction): void {
-    if (this.chatUnavailable(sessionId)) return
-    this.atomic(() => {
+  saveConversationAction(sessionId: string, card: AthenaConversationWorkAction, current?: () => boolean): boolean {
+    return this.atomic(() => {
+      if (this.chatUnavailable(sessionId) || (current && !current())) return false
       this.db.prepare(`INSERT INTO conversation_work_actions(action_id,session_id,source_request_id,task_id,status,card_json)
         VALUES (?,?,?,?,?,?) ON CONFLICT(action_id) DO UPDATE SET status=excluded.status,card_json=excluded.card_json`)
         .run(card.actionId, sessionId, card.sourceRequestId, card.taskId, card.status, JSON.stringify(card))
       this.append('conversation.work_action', { taskId: card.taskId, payload: {} })
+      return true
     })
   }
 

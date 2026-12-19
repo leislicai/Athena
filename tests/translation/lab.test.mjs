@@ -60,7 +60,7 @@ test('independent comparisons keep their first settings without altering normal 
   assert.equal(lab.view().compareMode,'native')
   assert.deepEqual(lab.capture('s','a','α',[]),{...off,compare:true,style:'balanced',isolation:2,count:0})
   lab.seal('s','a','α','',[],['test','test'])
-  const oldDigest=createHash('sha256').update(JSON.stringify(['agent-loop-v5','α',[],'',['test','test']])).digest('hex')
+  const oldDigest=createHash('sha256').update(JSON.stringify(['agent-loop-v6','α',[],'',['test','test']])).digest('hex')
   assert.notEqual(db.prepare("SELECT input_digest FROM tr_experiment WHERE session='s'").get().input_digest,oldDigest)
   assert.equal(lab.capture('m','b','α',[]).mode,'smart')
   lab.set('smart',true,'comparison')

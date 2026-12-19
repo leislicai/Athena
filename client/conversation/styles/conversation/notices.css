@@ -54,7 +54,13 @@
 }
 
 .page { box-sizing: border-box; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
-.page[data-empty=true] .scroll { padding: 0; }
+.page[data-empty=true] .scroll { display: flex; flex-direction: column; padding: 0; }
+.page[data-empty=true] .scroll > p {
+  margin: auto auto 8px;
+  padding-inline: 16px;
+  overflow-wrap: anywhere;
+  color: var(--athena-text-secondary);
+}
 .page .send:disabled { opacity: .45; }
 .send[hidden] { display: none; }
 .jump { background: var(--athena-outgoing); box-shadow: var(--athena-float); border: 0; font-size: 12px; }

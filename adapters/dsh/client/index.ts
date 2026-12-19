@@ -25,7 +25,7 @@ import { LabStore } from '../../../client/state/lab.ts'
 import { IdentityStore } from '../../../client/state/identity.ts'
 import { AthenaRoot } from '../../../client/shell/root.tsx'
 import { installTokens } from './theme/tokens.ts'
-import { QuestionQueue } from '../../../client/state/questions.ts'
+import { QuestionQueue, singleQuestion } from '../../../client/state/questions.ts'
 import { Approvals } from './state/approvals.ts'
 import { PanelModeController } from '../../../client/state/panel-mode.ts'
 import { SharedConversation } from '../../../client/state/shared-conversation.ts'
@@ -266,6 +266,7 @@ export async function apply(ctx: Context): Promise<void> {
       if(session===undefined || request.signal?.aborted || !q || q.intent || request.wait?.timed ||
         request.questions.length!==1 || q.multiSelect) return next()
       if(![conversation,alongside.chat,shortcut.chat].some(chat=>chat.getSnapshot().sessionId===session))return next()
+      const validated=singleQuestion({questions:request.questions})
       return await new Promise<Awaited<ReturnType<typeof next>>>((resolve,reject)=>{
         let settled=false
         const abort=()=>{
@@ -275,6 +276,7 @@ export async function apply(ctx: Context): Promise<void> {
           void next().then(resolve,reject)
         }
         const remove=questions.add({session,title:q.question,options:q.options??[],
+          ...(validated?{id:validated.id}:{}),
           ...(q.detail?{detail:q.detail}:{}),
           submit:value=>{
             if(settled || request.signal?.aborted)return

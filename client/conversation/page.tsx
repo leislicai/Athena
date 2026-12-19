@@ -67,13 +67,13 @@ export function ConversationPage({
             <p>{failureText}</p>
             <button type="button" className={css.retry} onClick={onRetry}>{t('action.retry')}</button>
           </div>
-        ) : !hasTranscript ? (
+        ) : !hasTranscript ? (<>
           <div className={css.welcome}>
             <h1>{t('conversation.welcomeTitle')}</h1>
-            {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty />}
             <p className={css.welcomeHint}>{t(topicId === null ? 'conversation.welcomeHint' : 'topics.sideHint')}</p>
           </div>
-        ) : (
+          {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty />}
+        </>) : (
           <div className={css.messages}>
             {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
               {new Date(startedAt).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',

@@ -17,7 +17,7 @@ function objectOf(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** Only the host adds the free-text entry. Do not infer an option from its index or description. */
-export function singleChoice(value: unknown): SingleChoice | undefined {
+export function singleQuestion(value: unknown): SingleChoice | undefined {
   const list = objectOf(value)?.questions
   if (!Array.isArray(list) || list.length !== 1) return
   const item = list[0]
@@ -25,10 +25,10 @@ export function singleChoice(value: unknown): SingleChoice | undefined {
       typeof item.question !== 'string' || !item.question.trim() ||
       (item.multi_select !== undefined && item.multi_select !== false) ||
       (item.multiSelect !== undefined && item.multiSelect !== false) ||
-      !Array.isArray(item.options) || item.options.length < 2 || item.options.length > 4) return
+      (item.options !== undefined && (!Array.isArray(item.options) || item.options.length === 1 || item.options.length > 4))) return
 
   const labels = new Set<string>()
-  for (const option of item.options) {
+  for (const option of item.options ?? []) {
     if (typeof option?.label !== 'string') return
     const label = questionKey(option.label)
     if (!label || labels.has(label) || ['其他', '其它', 'other'].includes(label.toLowerCase())) return
@@ -36,6 +36,20 @@ export function singleChoice(value: unknown): SingleChoice | undefined {
   }
   return { id: item.id, question: item.question.trim(), labels }
 }
+
+export function singleChoice(value: unknown) {
+  const question = singleQuestion(value)
+  return question?.labels.size ? question : undefined
+}
+
+export function canDraft(id: string | undefined, optionCount: number): boolean {
+  return !!id?.trim() && !id.startsWith('athena-work-') && optionCount >= 2 && optionCount <= 4
+}
+
+export const draftAnswer = {
+  zh: '先给一版。只在聊天里给我草稿，不要代选或执行其他操作。',
+  en: 'Show a draft in chat only. Do not choose for me or take other actions.',
+} as const
 
 /** Match a single successful tool result to its exact question. A skip is never a decision. */
 export function submittedAnswer(choice: SingleChoice, value: unknown): string | undefined {

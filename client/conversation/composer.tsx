@@ -105,7 +105,7 @@ type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
   const question=usePendingQuestion(props.state.sessionId)
-  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>void props.conversation.stop()} />
+  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>props.conversation.stop()} />
   return <MessageComposer {...props}/>
 }
 

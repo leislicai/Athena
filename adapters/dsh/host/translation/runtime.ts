@@ -5,22 +5,32 @@ import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
-import { singleChoice, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
+import { canDraft, draftAnswer, singleQuestion, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
   return message.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
 }
 
+// Do not merge unrelated facts when a model reuses a generic id. A stable decision id
+// plus the same choice set survives rewording and reordering.
+function keys(question: SingleChoice) {
+  const labels = [...question.labels].sort()
+  const text = questionKey(question.question).replace(/[\s?？。]+$/u, '')
+  return [JSON.stringify(['text', text, labels]),
+    ...(labels.length ? [JSON.stringify(['choice', question.id, labels])] : [])]
+}
+
 type Turn = {
   resolved:Set<string>
-  request:string; config:LabConfig; basis:Prepared; stale?:boolean
+  drafts:number; effects:AbortController; resume?:boolean
+  request:string; config:Pick<LabConfig,'guide'|'compare'>; stale?:boolean
   waiting?:{callId:string; choice:SingleChoice|undefined; multiple:boolean; resolved:boolean}
 }
 
 export class TranslationRuntime {
   private readonly store:WorkStore
-  private readonly prepared=new Map<string,Turn>()
+  private readonly prepared=new Map<string,Turn & {basis:Prepared}>()
   private readonly active=new Map<string,Turn>()
   private readonly prompts=new Map<string,string>()
 
@@ -65,7 +75,7 @@ export class TranslationRuntime {
       lab.seal(session,request,text,material,refs,[route.provider,route.model,
         ...(method && assistant?.kind==='plugin:athena-assistant'?[assistant.assistantId,assistant.assistantVersionId,sourceText(method)]:[])])
     }
-    const turn:Turn={request,config,basis,resolved:new Set()}
+    const turn={request,config,basis,drafts:0,effects:new AbortController(),resolved:new Set<string>()}
     this.prepared.set(JSON.stringify([session,request]),turn)
     // Keep the shared policy stable. Mutable context belongs beside this request, before the original text.
     const body=[
@@ -78,6 +88,19 @@ export class TranslationRuntime {
     const messages=[...step.messages]
     messages.splice(index,0,msg)
     return {...step,messages}
+  }
+
+  /** Only an instruction is injected. The answer remains in the authenticated tool result. */
+  resume(binding:BindingRow,step:PreStepDecision):PreStepDecision {
+    const turn=this.active.get(binding.session_id)
+    if(step.kind!=='enter' || !turn?.resume || turn.request!==binding.request_id)return step
+    delete turn.resume
+    const text=turn.effects.signal.aborted
+      ? '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
+      : '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
+    const note=workMessage({form:'snapshot',requestId:turn.request,
+      sections:[{name:'澄清后继续',text}]},text)
+    return {...step,messages:[...step.messages,note]}
   }
 
   admitted(binding:BindingRow,text:string) {
@@ -96,21 +119,34 @@ export class TranslationRuntime {
     }else this.active.delete(session)
   }
 
+  /** The signal follows an already queued action even after the turn is released. */
+  effectSignal(binding:BindingRow) {
+    const turn=this.active.get(binding.session_id)
+    return turn?.request===binding.request_id ? turn.effects.signal : undefined
+  }
+
   // The full set of tool calls is known before dispatch. A decision cannot race a parallel write.
   assistant(binding:BindingRow|undefined,content:readonly unknown[]) {
     if(!binding)return
-    const turn=this.active.get(binding.session_id)
-    if(!turn || binding.request_id!==turn.request)return
+    let turn=this.active.get(binding.session_id)
     const calls=content.filter((v):v is {type:'tool-call';id:string;name:string;arguments:unknown}=>
       !!v && typeof v==='object' && 'type' in v && v.type==='tool-call')
     const ask=calls.find(c=>c.name==='ask_user_question')
     if(ask){
-      const choice=singleChoice(ask.arguments)
+      // A continuation can ask independently of the originating human turn. Its
+      // response must fence effects too, without admitting a synthetic user message.
+      if(!turn || binding.request_id!==turn.request){
+        turn={request:binding.request_id,config:{guide:false,compare:false},drafts:0,
+          effects:new AbortController(),resolved:new Set()}
+        this.active.set(binding.session_id,turn)
+      }
+      const choice=singleQuestion(ask.arguments)
+      const answered=turn.resolved
       turn.waiting={
         callId:ask.id, choice,
         multiple:calls.some(other=>other!==ask && other.name===ask.name),
         // A repeated question is rejected by guard, but still fences sibling writes until the next step.
-        resolved:!!choice && turn.resolved.has(questionKey(choice.question)),
+        resolved:!!choice && (turn.config.guide || turn.config.compare) && keys(choice).some(k=>answered.has(k)),
       }
     }
   }
@@ -126,7 +162,12 @@ export class TranslationRuntime {
        !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
     const text=submittedAnswer(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
     if(!text)return
-    turn.resolved.add(questionKey(wait.choice.question))
+    for(const key of keys(wait.choice))turn.resolved.add(key)
+    if(canDraft(wait.choice.id,wait.choice.labels.size)) {
+      if(wait.choice.id.startsWith('draft-'))turn.drafts++
+      if(text===draftAnswer.zh || text===draftAnswer.en)turn.effects.abort()
+    }
+    turn.resume=turn.config.guide || turn.effects.signal.aborted
     // Release only at the next model decision. Another tool in this batch did not see the answer.
     wait.resolved=true
   }
@@ -136,18 +177,22 @@ export class TranslationRuntime {
     const {session_id:session,task_id:task}=binding
     const turn=this.active.get(session)
     const current=turn?.request===binding.request_id ? turn : undefined
+    if(current?.effects.signal.aborted)return '用户只要聊天草稿，不再提问或执行工具。请直接给出已知部分。'
     if(name==='ask_user_question'){
-      const choice=singleChoice(args)
+      const choice=singleQuestion(args)
       const single=current?.config.guide || current?.config.compare
-      if(single && choice && current?.resolved.has(questionKey(choice.question)))return '这个问题已有回答，按用户已选方向继续。'
-      if(single && (current?.waiting?.multiple || !choice))return '请只提交一个单选问题和 2 至 4 个互斥的选项，界面已提供自定义输入。'
+      if(current?.waiting?.multiple)return '请单独提出一个问题，并等待回答。'
+      if(single && choice && keys(choice).some(k=>current.resolved.has(k)))return '这个问题已有回答，请根据实际回答继续。'
+      if(current?.config.guide && current.drafts>=2 && choice?.id.startsWith('draft-') && canDraft(choice.id,choice.labels.size))
+        return '可推迟的选择已问过两次。请给出能确定的部分，未知处留空。'
+      if(single && !choice)return '每次只问一件事。填写事实请省略 options，单选请给 2 至 4 个互斥选项，界面自带其他输入。'
       return
     }
     const operation=(args as {action?:unknown})?.action
-    if(current?.config.compare || this.store.translation.lab.pinned(session))return '独立对照只允许通过单选问题确认方向。'
+    if(current?.config.compare || this.store.translation.lab.pinned(session))return '独立对照只允许通过提问确认信息。'
     if(['read','ls','glob','grep','read_image','web_fetch','web_search'].includes(name) ||
       (name==='athena_conversation_work' && ['history','summary'].includes(String(operation))))return
-    if(current?.waiting)return '尚未收到本次提问的有效回答，不能代替用户决定。请单独发起一个单选问题或停止本轮。'
+    if(current?.waiting)return '尚未收到本次提问的有效回答，不能代替用户决定。请单独发起一个问题或停止本轮。'
     if(current?.stale)return '用户要求发生变化，尚未执行此次操作。'
     const owner=this.store.instructionSession(session,task)
     const tx=this.store.translation
@@ -158,7 +203,8 @@ export class TranslationRuntime {
       return '当前操作受到用户限制，尚未执行。'
   }
 
-  finish(session:string,_completed:boolean) {
+  finish(session:string,completed:boolean) {
+    if(!completed)this.active.get(session)?.effects.abort()
     this.active.delete(session)
     this.prompts.delete(session)
     for(const [key,t] of this.prepared)if(t.basis.ticket.source===session)this.prepared.delete(key)
