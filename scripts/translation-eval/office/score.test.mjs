@@ -181,3 +181,42 @@ test('first actions mask the style, credit a displayed question and keep all con
   mismatch[0].http[0].sameExceptStyle='changed'
   assert.notEqual(score(mismatch,review).status,0)
 })
+
+test('keeps simulated first questions out of continuation scores and invalidates stale reviews',t=>{
+  const score=fixture(t,'defer-score.mjs')
+  const hash=s=>createHash('sha256').update(s).digest('hex')
+  const make=key=>({key,protocol:hash('first'),version:hash('version'),record:{request:hash(key),status:200},
+    output:'answer',calls:[],end:'completed',questions:1,usage:{totalTokens:20}})
+  const study=[...'ABCD'].flatMap(id=>[id+'-typed',id+'-limit']).concat('A-known','B-known').map(make)
+  const grades=data=>{
+    const masked=score(data)
+    assert.equal(masked.status,0)
+    assert(!/typed|limit|known|protocol|version|totalTokens/.test(masked.stdout))
+    return masked.stdout.trim().split('\n').map(line=>{
+      const {id,background}=JSON.parse(line)
+      return {id,background,known:true,pass:true,note:'checked'}
+    })
+  }
+  const review=grades(study)
+  const result=JSON.parse(score(study,review).stdout)
+  assert.equal(result.reportedTokens,200)
+  assert.equal(result.gate,true)
+  assert.equal(result.byArm.known.good,2)
+  const change=(i,fields)=>study.map((row,index)=>index===i?{...row,...fields}:row)
+  assert.notEqual(score(change(1,{output:'another answer'}),review).status,0)
+  assert.notEqual(score(change(1,{version:hash('other')}),review).status,0)
+  assert.notEqual(score(study.slice(1),review).status,0)
+  assert.notEqual(score(study,[review[0],...review.slice(0,-1)]).status,0)
+  assert.equal(JSON.parse(score(study,review.map(r=>({...r,known:false}))).stdout).gate,false)
+  for(const patch of [{questions:2},{calls:['ask_user_question']},{end:'aborted'},{usage:{totalTokens:0}},
+    {record:{request:hash('failure'),status:400}},{output:' '}]){
+    const bad=change(1,patch)
+    assert.equal(JSON.parse(score(bad,grades(bad)).stdout).gate,false)
+  }
+  const missingControl=change(8,{usage:undefined})
+  assert.equal(JSON.parse(score(missingControl,grades(missingControl)).stdout).gate,false)
+  const language=[...'BDEF'].map(id=>make(id+'-limit'))
+  const lang=grades(language)
+  assert.equal(JSON.parse(score(language,lang).stdout).gate,true)
+  assert.equal(JSON.parse(score(language,lang.map((r,i)=>i? r:{...r,pass:false})).stdout).gate,false)
+})

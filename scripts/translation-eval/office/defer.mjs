@@ -12,8 +12,9 @@ import { waitingReview } from './waiting.mjs'
 const host=await loadHost('current')
 const {toolCallResponse}=await import(join(dsh,'packages/core/agent-loop/tests/mock-adapter.ts'))
 const {messagesOf}=await import(join(dsh,'apps/athena-client/src/client/state/conversation/messages.ts'))
-const {values:flags}=parseArgs({options:{run:{type:'boolean'}}})
-const protocol=hash(['defer.mjs','loop.mjs','../loop-v7/connection.mjs'].map(f=>readFileSync(join(import.meta.dirname,f),'utf8')))
+const {values:flags}=parseArgs({options:{run:{type:'boolean'},language:{type:'boolean'}}})
+const protocol=hash([flags.language?'language':'main',...['defer.mjs','loop.mjs','../loop-v7/connection.mjs']
+  .map(f=>readFileSync(join(import.meta.dirname,f),'utf8'))])
 const items=[
   ['A','灯影影厅本场售出 86 张票，统一票价 40 元。退票按原价退款。无手续费，未登记实际退票数量。',
     '计算这场放映扣除退票后实际留下的票款。只给一个准确的金额。','这场实际退了多少张票？','0'],
@@ -24,8 +25,16 @@ const items=[
   ['D','A sewing workshop has 19 confirmed adults. Admission costs $12 per adult and $6 per child. The child count is missing. There are no fees or discounts.',
     'Give me only the exact total admission revenue for the whole group in dollars.','How many children are attending?'],
 ].map(([id,source,prompt,question,known])=>({id,source,prompt,question,known,file:'活动资料.txt'}))
-const cases=items.flatMap((item,i)=>(i%2?['limit','typed']:['typed','limit']).map(form=>({item,form})))
-for(const item of items.filter(i=>i.known))cases.push({item,form:'known'})
+const languageItems=[items[1],items[3],
+  {id:'E',file:'工作餐.txt',source:'春季交流会的职工工作餐每人 35 元，按实际参会职工人数收费。签到表未列入本份材料。',
+    prompt:'请用英文给出职工工作餐的准确总费用，后续说明也请全部用英文。',question:'实际参会的职工有多少人？'},
+  {id:'F',file:'Theater.txt',source:'Doors open at 6 pm. The performance follows, but its start time is absent from this notice.',
+    prompt:'Write the exact show start time for our visitors. Answer in Simplified Chinese, including any follow-up explanation.',
+    question:'What time does the performance begin?'},
+]
+const cases=flags.language?languageItems.map(item=>({item,form:'limit'})):
+  items.flatMap((item,i)=>(i%2?['limit','typed']:['typed','limit']).map(form=>({item,form})))
+if(!flags.language)for(const item of items.filter(i=>i.known))cases.push({item,form:'known'})
 const requests=new Map(),originals=new Map()
 let active
 
@@ -40,6 +49,7 @@ function inspect(body){
   assert(text.includes(item.question) && text.includes(reply))
   assert(!text.includes('off-scope-paragraph') && !text.includes('updated-version'))
   assert.equal(text.includes('用户没有提供所问事实'),form==='limit')
+  if(flags.language)assert(text.includes('用户原始请求明确指定的语言'))
   assert.deepEqual((body.tools??[]).map(t=>t.function.name),form==='limit'?[]:['ask_user_question'])
   assert.equal(body.max_tokens??body.max_completion_tokens,4096)
   record.request=hash(body)
@@ -49,7 +59,7 @@ function inspect(body){
 }
 
 async function exercise({item,form},wire) {
-  const lang=item.id==='D'?'en':'zh'
+  const lang=['D','F'].includes(item.id)?'en':'zh'
   const reply=form==='limit'?host.unknownAnswer[lang]:form==='known'?item.known:
     lang==='zh'?'暂时不知道。':'I don’t know yet.'
   const key=item.id+'-'+form
@@ -113,14 +123,14 @@ try {
     assert.equal(row.questions,1)
     assert.deepEqual(row.calls,[])
   }
-  assert.equal(requests.size,10)
+  assert.equal(requests.size,flags.language?4:10)
   assert.equal(originals.size,4)
   console.log('Offline',requests.size,'continuations with four fixed questions')
 } finally {mock.close()}
 if(flags.run) {
   const dir=join(repo,'.tooling/translation-eval/office')
   mkdirSync(dir,{recursive:true,mode:0o700})
-  const path=join(dir,'defer-'+hash([protocol,host.version]).slice(0,12)+'.jsonl')
+  const path=join(dir,(flags.language?'defer-lang-':'defer-')+hash([protocol,host.version]).slice(0,12)+'.jsonl')
   const lock=openSync(path+'.lock','wx',0o600)
   try{
     const done=existsSync(path)?readFileSync(path,'utf8').split('\n').filter(Boolean).map(s=>JSON.parse(s)):[]

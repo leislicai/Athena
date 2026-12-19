@@ -22,6 +22,7 @@ node scripts/translation-eval/office/choices.mjs
 python3 scripts/translation-eval/loop-v7/freeze.py before-chat-only
 node scripts/translation-eval/office/chat-only.mjs
 node scripts/translation-eval/office/defer.mjs
+node scripts/translation-eval/office/defer.mjs --language
 node scripts/translation-eval/office/metrics.mjs
 node scripts/translation-eval/office/pairs.mjs
 node scripts/translation-eval/office/sources.mjs
@@ -64,6 +65,14 @@ node scripts/translation-eval/office/passages.mjs
 | 英文活动收入 | 保留总额未知 | 保留总额未知 |
 
 按预设口径，普通手填 2/4、明确指令 4/4，两道真实补答都正确。英文题两边都用中文回答。复核时打乱可见答复，已看过各组状态和用量。单模型单次小样本，同时改动了回复内容、后续工具和续写指引。既不能分离三项作用，也不能推断真实用户的节时或满意度。
+
+#### 指定语言和状态的后续复验
+
+上述 10 条为 `3772986` 版本。后续只调整点「暂时不知道」后的提醒。用户明确指定的语言优先，未指定则沿用最初请求的语言。材料没有记录某个状态时，不能据此断言事情尚未发生。使用 `--language` 单独预演四题。加 `--run` 后，每条最多生成一次真实续答，与初测使用不同结果文件。
+
+两道旧题中，培训改为只说缺房间号，英文活动用英文区分成人收入与未知总收入。两道新题中，中文要求英文时用英文说明缺参会人数，英文要求中文时用中文指出不能把入场时间当作演出时间。4 次 HTTP 200，共上报 11,647 token。四题通过此前写下的语言、事实、无追问和无操作要求。未做多人复核，不能把两轮结果相加当作独立验证。
+
+使用 [续答评分脚本](defer-score.mjs) 可在无模型连接的环境复算。先运行 `node scripts/translation-eval/office/defer-score.mjs receipts.jsonl`，输出打乱顺序且隐藏组别、计量和版本的可见答复。保留每项的 `id` 和 `background`，另填布尔值 `pass`（满足该组判据）、`known`（包含可核实的已有信息）和非空说明 `note`。再运行 `node scripts/translation-eval/office/defer-score.mjs receipts.jsonl review.jsonl`。脚本不自动判断语义。问题、回应或版本错配会被拒绝。实际生成不完整、用量缺失、继续调用工具的样本不能通过。
 
 ### 其他回放
 

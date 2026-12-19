@@ -861,6 +861,9 @@ it.each(['smart','native','compare'] as const)('keeps an unknown fact unconfirme
   expect(compacted).toBe(true)
   expect(text).toContain(original)
   expect(text).toContain('用户没有提供所问事实')
+  expect(text).toContain('用户原始请求明确指定的语言')
+  expect(text).toContain('不能断言尚未发生或不存在')
+  expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('用户原始请求明确指定的语言')
   expect(text).toContain('"用户未确认答案":"'+reply+'"')
   expect(text).not.toContain('"用户回答"')
   expect(text).not.toContain('刚才的问题已有回答')
@@ -868,6 +871,9 @@ it.each(['smart','native','compare'] as const)('keeps an unknown fact unconfirme
   await send('second','重新计算')
   expect(seen).toBe(2)
   expect(adapter.requests.map(r=>r.tools?.length??0)).toEqual([1,0,1,1])
+  const notes=side.session.snapshotEvents().filter(e=>e.type==='user/message' &&
+    e.data.source.kind==='plugin:athena-work' && e.data.content.some(p=>p.type==='text' && p.text.includes('用户原始请求明确指定的语言')))
+  expect(notes).toHaveLength(1)
 })
 
 it('limits deferrable choices without treating a refusal to answer as a decision',async()=>{

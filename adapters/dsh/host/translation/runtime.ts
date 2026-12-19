@@ -47,6 +47,13 @@ function reservedOption(choice:SingleChoice) {
   return [draftAnswer.zh,draftAnswer.en,unknownAnswer.zh,unknownAnswer.en].some(label=>choice.labels.has(label))
 }
 
+function continuationNote(turn:Turn) {
+  if(turn.chatOnly==='unknown')return '用户没有提供所问事实。只在聊天中简要整理已知内容、仍缺的信息及因此无法确定的结果。材料未注明只能说明无法确认，不能断言尚未发生或不存在。不猜测，不提问，不索取补充，不执行操作。按用户原始请求明确指定的语言回复，未指定时沿用用户原话的语言。界面按钮和本条提示的语言不决定回复语言。'
+  if(turn.chatOnly==='draft')return '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
+  if(turn.unanswered.size)return '刚才的回答只适用于对应问题。此前仍有提问未收到有效回答。如需继续，请单独重试原题并保留原选项，或给出已知部分并说明缺口。'
+  return '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
+}
+
 function repeatOf(turn: Turn, key: ReturnType<typeof identityOf>) {
   // An ID reused by another question cannot suppress the retry of a missing answer.
   if (!(turn.config.guide || turn.config.compare) || turn.unanswered.has(key.exact)) return
@@ -126,13 +133,7 @@ export class TranslationRuntime {
     const turn=this.active.get(binding.session_id)
     if(step.kind!=='enter' || !turn?.resume || turn.request!==binding.request_id)return step
     delete turn.resume
-    const text=turn.chatOnly==='unknown'
-      ? '用户没有提供所问事实。只在聊天中简要整理已知内容、仍缺的信息及因此无法确定的结果。不猜测，不提问，不索取补充，不执行操作。'
-      : turn.chatOnly==='draft'
-        ? '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
-      : turn.unanswered.size
-        ? '刚才的回答只适用于对应问题。此前仍有提问未收到有效回答。如需继续，请单独重试原题并保留原选项，或给出已知部分并说明缺口。'
-        : '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
+    const text=continuationNote(turn)
     const note=workMessage({form:'snapshot',requestId:turn.request,
       sections:[{name:'澄清后继续',text}]},text)
     return {...step,messages:[...step.messages,note]}
