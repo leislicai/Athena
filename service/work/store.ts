@@ -382,26 +382,25 @@ export class WorkStore {
     this.append('artifact.registered', { taskId: input.taskId, executionId: input.executionId, planId: input.planId, payload: {
       artifactId, fileId: input.fileId, versionId: input.versionId, artifactKind: input.kind, description: input.description,
     } })
-    if (input.toolCallId !== undefined) {
-      const linked = this.db.prepare('SELECT av.artifact_id,av.version_id,av.task_id,t.session_id,m.message_seq FROM athena_artifact_versions av JOIN executions t USING(execution_id) JOIN tool_call_messages m ON m.session_id=t.session_id AND m.tool_call_id=av.tool_call_id WHERE av.artifact_id=? AND av.version_id=?')
-        .get(artifactId, input.versionId) as (ArtifactMessageLinkRow & { message_seq: number } | undefined)
-      if (linked !== undefined) this.linkArtifactMessage(linked, linked.message_seq)
-    }
     return artifactId
   }
 
-  /** Remember visible assistant messages that contain real model tool-call blocks. */
-  recordToolCallMessages(sessionId: string, messageSeq: number, callIds: readonly string[]): void {
-    for (const callId of callIds) {
-      this.db.prepare('INSERT OR REPLACE INTO tool_call_messages(session_id,tool_call_id,message_seq) VALUES(?,?,?)').run(sessionId, callId, messageSeq)
+  /** Attach the committed registration receipt. A late legacy ID must resolve unambiguously. */
+  recordToolCallMessages(sessionId: string, messageSeq: number, calls: readonly (string | {
+    callId: string; executionId: string; artifactId: string; versionId: string
+  })[]): void {
+    for (const call of calls) {
+      const legacy = typeof call === 'string'
+      const params = legacy ? [call] : [call.callId, call.executionId, call.artifactId, call.versionId]
       const rows = this.db.prepare(`SELECT av.artifact_id,av.version_id,av.task_id,t.session_id FROM athena_artifact_versions av
-        JOIN executions t USING(execution_id) WHERE t.session_id=? AND av.tool_call_id=?`).all(sessionId, callId) as
-        { artifact_id: string; version_id: string; task_id: string; session_id: string }[]
-      for (const row of rows) {
-        this.db.prepare('UPDATE athena_artifact_versions SET message_seq=? WHERE artifact_id=? AND version_id=?')
-          .run(messageSeq, row.artifact_id, row.version_id)
-        this.linkArtifactMessage(row, messageSeq)
-      }
+        JOIN executions t USING(execution_id) WHERE t.session_id=? AND av.tool_call_id=?
+        ${legacy ? '' : 'AND av.execution_id=? AND av.artifact_id=? AND av.version_id=?'} LIMIT 2`)
+        .all(sessionId, ...params) as unknown as ArtifactMessageLinkRow[]
+      const row = rows[0]
+      if (!row || rows.length !== 1) continue
+      this.db.prepare('UPDATE athena_artifact_versions SET message_seq=? WHERE artifact_id=? AND version_id=? AND message_seq IS NULL')
+        .run(messageSeq, row.artifact_id, row.version_id)
+      this.linkArtifactMessage(row, messageSeq)
     }
   }
 

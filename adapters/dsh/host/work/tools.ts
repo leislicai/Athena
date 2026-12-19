@@ -133,6 +133,8 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       const binding = mustBinding(runtime, sessionId)
       const execution = runtime.executionOf(sessionId)
       if (execution === undefined || execution.status !== 'running' || execution.task_id !== task.task_id) throw new Error('athena-work: artifacts require this task’s active execution')
+      const messageSeq = agent && exec.callId === exec.rootCallId
+        ? runtime.registrationMessage(agent, binding, exec.callId) : undefined
       if (!args.description.trim()) throw new Error('athena-work: artifact description is required')
       if (args.stepId !== undefined) {
         const plan = execution.plan_id === null ? undefined : store.plan(execution.plan_id)
@@ -182,14 +184,18 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       const artifactId = store.atomic(()=>{
         if (action && args.actionBasis && !ledger.recordOutput(owner,task.task_id,action.id,args.actionBasis,
             imported.version.versionId,state.outputs[action.produces]?.version)) throw new Error('该成果已过期或已经登记。')
-        return store.registerArtifact({ taskId: task.task_id, kind: args.kind, fileId: imported.file.fileId,
-        versionId: imported.version.versionId, description: args.description, executionId: execution.execution_id,
-        ...(task.plan_id === null ? {} : { planId: task.plan_id }), ...(task.plan_version === null ? {} : { planVersion: task.plan_version }),
-        ...(args.stepId === undefined ? {} : { stepId: args.stepId }), requestId: binding.request_id,
-        ...(snapshot === undefined ? {} : { requestSeries: snapshot.requestSeries, requestSnapshotId: snapshot.snapshotId }),
-        ...(baseline === undefined ? {} : { baselineId: baseline.snapshotId }),
+        const id = store.registerArtifact({ taskId: task.task_id, kind: args.kind, fileId: imported.file.fileId,
+          versionId: imported.version.versionId, description: args.description, executionId: execution.execution_id,
+          ...(task.plan_id === null ? {} : { planId: task.plan_id }), ...(task.plan_version === null ? {} : { planVersion: task.plan_version }),
+          ...(args.stepId === undefined ? {} : { stepId: args.stepId }), requestId: binding.request_id,
+          ...(snapshot === undefined ? {} : { requestSeries: snapshot.requestSeries, requestSnapshotId: snapshot.snapshotId }),
+          ...(baseline === undefined ? {} : { baselineId: baseline.snapshotId }),
           toolCallId: exec.callId,
         })
+        if (messageSeq !== undefined) store.recordToolCallMessages(sessionId, messageSeq, [{
+          callId: exec.callId, artifactId: id, versionId: imported.version.versionId, executionId: execution.execution_id,
+        }])
+        return id
       })
       const purpose = `artifact:${args.kind}`
       library.link({ fileId: imported.file.fileId, versionId: imported.version.versionId, purpose, targetKind: 'task', targetId: task.task_id })

@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -175,6 +175,18 @@ export class WorkRuntime {
   }
 
   deferredActionSignal(binding: BindingRow) { return this.translations.effectSignal(binding) }
+
+  /** A provider's call ID is only meaningful inside the assistant message that issued it. */
+  registrationMessage(agent: Agent, binding: BindingRow, callId: string): number | undefined {
+    const { session } = agent
+    const last = this.lastAssistant.get(session.id)
+    if (!last || binding.session_id !== session.id || last.turnSeq !== binding.turn_seq || !callId) return
+    const event = session.eventAt(SessionSeq(last.seq))
+    if (event?.type !== 'assistant/message' || event.data.message.id !== last.messageId) return
+    const calls = event.data.message.content.filter(block => block.type === 'tool-call' && block.id === callId)
+    const call = calls[0]
+    if (calls.length === 1 && call?.type === 'tool-call' && call.name === 'athena_artifact_register') return last.seq
+  }
 
   guardIntent(sessionId: string, name: string, args: unknown): string | undefined {
     if (this.store.chatUnavailable(sessionId)) return '该旁聊正在关闭，无法继续执行。'
@@ -423,12 +435,7 @@ export class WorkRuntime {
       if (message?.id === undefined) return
       this.lastAssistant.set(sessionId, { seq: event.seq, messageId: message.id,
         turnSeq: turn === undefined ? 0 : this.turnSeq.get(sessionId)?.get(turn) ?? 0 })
-      const callIds = (message.content ?? []).flatMap((block) => {
-        if (typeof block !== 'object' || block === null || !('type' in block) || block.type !== 'tool-call' || !('id' in block) || typeof block.id !== 'string') return []
-        return [block.id]
-      })
       this.translations.assistant(this.current.get(sessionId), message.content ?? [])
-      this.store.recordToolCallMessages(sessionId, event.seq, callIds)
       return
     }
     if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data,event.seq)

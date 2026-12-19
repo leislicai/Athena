@@ -177,7 +177,9 @@ export class TranslationRuntime {
         this.active.set(binding.session_id,turn)
       }
       const choice=singleQuestion(ask.arguments)
-      const multiple=calls.some(other=>other!==ask && other.name===ask.name)
+      // Results refer to calls by ID. Even a read cannot share the question's
+      // ID in this step, or its contents could be mistaken for a user answer.
+      const multiple=calls.some(other=>other!==ask && (other.name===ask.name || other.id===ask.id))
       const identity=choice && identityOf(choice)
       const repeated=!!identity && !!repeatOf(turn,identity)
       // Only actual single questions can require a later answer. An unsupported

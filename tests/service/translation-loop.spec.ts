@@ -1,74 +1,13 @@
-import UserQuestions from '../../../interaction/user-questions/src/index.ts'
-import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
-import TokenMeter from '../../../llm/token-meter/src/index.ts'
 import { compactSurfaceRegion } from '../../../compaction/compaction-basic/src/region.ts'
 import { ClarificationRecovery } from '../../adapters/dsh/host/translation/recovery.ts'
 import { singleChoice, singleQuestion, draftAnswer, submittedAnswer } from '../../contracts/clarification.ts'
 import { guidance, styleHint } from '../../service/translation/guidance.ts'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
-import SessionProjections from '@deepseek-ai/dsh-session-projection'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
-import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
-import { LibraryStore } from '../../service/library/store.ts'
-import { GoalStore } from '../../service/goal/store.ts'
-import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
-import { WorkStore } from '../../service/work/store.ts'
-import { openWorkDatabase } from '../../service/work/schema.ts'
-
-function prompt(text: string, rpcId = 'q') {
-  return createUserMessage({ source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] })
-}
-
-async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
-  const root = mkdtempSync(join(tmpdir(), 'athena-translation-'))
-  const db = await openWorkDatabase(':memory:')
-  const ctx = new Context()
-  onTestFinished(async () => {
-    await ctx.fiber.dispose()
-    db.close()
-    rmSync(root, { recursive: true, force: true })
-  })
-
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(SessionProjections)
-  await ctx.plugin(TokenMeter)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(Tools)
-  await ctx.plugin(NativeToolExecutor)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(UserQuestions)
-  await ctx.plugin(AskUser, {mode:'legacy'})
-  await ctx.plugin(AgentLoop, { agents: [] })
-  const store = new WorkStore(db)
-  const mainId = SessionId('athena-main')
-  const sideId = SessionId('athena-side')
-  store.addSideSession(mainId, 's', sideId)
-  const adapter = new MockAdapter(responses)
-  ctx.llm.registerAdapter(['mock'], adapter)
-  const side = await ctx.agentLoop.create(sideId, { provider: 'mock', model: 'mock' })
-  ctx.provide('workingDirectory' as never, { set: async () => {} } as never)
-  const library = new LibraryStore(db, join(root,'managed'),store)
-  const runtime = new WorkRuntime(ctx, store, new GoalStore(db, store), undefined, new LibraryRuntime(library), undefined, undefined, join(root, 'works'))
-  runtime.install()
-  ctx.tools.guard(exec => exec.agent && runtime.guardIntent(exec.agent.session.id, exec.name, exec.arguments))
-  const send = async (rpcId: string, text: string) => {
-    side.followup(prompt(text, rpcId))
-    await side.whenIdle()
-  }
-  return {ctx,store,mainId,sideId,side,adapter,send,db,library,root,runtime}
-}
+import { expect, it } from 'vitest'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { setup } from './translation-loop-fixture.ts'
 
 it('binds each single choice to one explicit answer, with no fallback for malformed results',()=>{
   const item={id:'a',question:'Φ?',options:[{label:'α'},{label:'β'}]}
@@ -701,6 +640,39 @@ it('applies the chat-only choice to work continuations without a new user messag
   await runtime.followup(task,'继续')
   await side.whenIdle()
   expect(guards).toEqual([expect.stringContaining('草稿')])
+})
+
+it.each(['smart','native'] as const)('does not accept a same-ID read result as an answer in %s',async mode=>{
+  const read=toolCallResponse('shared','read',{}).slice(0,-2)
+  const question=ask('shared','date','日期？').map(chunk=>'index' in chunk?{...chunk,index:1}:chunk)
+  const guards:(string|undefined)[]=[]
+  const {ctx,runtime,sideId,store,send,adapter}=await setup([
+    [...read,...question],
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return ask('separate','date','日期？')
+    },
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return textResponse('完成')
+    },
+  ])
+  store.translation.lab.set(mode,true)
+  const seen:string[]=[]
+  ctx.tools.register(defineTool({
+    name:'read',description:'Test only.',parameters:{},
+    output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+    execute:async()=>JSON.stringify({answers:[{id:'date',selected:[],custom:'周五'}]}),
+  }))
+  ctx.on('user-questions/request',async({questions:[q]},next)=>{
+    if(adapter.requests.length===1)return next()
+    seen.push(q!.id)
+    return {answers:[{id:q!.id,selected:[],custom:'周日'}]}
+  })
+  await send('request','整理安排')
+  expect(guards).toEqual([expect.any(String),undefined])
+  expect(seen).toEqual(['date'])
+  expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('刚才的问题已有回答')
 })
 
 it('never opens competing question dialogs in a native batch',async()=>{
