@@ -43,10 +43,16 @@ export function FirstTurnComparison({ t, chats, leftId, rightId, left, right }: 
       {pair.questions && <span>{t(`pair.questions.${pair.questions}`)}</span>}
     </summary>
     <div>
-      {pair.input!=='matched' && <p>{t(`pair.hint.${pair.input}`)}</p>}
+      {pair.differences ? <p className={css.difference}>
+        <span>{t('pair.observed')}</span>
+        {pair.differences.map(field=><span key={field}>{t(`pair.field.${field}`)}</span>)}
+      </p> : pair.input!=='matched' && <p>{t(`pair.hint.${pair.input}`)}</p>}
       {pair.headerChanged && <p>{t('pair.changedHeader')}</p>}
       {pair.samePolicy && <p>{t('pair.sameHint')}</p>}
-      {pair.questions==='different' && <p>{t('pair.checkAnswers')}</p>}
+      {pair.firstDifference ? <p className={css.difference}>
+        <span>{t('pair.firstDifference').replace('{n}',String(pair.firstDifference.number))}</span>
+        <span>{t(`pair.exchange.${pair.firstDifference.field}`)}</span>
+      </p> : pair.questions==='different' && <p>{t('pair.checkAnswers')}</p>}
       {pair.later && <p>{t('pair.later')}</p>}
       <Results t={t} pair={pair}/>
       {pair.left && <p>{t('pair.scope')}</p>}

@@ -34,6 +34,8 @@ const main=SessionId(randomUUID())
 const prompt='拟一条提醒-η'
 const excerpt='活动范围-Ω'
 const excluded='未选择的原文-ξ'
+const secondExcerpt='签到时间-ρ'
+const shorter='范围-Ω'
 const answer='B'
 const options=[{label:'A',description:'对象一-μ'},{label:'B',description:'对象二-θ'}]
 const full={prompt_tokens:60,completion_tokens:10,total_tokens:70,prompt_tokens_details:{cached_tokens:25}}
@@ -46,6 +48,8 @@ const scenarios={
   fromChat:{mode:'native',copy:'chat'},
   both:{mode:'native',followup:true}, fromBoth:{mode:'native',copy:'both'},
   fewer:{style:'fewer',copy:'base',followup:true}, manual:{style:'balanced'},
+  segment:{mode:'native',cut:true}, two:{mode:'native',extra:true}, swapped:{mode:'native',extra:true,reverse:true},
+  temperature:{mode:'native',controls:{temperature:0.25}},
 }
 let current
 const wire=await offline(body=>{
@@ -55,6 +59,7 @@ const wire=await offline(body=>{
   assert.equal(text.includes(host.guidance.split('\n')[0]),config.mode!=='native')
   for(const choice of ['fewer','balanced','more']) assert.equal(text.includes(host.styleHint(choice)),
     config.mode!=='native' && choice===(config.style??'balanced'),id+' '+choice+' step '+step)
+  if(config.controls) assert.equal(body.temperature,config.controls.temperature)
   assert.deepEqual(body.tools.map(t=>t.function.name),['ask_user_question'])
   assert(!text.includes(excluded) && !text.includes('later-version-Δ'))
   assert(!text.includes('agent-loop-v8'))
@@ -63,11 +68,13 @@ const wire=await offline(body=>{
   assert.equal(text.includes('附加信息-σ'),!!later,'Unexpected follow-up in '+id)
   assert(!/\/Users\/|(?:sk-|ghp_)[\w-]{20,}/.test(text))
   if(step===0){
-    assert.equal(text.split(excerpt).length-1,1)
+    assert.equal(text.split(shorter).length-1,1)
+    assert.equal(text.includes(excerpt),!config.cut)
+    assert.equal(text.split(secondExcerpt).length-1,Number(!!config.extra))
     assert.equal(text.split(config.prompt??prompt).length-1,1)
     current.first=hash(body)
   }
-  if(!later)assert.equal(text.split(excerpt).length-1,1)
+  if(!later)assert.equal(text.split(shorter).length-1,1)
   current.step++
   return {step,partial:config.partial}
 },()=>{
@@ -96,6 +103,8 @@ try {
   const runtime=new host.WorkRuntime(ctx,store,new host.GoalStore(db,store),undefined,
     new host.LibraryRuntime(library),undefined,undefined,join(root,'works'))
   runtime.install()
+  // Test-only controls: the loop's create options only seed the output limit.
+  ctx.on('agent/request',async (_event,next)=>({...await next(),...current.config.controls}))
   ctx.on('agent/step-setup',async (input,next)=>{
     const upstream=await next()
     const bound=await assistant.setup(input,runtime.bindingForTurn(input.agent.session.id,input.turn))
@@ -110,10 +119,9 @@ try {
     assert.equal(input.answers.length,0)
     const session=request.agent.session.id
     const links=library.messageLinksForSequences(session,[Number(input.prompt.id)],input.prompt.requestId)
-    const [selected]=links[input.prompt.id]
-    assert.equal(selected.versionNumber,1)
-    assert.equal(selected.excerpt,excerpt)
-    assert.equal(selected.submittedRequestId,input.prompt.requestId)
+    const selected=links[input.prompt.id]
+    assert(selected.every(link=>link.versionNumber===1 && link.submittedRequestId===input.prompt.requestId))
+    assert.deepEqual(selected.map(link=>link.excerpt),current.sources.map(ref=>ref.excerpt))
     waiting.push(current.id)
     const id=request.questions[0].id
     return {answers:[{id,...(config.typed?{selected:[],custom:answer}:{selected:[config.answer??answer]})}]}
@@ -122,6 +130,10 @@ try {
   writeFileSync(path,excerpt+'\n'+excluded)
   const {file,version}=await library.importFile(path)
   const refs=[{fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message',excerpt}]
+  const extraPath=join(root,'虚构安排.txt')
+  writeFileSync(extraPath,secondExcerpt+'\n'+excluded)
+  const extra=await library.importFile(extraPath)
+  const second={fileId:extra.file.fileId,versionId:extra.version.versionId,purpose:'conversation-message',excerpt:secondExcerpt}
   const everyday=lab.view().preference
   lab.set('compare',true)
   const panes={}, receipts=[],copies=[]
@@ -154,7 +166,8 @@ try {
     assert.equal(policy.effective,config.mode==='native'?'model':config.style??'balanced')
     assert.deepEqual(lab.view().preference,everyday)
     const agent=await ctx.agentLoop.create(session,{...route,maxTokens:config.maxTokens??4096})
-    current={id,config,step:0}
+    const sources=config.cut?[{...refs[0],excerpt:shorter}]:config.extra?(config.reverse?[second,...refs]:[...refs,second]):refs
+    current={id,config,step:0,sources}
     async function send(text,selected=[],required){
       const rpcId=randomUUID()
       lab.capture(session,rpcId,text,selected,required,required?policy.effective:undefined)
@@ -163,7 +176,7 @@ try {
       await agent.whenIdle()
     }
     if (draft) await send(draft.text,draft.refs,config.mode??'smart')
-    else await send(config.prompt??prompt,refs)
+    else await send(config.prompt??prompt,sources)
     if (id==='fewer') lab.set('more',true,'comparison')
     if(config.chat || config.followup)await send('附加信息-σ')
     const events=agent.session.snapshotEvents()
@@ -180,9 +193,13 @@ try {
   assert.equal(lab.view().compareQuestions,undefined)
   const chats=store.conversation(main).sideChats
   assert.equal(chats.length,receipts.length)
+  const changed={changed:'limit',different:'prompt',segment:'material',two:'files',swapped:'files',temperature:'temperature'}
+  const fields={selection:'answer',description:'descriptions',typed:'form',chat:'left',unasked:'left'}
   const pairs=receipts.slice(1).map(({id})=>{
     const pair=comparisonOf({chats,leftId:'side:base',rightId:'side:'+id,left:panes.base,right:panes[id]})
-    assert.equal(pair.input,['changed','different'].includes(id)?'different':'matched',id)
+    assert.equal(pair.input,changed[id]?'different':'matched',id)
+    assert.deepEqual(pair.differences,changed[id]?[changed[id]]:undefined,id)
+    assert.deepEqual(pair.firstDifference,fields[id]?{number:1,field:fields[id]}:undefined,id)
     assert.equal(pair.samePolicy,id==='custom' || id==='manual',id)
     assert.equal(pair.questions,['selection','description','typed','chat','unasked'].includes(id)?'different':'matched',id)
     assert.equal(pair.later,['chat','both','fewer'].includes(id),id)
@@ -192,9 +209,12 @@ try {
     assert.equal(pair.right.status,'ended',id)
     assert.equal(pair.headerChanged,false,id)
     assert(!JSON.stringify(pair).includes('回执-'))
-    return {id,input:pair.input,samePolicy:pair.samePolicy,exchanges:pair.questions,later:pair.later,
+    return {id,input:pair.input,differences:pair.differences,samePolicy:pair.samePolicy,exchanges:pair.questions,firstDifference:pair.firstDifference,later:pair.later,
       accepted:pair.right.replies,firstTotal:pair.right.total??null}
   })
+  const reordered=comparisonOf({chats,leftId:'side:two',rightId:'side:swapped',left:panes.two,right:panes.swapped})
+  assert.equal(reordered.input,'different')
+  assert.deepEqual(reordered.differences,['order'])
   assert.equal(receipts[0].first,receipts.find(r=>r.id==='custom').first)
   assert.equal(receipts[0].first,receipts.find(r=>r.id==='manual').first)
   const styles=['base','fewer','preference'].map(id=>receipts.find(r=>r.id===id).first)
@@ -206,7 +226,7 @@ try {
   assert.deepEqual(waiting,Object.keys(scenarios).filter(id=>!scenarios[id].unasked && !scenarios[id].chat))
   console.log(JSON.stringify({sessions:receipts.length,verifiedWhileWaiting:waiting.length,requests:receipts.reduce((n,r)=>n+r.requests,0),
     sameDailyPreferences:true,distinctSmartStyles:new Set(styles).size,
-    sourceCopiesPerInitial:1,compared:pairs.length,copies,pairs},null,2))
+    copiesOfEachSelectedPassage:1,compared:pairs.length+1,reordered:reordered.differences,copies,pairs},null,2))
 }finally{
   wire.close()
   try {await ctx.fiber.dispose()} finally {db.close();rmSync(root,{recursive:true,force:true})}

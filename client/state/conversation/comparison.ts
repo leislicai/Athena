@@ -1,5 +1,6 @@
 import type { AthenaSideChat } from '@athena/contracts'
 import type { ConversationState } from './contracts.ts'
+import type { InputDifference } from './first-request.ts'
 import type { ComparisonMetrics } from './metrics.ts'
 
 type Pane = Pick<ConversationState, 'phase' | 'sideChatId' | 'sessionId' | 'mainSessionId' | 'messages' | 'activeTurnSeq' | 'comparisonMetrics'>
@@ -44,13 +45,23 @@ function first(pane: Pane, requestId: string): { status: Status; later?: boolean
   return { status: !metrics.activity.completed ? 'incomplete' : reply ? 'ended' : 'empty', metrics, later: users.length > 1 }
 }
 
-function questions(a?: ComparisonMetrics, b?: ComparisonMetrics): Questions {
-  if (!a?.activity?.completed || !b?.activity?.completed) return 'unknown'
-  if (a.activity.questions !== a.activity.answers || b.activity.questions !== b.activity.answers) return 'partial'
-  if (!a.activity.answers && !b.activity.answers) return 'none'
-  const x = a.answerRecords?.() ?? [], y = b.answerRecords?.() ?? []
-  if (x.length !== a.activity.answers || y.length !== b.activity.answers) return 'unknown'
-  return x.length === y.length && x.every((v, i) => v === y[i]) ? 'matched' : 'different'
+const exchangeFields=['question','options','descriptions','form','answer'] as const
+type ExchangeDifference={number:number;field:typeof exchangeFields[number]|'left'|'right'}
+
+function questions(a?:ComparisonMetrics,b?:ComparisonMetrics):{
+  questions:Questions; firstDifference?:ExchangeDifference
+}{
+  if (!a?.activity?.completed || !b?.activity?.completed) return {questions:'unknown'}
+  if (a.activity.questions !== a.activity.answers || b.activity.questions !== b.activity.answers) return {questions:'partial'}
+  if (!a.activity.answers && !b.activity.answers) return {questions:'none'}
+  const x=a.answerRecords?.()??[],y=b.answerRecords?.()??[]
+  if (x.length!==a.activity.answers || y.length!==b.activity.answers) return {questions:'unknown'}
+  for(let i=0;i<Math.max(x.length,y.length);i++){
+    const left=x[i],right=y[i]
+    const field=!left?'right':!right?'left':exchangeFields.find(k=>left[k]!==right[k])
+    if(field) return {questions:'different',firstDifference:{number:i+1,field}}
+  }
+  return {questions:'matched'}
 }
 
 function summary(chat: AthenaSideChat, record: ReturnType<typeof first>) {
@@ -66,7 +77,7 @@ function summary(chat: AthenaSideChat, record: ReturnType<typeof first>) {
 }
 
 /** Only the two visible, bound side chats participate. Return no raw prompts, answers or identifiers. */
-export function comparisonOf({ chats, leftId, rightId, left, right }: ComparisonPanes) {
+export function comparisonOf({ chats, leftId, rightId, left, right }: ComparisonPanes):FirstComparison|undefined {
   if (leftId === rightId || left.sessionId === right.sessionId ||
     (left.mainSessionId && right.mainSessionId && left.mainSessionId !== right.mainSessionId)) return
   const a = visible(chats, leftId, left), b = visible(chats, rightId, right)
@@ -81,13 +92,25 @@ export function comparisonOf({ chats, leftId, rightId, left, right }: Comparison
   const ar = first(left, ak.requestId), br = first(right, bk.requestId)
   return {
     input, samePolicy, left: summary(a,ar), right: summary(b,br),
-    questions: questions(ar.metrics,br.metrics),
+    differences: input==='different' ? ar.metrics?.initial?.differences(br.metrics?.initial,
+      {requestId:ak.requestId,count:a.labCount},{requestId:bk.requestId,count:b.labCount}) : undefined,
+    ...questions(ar.metrics,br.metrics),
     headerChanged: !!(ar.metrics?.headerChanged || br.metrics?.headerChanged),
     later: !!(ar.later || br.later),
   }
 }
 
-export type FirstComparison = NonNullable<ReturnType<typeof comparisonOf>>
+export interface FirstComparison {
+  input:Input
+  samePolicy?:boolean
+  left?:ReturnType<typeof summary>
+  right?:ReturnType<typeof summary>
+  differences?:readonly InputDifference[]|undefined
+  questions?:Questions
+  firstDifference?:ExchangeDifference
+  headerChanged?:boolean
+  later?:boolean
+}
 
 /** A separate, explicit path for preparing a blank right-hand draft. Only
  * project the human text and lookup identity. Never expose the answers here. */

@@ -42,6 +42,9 @@
 .fill:disabled { opacity: .6; cursor: default; }
 .fill:not(:disabled):hover { background: var(--athena-accent-strong); }
 .recheck { background: transparent; padding: 4px; color: var(--athena-text); text-decoration: underline; }
+.difference { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.difference span + span { color: var(--athena-text); font-weight: 500; }
+.difference span + span::before { content: '·'; margin-right: 9px; color: var(--athena-muted); }
 .pair table { width: 100%; border-collapse: collapse; margin-block: 7px; }
 .pair th, .pair td { text-align: end; font-weight: 400; padding: 4px 6px; border-bottom: 1px solid var(--athena-border); }
 .pair th:first-child { text-align: start; padding-left: 0; }

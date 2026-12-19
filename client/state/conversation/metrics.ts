@@ -2,14 +2,24 @@ import type { SessionEvent } from '@athena/platform/session/types'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { deriveTurnTokenUsage, type TurnTokenUsage } from '@athena/platform/token-meter/client'
 import { assistantStreamHasVisibleText, lastAssistantStreamChunk } from '@athena/platform/llm/assistant-stream'
+import { FirstRequest } from './first-request.ts'
 import { questionKey, singleQuestion, submittedResponse, type SingleChoice } from '../../../contracts/clarification.ts'
+
+interface Exchange {
+  question:string
+  options:string
+  descriptions:string
+  form:'choice'|'custom'
+  answer:string
+}
 
 export interface ComparisonMetrics {
   readonly timing?: { readonly responseMs: number; readonly questionMs: number }
   readonly usage?: TurnTokenUsage
   readonly usageWarning?: 'zero' | 'incomplete'
   /** Local comparison only. Never serialize questions or answers as metric fields. */
-  readonly answerRecords?: () => readonly string[]
+  readonly answerRecords?: () => readonly Exchange[]
+  readonly initial?: FirstRequest
   readonly headerChanged?: true
   readonly activity?: {
     readonly steps: number
@@ -40,7 +50,7 @@ const retryStarted = (event: { readonly type: string }) => event.type === 'llm/r
 
 function activityOf(events: readonly SessionEvent[]) {
   let steps = 0, retries = 0, questions = 0
-  const records: string[] = []
+  const records: Exchange[] = []
   const pending = new Map<string, { choice: SingleChoice; step: number }>()
   for (const event of events) {
     if (event.type === 'step/start') {
@@ -65,8 +75,12 @@ function activityOf(events: readonly SessionEvent[]) {
       const response = submittedResponse(ask.choice, text)
       if (response) {
         const { choice } = ask
-        const options = [...choice.labels].map(label => [label, questionKey(choice.descriptions.get(label) ?? '')])
-        records.push(JSON.stringify([questionKey(choice.question), options, response.form, questionKey(response.decision.answer)]))
+        const labels=[...choice.labels]
+        records.push({
+          question:questionKey(choice.question),options:JSON.stringify(labels),
+          descriptions:JSON.stringify(labels.map(label=>questionKey(choice.descriptions.get(label)??''))),
+          form:response.form,answer:questionKey(response.decision.answer),
+        })
       }
     }
   }
@@ -121,9 +135,11 @@ export function comparisonMetricsOf(entries: readonly SessionEventLikeEntry[]): 
       } catch {
         // Older sessions may lack provider metadata. Keep timing and the transcript available.
       }
+      const initial=FirstRequest.from(current)
       rows.set(first.seq, {
         ...details,
-        ...(current.some(e => e.type === 'request/header' && e.data.reason === 'change') && { headerChanged: true as const }),
+        ...(initial && {initial}),
+        ...(current.some(e => e.type === 'request/header' && e.data?.reason === 'change') && { headerChanged: true as const }),
         ...(timing && { timing }),
         ...(usage && usage.totalTokens > 0 ? { usage } :
           details.activity.steps > 0 ? { usageWarning: zero ? 'zero' : 'incomplete' } : {}),
