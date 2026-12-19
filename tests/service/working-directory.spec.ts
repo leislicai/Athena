@@ -1,3 +1,4 @@
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -81,6 +82,7 @@ describe('Athena working directory', () => {
     const root = join(directory, 'Athena')
     const placed: string[] = []
     const context = new Context()
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async (_agent: Agent, cwd: string) => { placed.push(cwd) } } as never)
     const work = new WorkStore(db)
     const runtime = new WorkRuntime(context, work, new GoalStore(db, work), undefined, undefined, undefined, undefined,

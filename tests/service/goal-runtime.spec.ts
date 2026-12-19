@@ -1,3 +1,4 @@
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -51,6 +52,7 @@ describe('Athena goal runtime routing', () => {
     db = await openWorkDatabase(':memory:')
     const work = new WorkStore(db)
     const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
     const runtime = new WorkRuntime(ctx, work, new GoalStore(db, work), undefined, undefined, undefined, undefined, tmpdir())
     dispose = runtime.install()
     const task = work.createTask({ title: 'Export', objective: 'Draft', complex: false, sessionId })
@@ -85,6 +87,7 @@ describe('Athena goal runtime routing', () => {
     let captured: ReturnType<typeof goalMessage> | undefined
     const agent = { session, status: 'idle', followup(message: ReturnType<typeof goalMessage>) { captured = message } } as Agent
     const context = new Context().extend({ sessionController: { resolveAgent: async () => ({ agent }) } })
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async () => undefined } as never)
     const goalRuntime = new GoalRuntime(context, goals, work)
     const disposeGoal = goalRuntime.install()
@@ -182,6 +185,7 @@ describe('Athena goal runtime routing', () => {
   it('starts a simple accepted task only after a real user message and reuses its task id', async () => {
     db = await openWorkDatabase(':memory:')
     const context = new Context()
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async () => undefined } as never)
     const work = new WorkStore(db)
     const goals = new GoalStore(db, work)

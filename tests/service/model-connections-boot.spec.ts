@@ -1,3 +1,4 @@
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { mkdtempSync, realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,6 +22,7 @@ describe('Athena model connection remote methods', () => {
   /** Mounts the plugin on a Context whose injected services are recording stubs; session creation is observable. */
   async function start(config: { workingDirectory?: string }): Promise<AthenaAppApi> {
     const ctx = new Context()
+    await ctx.plugin(SystemPrompt)
     contexts.push(ctx)
     const noop = (): (() => void) => () => undefined
     ctx.provide('typert' as never, {} as never)

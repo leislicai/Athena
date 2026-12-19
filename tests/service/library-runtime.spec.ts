@@ -1,3 +1,4 @@
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -380,6 +381,7 @@ describe('Athena library versions, execution manifests, and message bindings', (
     const oldSnapshot = workMessage({ form: 'snapshot', requestId: 'older-work-request', taskId: staleTask.task_id,
       sections: [{ name: 'Earlier task', text: 'Old task context.' }] }, 'Old task context.')
     const context = new Context()
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async () => undefined } as never)
     const runtime = new WorkRuntime(context, work, new GoalStore(db, work), () => false, new LibraryRuntime(library), undefined, undefined, join(directory, 'workspaces'))
     const session = { id: sessionId, header: { origin: 'user' } } as unknown as Session
@@ -413,6 +415,7 @@ describe('Athena library versions, execution manifests, and message bindings', (
     const imported = await library.importFile(source)
     const sessionId = 'session-staged-before-message' as SessionId
     const context = new Context()
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async () => undefined } as never)
     const runtime = new WorkRuntime(context, work, new GoalStore(db, work), () => false, new LibraryRuntime(library), undefined, undefined, join(directory, 'workspaces'))
     const session = { id: sessionId, header: { origin: 'user' } } as unknown as Session
@@ -471,6 +474,7 @@ describe('Athena library versions, execution manifests, and message bindings', (
     const session = { id: sessionId, header: { origin: 'user' } } as unknown as Session
     const agent = { session } as Agent
     const context = new Context()
+    await context.plugin(SystemPrompt)
     context.provide('workingDirectory' as never, { set: async () => undefined } as never)
     const libraryRuntime = new LibraryRuntime(library)
     const runtime = new WorkRuntime(context, work, new GoalStore(db, work), () => false, libraryRuntime, undefined, undefined, join(directory, 'workspaces'))

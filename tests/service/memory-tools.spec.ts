@@ -1,3 +1,4 @@
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,6 +63,7 @@ describe('Athena memory tool provenance', () => {
     }
     memory = createMemoryService({ backend, databasePath: join(directory, 'memory.sqlite') })
     ctx = new Context()
+    await ctx.plugin(SystemPrompt)
     runtime = new WorkRuntime(ctx, work, goals, () => false, undefined, undefined,
       (sessionId, requestId, userSeq) => { memory.attachUserRequestSequence(sessionId, requestId, userSeq) },
       join(directory, 'workspaces'))
