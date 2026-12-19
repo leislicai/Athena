@@ -70,6 +70,9 @@
       "@athena/platform/session/types": [
         "../.././vendor/deepseek-harness/packages/core/session/lib/types/types.d.ts"
       ],
+      "@athena/platform/token-meter/client": [
+        "../.././vendor/deepseek-harness/packages/llm/token-meter/lib/types/client.d.ts"
+      ],
       "@athena/platform/timeout": [
         "../.././vendor/deepseek-harness/packages/util/timeout/lib/types/index.d.ts"
       ],

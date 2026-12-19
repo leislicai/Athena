@@ -1,4 +1,6 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import type { comparisonRows } from './turn-presentation.ts'
+import { ComparisonStats } from './comparison-metrics.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
 import { ClarificationOptions } from './clarification-options.tsx'
@@ -20,7 +22,7 @@ import type { useChatState } from './use-chat-state.tsx'
 import type { useTranscript } from './use-transcript.tsx'
 import type { useTurnCards } from './use-turn-cards.tsx'
 
-type Inputs = { companion: ConversationPageProps['companion'] }
+type Inputs = { metricsFor: ReturnType<typeof comparisonRows>; companion: ConversationPageProps['companion'] }
   & { receiptButtons: ConversationPageProps['receiptButtons'] }
   & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
@@ -34,11 +36,12 @@ export function renderTurnRow({
   resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
   onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
   copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
-  actions, finalTurns, shownOutputs, setEditing
+  actions, finalTurns, shownOutputs, setEditing, metricsFor
 }: Inputs) {
   return (
     <>
     {state.messages.map((message) => {
+      const metrics = metricsFor?.(message)
       if (message.role === 'reply-failed') {
         const prompt = state.messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
         return <article key={message.id} className={css.assistantMessage}>
@@ -48,6 +51,7 @@ export function renderTurnRow({
           <button type="button" className={css.retry} disabled={state.draft !== '' || blocked || state.sending}
             onClick={() => setDraft(prompt.text)}>{t('messages.editRetry')}</button>
         )}
+        {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
       }
       if(message.role==='tool' && message.decision)return (
@@ -222,6 +226,7 @@ export function renderTurnRow({
                 </div>}
               </div>
             ) : null}
+            {metrics && <ComparisonStats t={t} metrics={metrics} />}
           </article>
           {taskTitle === undefined || topicId?.startsWith('side:') || taskTitle === cards.tasks.get(topicWorkId ?? '')?.title ? null : (
             <p className={css.taskTag}>{t('quick.work')} · {taskTitle}</p>

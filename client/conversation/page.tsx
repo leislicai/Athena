@@ -11,6 +11,7 @@ import { useChatState } from './use-chat-state.tsx'
 import { useTranscript } from './use-transcript.tsx'
 import { useTurnCards } from './use-turn-cards.tsx'
 import { useChatResources } from './use-chat-resources.tsx'
+import { comparisonRows } from './turn-presentation.ts'
 import { renderTurnRow } from './turn-row.tsx'
 import { renderChatComposer } from './chat-composer.tsx'
 import { renderChatPicker } from './chat-picker.tsx'
@@ -80,6 +81,7 @@ export function ConversationPage({
             </time> : null}
             {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
             {renderTurnRow({
+              metricsFor: comparisonRows(state, finalReplies, comparison),
               state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
               resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
               onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,

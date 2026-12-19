@@ -1,3 +1,4 @@
+import { lazyComparisonMetrics } from './conversation/metrics.ts'
 import { turnWorkOf } from './turn-work.ts'
 import { brandString } from '@athena/platform/brand'
 import { SessionSeq } from '@athena/platform/session/types'
@@ -22,6 +23,7 @@ const INITIAL_STATE: ConversationState = {
   phase: 'connecting',
   sessionId: null,
   messages: [],
+  comparisonMetrics: undefined,
   activity: null,
   running: false,
   sending: false,
@@ -461,6 +463,7 @@ export class SharedConversation implements ConversationStore {
         phase: 'subscribed',
         error: this.state.error === 'prompt' ? 'prompt' : null,
         ...(sameEvents ? {} : { messages: messagesOf(durable),
+          comparisonMetrics: this.state.sideChatId ? lazyComparisonMetrics(durable) : undefined,
           messageTimes: new Map(durable.filter(row => row.event.type === 'user/message'
             || (row.event.type === 'agent/inbox/spliced' && row.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice'))).map(row => [String(row.event.seq), row.event.time])),
           activity: activityOf(durable), turnWork: turnWorkOf(durable) }),

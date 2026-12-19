@@ -21,6 +21,9 @@
       "path": "../../packages/api/session-controller/tsconfig.client.json"
     },
     {
+      "path": "../../packages/llm/token-meter"
+    },
+    {
       "path": "../../packages/client/locale/tsconfig.client.json"
     },
     {

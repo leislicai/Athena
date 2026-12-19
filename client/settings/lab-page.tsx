@@ -159,6 +159,7 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
           <ol className={css.steps}>
             <li>{t('lab.stepOne')}</li><li>{t('lab.stepTwo')}</li><li>{t('lab.stepThree')}</li>
           </ol>
+          <p className={css.note}>{t('metrics.hint')}</p>
           <p className={css.note}>{t('lab.compareHint')}</p>
         </>}
         <div role="status" className={css.note}>{saving && t('lab.saving')}</div>

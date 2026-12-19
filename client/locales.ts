@@ -1,4 +1,5 @@
 import * as identity from './locales/identity.ts'
+import * as metrics from './locales/metrics.ts'
 import * as lab from './locales/lab.ts'
 import * as preferences from './locales/preferences.ts'
 import * as assistants from './locales/assistants.ts'
@@ -22,6 +23,7 @@ export const zh = {
   ...identity.zh,
   ...preferences.zh,
   ...lab.zh,
+  ...metrics.zh,
   ...assistants.zh,
   ...workspace.zh,
   ...connections.zh,
@@ -41,6 +43,7 @@ export const en: Record<AthenaKey, string> = {
   ...identity.en,
   ...preferences.en,
   ...lab.en,
+  ...metrics.en,
   ...assistants.en,
   ...workspace.en,
   ...connections.en,
