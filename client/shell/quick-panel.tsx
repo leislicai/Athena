@@ -1,4 +1,5 @@
 import { Tooltip } from '@athena/platform/client-ui-primitives'
+import { usePendingQuestion } from '../conversation/question-panel.tsx'
 import { IconActivity, IconWorkList, IconLibrary } from './nav-icons.tsx'
 import { QuickGroups } from './quick-groups.tsx'
 import { PlanEditor } from '../conversation/plan-editor.tsx'
@@ -22,6 +23,7 @@ const filters = [
 
 /** In-app navigation for the floating work panel. */
 export function QuickPanel({
+  onReturnToQuestion,
   t, feed, state, conversation, work, pending, library, assistants, drafts, onDraftChange, onAddResources,
   onSupplement, onResume, onReadPlan, onApprove, onRevise, onConfirmResult, onReadReceipt,
   onReadDetail, onEnterWork, onNewWork, onNewRequest, onRefresh, onOpenInWorkspace, onOpenFile
@@ -35,6 +37,7 @@ export function QuickPanel({
     visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
     enterError
   } = useQuickRoute({ work, state })
+  const answering = !!usePendingQuestion(workingHere ? state.sessionId : null)
   const { rememberListPosition, showDetail, tail, pendingPlanVersion } = useQuickDetail({
     taskId, setLoadError, onReadDetail, setDetail, detailRevision, leftOpenList, work, retry, route, task,
     currentDetail, setPlanError, onReadPlan, setPlan, earliestSeq, state, conversation, isNew,
@@ -89,6 +92,7 @@ export function QuickPanel({
       }}>
         {route.kind === 'list' ? <>
           {renderQuickList({
+            onReturnToQuestion,
             filter, heading, t, rows, work, onRefresh, showDetail, entering, state, supplementing,
             primaryAction, feed: { ...feed, onOpenFile, unread }
           })}
@@ -99,6 +103,7 @@ export function QuickPanel({
           })
         ) : (
           renderQuickTranscript({
+            answering,
             task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
             onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
             newSubmitting, visibleReplies
@@ -107,6 +112,7 @@ export function QuickPanel({
       </div>
 
       {renderQuickFooter({
+        answering,
         route, entering, openNewWork, t, feed, onOpenInWorkspace, task, work, supplementing,
         primaryAction, onResume, closed, state, enterWork, isConversation, draftId, above, stickToLatest,
         setAbove, scroll, busyElsewhere, isNew, conversation, selected, sendNewWork, taskId, workingHere,

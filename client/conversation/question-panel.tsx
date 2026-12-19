@@ -1,7 +1,7 @@
-import { createContext, useContext, useId, useState, useSyncExternalStore } from 'react'
+import { createContext, useContext, useId, useRef, useSyncExternalStore } from 'react'
 import { canDraft } from '../../contracts/clarification.ts'
 import type { AthenaKey } from '../locales.ts'
-import { QuestionQueue, type PendingQuestion } from '../state/questions.ts'
+import { answerLimit, answerTooLong, QuestionQueue, type PendingQuestion } from '../state/questions.ts'
 import css from './question-panel.module.css'
 
 export const QuestionsContext=createContext(new QuestionQueue())
@@ -19,31 +19,30 @@ export function QuestionPanel(props:QuestionPanelProps){
 
 function QuestionForm({item,t,stop}:QuestionPanelProps){
   const id=useId()
+  const composing=useRef(false)
   const hasChoices=item.options.length>0
-  const [picked,select]=useState<number|'custom'|null>(null)
-  const [custom,edit]=useState('')
-  const [cancel,setCancel]=useState<'ready'|'stopping'|'failed'>('ready')
-  const stopping=cancel==='stopping'
-  async function requestStop(){
-    if(stopping)return
-    setCancel('stopping')
-    try {
-      if(await stop())return
-    } catch {
-      // A dropped cancellation reply doesn't settle the pending question.
-    }
-    setCancel('failed')
-  }
+  const {draft}=item
+  const {picked,custom,status}=useSyncExternalStore(draft.subscribe,draft.snapshot,draft.snapshot)
+  const stopping=status==='stopping'||status==='closed'
   const choice=typeof picked==='number' ? item.options[picked] : undefined
   const typed=!hasChoices || picked==='custom' ? custom.trim() : ''
-  const valid=!stopping && !!(choice?.label.trim() || typed)
-  const input=<input className={hasChoices ? css.input : css.openInput}
+  const overflow=answerTooLong(typed)
+  const valid=!stopping && !overflow && !!(choice?.label.trim() || typed)
+  const input=<textarea className={hasChoices ? css.input : css.openInput}
     aria-label={hasChoices ? t('question.input') : item.title}
+    aria-invalid={overflow} aria-describedby={overflow ? id+'-limit' : undefined}
     placeholder={t(hasChoices ? 'question.input' : 'question.openInput')}
-    value={custom} disabled={stopping} maxLength={2000} autoComplete="off"
-    onFocus={()=>select('custom')}
-    onChange={e=>{select('custom');edit(e.target.value)}}
-    onKeyDown={e=>{if(e.key==='Enter' && e.nativeEvent.isComposing)e.preventDefault()}}/>
+    value={custom} disabled={stopping} rows={1} autoComplete="off"
+    onFocus={()=>draft.select('custom')}
+    onChange={e=>draft.select('custom',e.target.value)}
+    onCompositionStart={()=>{composing.current=true}}
+    onCompositionEnd={()=>{composing.current=false}}
+    onKeyDown={event=>{
+      if(event.key!=='Enter' || event.shiftKey || composing.current ||
+        event.nativeEvent.isComposing || event.nativeEvent.keyCode===229)return
+      event.preventDefault()
+      if(!event.repeat && valid)event.currentTarget.form?.requestSubmit()
+    }}/>
   return <form className={css.panel} aria-labelledby={id} onSubmit={e=>{
     e.preventDefault()
     if(valid)item.submit(choice ? {choice:choice.label} : {custom:typed})
@@ -53,21 +52,24 @@ function QuestionForm({item,t,stop}:QuestionPanelProps){
       {item.detail && <p>{item.detail}</p>}
       {hasChoices ? <div role="radiogroup" aria-labelledby={id}>
         {item.options.map((option,i)=><label key={i} className={css.row} data-selected={picked===i}>
-          <input type="radio" name={id} disabled={stopping} checked={picked===i} onChange={()=>select(i)} />
+          <input type="radio" name={id} disabled={stopping} checked={picked===i} onChange={()=>draft.select(i)} />
           <span>{option.label}{option.description && <small>{option.description}</small>}</span>
         </label>)}
         <div className={css.row} data-selected={picked==='custom'}>
           <label className={css.other}>
-            <input type="radio" name={id} disabled={stopping} checked={picked==='custom'} onChange={()=>select('custom')} />
+            <input type="radio" name={id} disabled={stopping} checked={picked==='custom'} onChange={()=>draft.select('custom')} />
             {t('question.other')}
           </label>
           {input}
         </div>
       </div> : input}
-      {cancel==='failed' && <p role="alert">{t('question.stopFailed')}</p>}
     </div>
+    {(overflow || status==='failed') && <div className={css.notices}>
+      {overflow && <p role="alert" id={id+'-limit'}>{t('question.limit').replace('{n}',String(answerLimit))}</p>}
+      {status==='failed' && <p role="alert">{t('question.stopFailed')}</p>}
+    </div>}
     <footer>
-      <button type="button" className={css.stop} disabled={stopping} onClick={requestStop}>{t('question.stop')}</button>
+      <button type="button" className={css.stop} disabled={stopping} onClick={()=>void draft.cancel(stop)}>{t('question.stop')}</button>
       {canDraft(item.id,item.options.length) &&
         <button type="button" className={css.draft} disabled={stopping} title={t('question.draftAnswer')}
           onClick={()=>item.submit({custom:t('question.draftAnswer')})}>{t('question.draft')}</button>}

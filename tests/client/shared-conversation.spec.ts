@@ -89,6 +89,19 @@ describe('assistant selection on resource prompts', () => {
   })
 })
 
+it('never stops the replacement session when a question control outlives its chat', async () => {
+  const cancel = vi.fn(async () => ({ ok: true }))
+  const conversation = new SharedConversation({} as never)
+  const mutable = conversation as unknown as { binding: SessionBinding }
+  expect(await conversation.stop('first')).toBe(false)
+  mutable.binding = { sessionId: 'second', session: { cancel } } as unknown as SessionBinding
+  expect(await conversation.stop('first')).toBe(false)
+  expect(cancel).not.toHaveBeenCalled()
+  expect(await conversation.stop('second')).toBe(true)
+  expect(await conversation.stop()).toBe(true)
+  expect(cancel).toHaveBeenCalledTimes(2)
+})
+
 it('reconnects the same conversation after its history stream fails, keeping history and draft', async () => {
   vi.useFakeTimers()
   const sessionId = 'session-a'

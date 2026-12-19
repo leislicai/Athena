@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AthenaTaskSummary } from '@athena/contracts'
 import { zh } from '../../client/locales.ts'
+import { QuestionsContext } from '../../client/conversation/question-panel.tsx'
+import { QuestionQueue } from '../../client/state/questions.ts'
 import { QuickPanel, type QuickPanelProps } from '../../client/shell/quick-panel.tsx'
 
 afterEach(cleanup)
@@ -53,6 +55,115 @@ function fixture() {
 
   return { props, onEnterWork, onReadDetail, send }
 }
+
+it('offers a private return to the waiting chat from the list without inserting a question or an empty-state contradiction', () => {
+  const { props } = fixture()
+  const onReturnToQuestion = vi.fn()
+  const work = { ...props.work, today: { needsYou: [], active: [], needsMaterials: [], needsResume: [] } }
+  const view = render(<QuickPanel {...props} work={work} onReturnToQuestion={onReturnToQuestion} />)
+  const name = zh['question.return']
+  expect(view.queryByRole('form')).toBeNull()
+  fireEvent.click(view.getByRole('button',{name}))
+  expect(onReturnToQuestion).toHaveBeenCalledOnce()
+  fireEvent.click(view.getByRole('button',{name:zh['work.today.pending']}))
+  expect(view.getByRole('button',{name})).toBeTruthy()
+  expect(view.queryByText(zh['quick.noPending'])).toBeNull()
+  fireEvent.click(view.getByRole('button',{name:zh['quick.outputsFilter']}))
+  expect(view.queryByRole('button',{name})).toBeNull()
+  fireEvent.click(view.getByRole('button',{name:zh['work.today.pending']}))
+  view.rerender(<QuickPanel {...props} work={work} />)
+  expect(view.queryByRole('button',{name})).toBeNull()
+  expect(view.getByText(zh['quick.noPending'])).toBeTruthy()
+})
+
+it('keeps the previous question out of a new quick draft and only opens its own accepted turn', async () => {
+  const { props } = fixture()
+  const queue = new QuestionQueue()
+  const remove = queue.add({ session: 'session', title: '旧工作日期', options: [], submit: vi.fn() })
+  const send = vi.fn<QuickPanelProps['conversation']['send']>(async (_text, _resources, _assistant, _project, accepted) => {
+    accepted?.('fresh')
+    return true
+  })
+  const renderPanel = (activeTurnSeq: number) => <QuestionsContext.Provider value={queue}>
+    <QuickPanel {...props} conversation={{ ...props.conversation, send }}
+      state={{ ...props.state, running: true, activeTurnSeq, messages: [...props.state.messages,
+        { id: '18', turnSeq: 17, role: 'user', requestId: 'fresh', text: '新工作' }] }}
+      drafts={{ '@new-work': { text: '新工作', resources: [], assistant: null } }} />
+  </QuestionsContext.Provider>
+  const view = render(renderPanel(1))
+  fireEvent.click(view.getByRole('button', { name: '新建工作' }))
+  expect(view.queryByRole('form')).toBeNull()
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: '发送' })) })
+  expect(send).toHaveBeenCalledOnce()
+  expect(view.queryByRole('form')).toBeNull()
+  act(() => {
+    remove()
+    queue.add({ session: 'session', title: '新工作日期', options: [], submit: vi.fn() })
+  })
+  view.rerender(renderPanel(17))
+  expect(view.getByRole('form', { name: '新工作日期' })).toBeTruthy()
+  expect(view.queryByText(zh['messages.working'])).toBeNull()
+})
+
+it('only offers the quick question inside the bound work and forwards its session to stop', async () => {
+  const { props } = fixture()
+  const queue = new QuestionQueue()
+  queue.add({ session: 'session', title: '试点日期', options: [], submit: vi.fn() })
+  const stop = vi.fn(async () => true)
+  const renderPanel = (activeTurnSeq: number, sessionId = 'session') => <QuestionsContext.Provider value={queue}>
+    <QuickPanel {...props} conversation={{ ...props.conversation, stop }}
+      work={{ ...props.work, index: { ...props.work.index!, sessionId } }}
+      state={{ ...props.state, running: true, activeTurnSeq }} />
+  </QuestionsContext.Provider>
+  const view = render(renderPanel(7))
+  fireEvent.click(view.getByRole('button', { name: /^试点汇报.*核对预算/ }))
+  await view.findByText('准备试点汇报材料')
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: '进入工作' })) })
+  expect(view.queryByRole('form')).toBeNull()
+  expect(view.getByRole('textbox')).toBeTruthy()
+  view.rerender(renderPanel(1, 'another'))
+  expect(view.queryByRole('form')).toBeNull()
+  expect(view.queryByText('整理这次试点')).toBeNull()
+  expect(view.queryByRole('button', { name: zh['composer.stop'] })).toBeNull()
+  view.rerender(renderPanel(1))
+  expect(view.getByRole('form', { name: '试点日期' })).toBeTruthy()
+  expect(view.queryByText(zh['conversation.work.messageQueued'])).toBeNull()
+  await act(async () => { fireEvent.click(view.getByRole('button', { name: zh['question.stop'] })) })
+  expect(stop).toHaveBeenCalledExactlyOnceWith('session')
+})
+
+it('ignores global task and detail sequences when the same numbers exist in the open chat', async () => {
+  const { props, onReadDetail } = fixture()
+  const queue = new QuestionQueue()
+  queue.add({session:'session',title:'另一项工作的日期',options:[],submit:vi.fn()})
+  const detail = await onReadDetail()
+  const crossChat = { ...detail.task, originUserSeq: 2,
+    bindings:[{requestId:'not-here',origin:'human' as const,userSeq:2,turnSeq:1}] }
+  const work = { ...props.work, today: { ...props.work.today!,active:[crossChat] },
+    index:{ ...props.work.index!,bindings:[],tasks:[running] } }
+  const panel = (originUserSeq?:number, active=true) => <QuestionsContext.Provider value={queue}>
+    <QuickPanel {...props} work={originUserSeq===undefined ? work : {
+      ...work,index:{...work.index,tasks:[{...running,originUserSeq}]}
+    }} onReadDetail={async()=>({...detail,task:crossChat})}
+    state={{ ...props.state, running:active, activeTurnSeq:1 }} />
+  </QuestionsContext.Provider>
+  const view = render(panel())
+  fireEvent.click(view.getByRole('button',{name:/^试点汇报.*核对预算/}))
+  await view.findByText('准备试点汇报材料')
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'进入工作'}))})
+  expect(view.queryByRole('form')).toBeNull()
+  expect(view.queryByText('整理这次试点')).toBeNull()
+  expect(view.queryByText('已整理试点范围')).toBeNull()
+  expect(props.conversation.loadThrough).not.toHaveBeenCalled()
+  view.rerender(panel(2))
+  expect(view.getByText('整理这次试点')).toBeTruthy()
+  expect(view.queryByText('已整理试点范围')).toBeNull()
+  expect(view.getByRole('form',{name:'另一项工作的日期'})).toBeTruthy()
+  expect(props.conversation.loadThrough).toHaveBeenCalledWith(2)
+  view.rerender(panel(2,false))
+  expect(view.getByText('已整理试点范围')).toBeTruthy()
+  expect(view.queryByRole('form')).toBeNull()
+})
 
 it('previews a work without selecting it, enters its conversation and returns through details to the list', async () => {
   const { props, onEnterWork, onReadDetail, send } = fixture()

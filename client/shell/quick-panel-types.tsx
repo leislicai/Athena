@@ -51,6 +51,7 @@ export interface QuickPanelProps {
   readonly onReadDetail: (taskId: string) => Promise<QuickWorkDetail | undefined>
   readonly onEnterWork: (taskId: string) => Promise<boolean | AthenaTaskSummary>
   readonly onNewRequest?: (topic: string, requestId: string) => void
+  readonly onReturnToQuestion?: (() => void) | undefined
   readonly onNewWork: () => Promise<boolean>
   readonly onRefresh: () => void
   readonly onOpenInWorkspace: (taskId: string, select?: boolean) => void

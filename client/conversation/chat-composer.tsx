@@ -57,9 +57,10 @@ export function renderChatComposer({
           send: (text, refs, assistant) => companion ? conversation.send(text, refs, assistant, undefined, undefined, topicWorkId)
             : topicId === null ? conversation.send(text, refs, assistant)
             : conversation.send(text, refs, assistant, undefined, requestId => onRequest(topicId, requestId), topicWorkId),
-          stop: () => conversation.stop(), setDraft: text => setDraft(text),
+          stop: expected => conversation.stop(expected), setDraft: text => setDraft(text),
         }}
         state={state}
+        questionOwner={topicId === null || topicId.startsWith('side:') || state.running}
         onDraftChange={(text, submitted) => {
           if (submitted === undefined || (ownsDraft() && conversation.getSnapshot().draft === submitted)) setDraft(text)
         }}

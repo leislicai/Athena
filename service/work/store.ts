@@ -1328,7 +1328,7 @@ export class WorkStore {
 
   // --- projections ---------------------------------------------------------
 
-  summary(row: TaskRow): AthenaTaskSummary {
+  summary(row: TaskRow, forSession?: string): AthenaTaskSummary {
     const approved = this.approvedPlan(row.task_id)
     const proposed = this.proposedPlan(row.task_id)
     const latest = this.latestExecution(row.task_id)
@@ -1360,7 +1360,8 @@ export class WorkStore {
       nextText: this.nextText(row, steps, report, proposed),
       ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
         : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
-      ...(sourceDeleted || row.origin_user_seq === null ? {} : { originUserSeq: row.origin_user_seq }),
+      ...(sourceDeleted || row.origin_user_seq === null || (forSession !== undefined && row.session_id !== forSession)
+        ? {} : { originUserSeq: row.origin_user_seq }),
       lastActivityAt: row.updated_at,
       updatedAt: row.updated_at,
       detailRevision: row.detail_revision,
@@ -1694,7 +1695,7 @@ export class WorkStore {
     }))
     return {
       sessionId, sideChats: this.sideChats(sessionId),
-      tasks: tasks.map(row => this.summary(row)),
+      tasks: tasks.map(row => this.summary(row, sessionId)),
       discussionTaskIds: this.discussionTasks(sessionId),
       actions: actions.map(card => {
         if (card.status !== 'awaiting_plan' && card.status !== 'awaiting_input' && card.status !== 'awaiting_result') return card

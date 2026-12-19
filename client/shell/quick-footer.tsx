@@ -8,9 +8,11 @@ import type { useQuickActions } from './use-quick-actions.tsx'
 type Inputs = Pick<QuickPanelProps, 't' | 'feed' | 'onOpenInWorkspace' | 'work' | 'onResume' | 'state' | 'conversation' | 'onDraftChange' | 'assistants' | 'onAddResources' | 'library'>
   & Pick<ReturnType<typeof useQuickRoute>, 'route' | 'entering' | 'task' | 'supplementing' | 'closed' | 'isConversation' | 'above' | 'stickToLatest' | 'setAbove' | 'scroll' | 'busyElsewhere' | 'isNew' | 'selected' | 'taskId' | 'workingHere' | 'newSubmitting' | 'newRequests'>
   & Pick<ReturnType<typeof useQuickActions>, 'openNewWork' | 'primaryAction' | 'enterWork' | 'draftId' | 'sendNewWork' | 'draft'>
+  & { answering: boolean }
 
 /** quick footer. */
 export function renderQuickFooter({
+  answering,
   route, entering, openNewWork, t, feed, onOpenInWorkspace, task, work, supplementing,
   primaryAction, onResume, closed, state, enterWork, isConversation, draftId, above, stickToLatest,
   setAbove, scroll, busyElsewhere, isNew, conversation, selected, sendNewWork, taskId, workingHere,
@@ -38,7 +40,7 @@ export function renderQuickFooter({
         setAbove(false)
         if (scroll.current !== null) scroll.current.scrollTop = scroll.current.scrollHeight
       }}>{t('messages.latest')}</button> : null}
-      {busyElsewhere || (!isNew && state.running) ? <p className={css.notice}>{t(isNew ? 'quick.otherWorkRunning' : 'conversation.work.messageQueued')}</p> : null}
+      {!answering && (busyElsewhere || (!isNew && state.running)) ? <p className={css.notice}>{t(isNew ? 'quick.otherWorkRunning' : 'conversation.work.messageQueued')}</p> : null}
       {state.phase === 'connecting' ? <p className={css.notice} role="status">{t('conversation.connecting')}</p> : null}
       {state.phase === 'failed' ? <button type="button" className={css.secondaryButton} onClick={() => { void conversation.open() }}>{t('action.retry')}</button> : null}
       {state.error === 'prompt' ? <p className={css.notice} role="alert">{t('messages.replyFailed')}</p> : null}
@@ -46,9 +48,10 @@ export function renderQuickFooter({
       <Composer compact assistantTaskId={taskId ?? null} key={draftId} t={t}
         conversation={{
           send: isNew ? sendNewWork : (text, refs, assistant) => conversation.send(text, refs, assistant, undefined, undefined, taskId),
-          stop: () => conversation.stop(), setDraft: text => conversation.setDraft(text),
+          stop: expected => conversation.stop(expected), setDraft: text => conversation.setDraft(text),
         }}
         state={{ ...state, running: workingHere, sending: state.sending || newSubmitting }} focusTick={1}
+        questionOwner={workingHere}
         draft={draft.text} onDraftChange={(text, submitted) => onDraftChange(draftId, submitted === undefined
           ? { text } : current => current.text === submitted ? { text } : {})}
         sendBlocked={isNew ? busyElsewhere || (state.running && newRequests.length > 0) : !selected} assistantChoice={draft.assistant} assistants={assistants}

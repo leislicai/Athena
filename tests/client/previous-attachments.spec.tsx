@@ -60,25 +60,42 @@ it('never flashes a link from a different session and drops late or failed respo
 
 function composer() {
   const send=vi.fn(async()=>true)
+  const stop=vi.fn(async()=>true)
   const catalog=vi.fn(async()=>({items:[
     {fileId:'file',name:'read.docx',supported:true,currentVersionId:'v2',currentVersionNumber:2},
     {fileId:'other',name:'other.txt',kind:'text',currentVersionId:'x',currentVersionNumber:1},
   ]}))
   const queue=new QuestionQueue()
   type Inputs=Parameters<typeof renderChatComposer>[0]
-  function Pane({links=[link],blocked=false,running=false,sending=false,initial=[],english=false}:{
+  function Pane({links=[link],blocked=false,running=false,sending=false,initial=[],english=false,topicId=null}:{
+    topicId?:string|null
     links?:AthenaResourceLinkValue[];blocked?:boolean;running?:boolean;sending?:boolean;initial?:LibraryDraftResource[];english?:boolean
   }) {
     const [draft,setDraft]=useState('the second choice')
     const [draftFiles,setDraftFiles]=useState<readonly LibraryDraftResource[]>(initial)
     const props={t:(key:keyof typeof zh)=>(english?en:zh)[key],state:{...view,phase:'subscribed',draft,running,sending},
-      conversation:{send,setDraft,getSnapshot:()=>({...view,draft})},topicId:null,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
+      conversation:{send,stop,setDraft,getSnapshot:()=>({...view,draft})},topicId,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
       notice:null,memoryState:{},libraryState:{},library:{catalog,getSnapshot:()=>({draftResources:draftFiles})},messageResources:{'3':links},
       onAssistantChoice:vi.fn(),assistants:[],assistantChoice:null,openPicker:vi.fn()} as unknown as Inputs
     return <QuestionsContext.Provider value={queue}>{renderChatComposer(props)}</QuestionsContext.Provider>
   }
-  return {Pane,send,queue,catalog}
+  return {Pane,send,stop,queue,catalog}
 }
+
+it('hides unrelated questions in legacy filtered topics and keeps full chats available before turn projection',async()=>{
+  const {Pane,queue,stop}=composer()
+  queue.add({session:view.sessionId,title:'客户是谁',options:[],submit:vi.fn()})
+  const {rerender}=render(<Pane topicId="legacy" blocked/>)
+  expect(screen.queryByRole('form')).toBeNull()
+  expect(screen.getByRole('textbox')).toHaveProperty('value','the second choice')
+  rerender(<Pane topicId="legacy" running/>)
+  expect(screen.getByRole('form',{name:'客户是谁'})).toBeTruthy()
+  rerender(<Pane topicId="side:x"/>)
+  expect(screen.getByRole('form',{name:'客户是谁'})).toBeTruthy()
+  rerender(<Pane/>)
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:zh['question.stop']}))})
+  expect(stop).toHaveBeenCalledExactlyOnceWith(view.sessionId)
+})
 
 it('adds only on demand, permits removal and never lets the current file pointer shadow a citation', async()=>{
   const {Pane,send,catalog}=composer()

@@ -32,6 +32,7 @@ export interface SidebarProps {
   readonly topics: ReadonlyArray<{ id: string; title: string; editTitle?: string; sessionId?: string; archived?: boolean }>
   readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<AthenaSideChatChangeValue>
   readonly mainSessionId?: string | undefined
+  readonly pendingTopics?: readonly (string | null)[]
   readonly searchSessions: (query: string, signal: AbortSignal) => Promise<string[]>
   readonly messages: readonly ConversationMessage[]
   readonly selectedTopic: string | null
@@ -79,6 +80,7 @@ function SidebarButton({ label, keys, destination = false, onClick, ...props }: 
 
 /** Left navigation column. */
 export function Sidebar({
+  pendingTopics = [],
   t, view, inert, onConversation, onLab, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
   onActivity, onSchedules, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic, messages, searchSessions, mainSessionId,
 }: SidebarProps) {
@@ -162,11 +164,19 @@ export function Sidebar({
   const mac = /Mac|iPhone|iPad/u.test(navigator.platform)
   const searchKeys = mac ? ['⌘', 'K'] : ['Ctrl', '+', 'K']
   const newKeys = mac ? ['⇧', '⌘', 'O'] : ['Ctrl', '+', 'Shift', '+', 'O']
+  const waiting = new Set(pendingTopics)
+  const mainWaiting = waiting.has(null)
+  const recentWaiting = folded && topics.some(topic => !topic.archived && waiting.has(topic.id))
+  const archivedWaiting = !showArchived && topics.some(topic => topic.archived && waiting.has(topic.id))
+  const hasWaiting = mainWaiting || topics.some(topic => waiting.has(topic.id))
+  const label = (name: string, pending: boolean) => pending ? name + ' · ' + t('question.pending') : name
+  const badge = <small className={css.waiting} aria-hidden="true">{t('question.pending')}</small>
   function topicRow(topic: SidebarProps['topics'][number]) {
+    const pending = waiting.has(topic.id)
     return <div key={topic.id} className={css.chatRow}>
-      <SidebarButton destination={!mobileOpen} label={topic.title} className={css.navItem}
+      <SidebarButton destination={!mobileOpen} label={label(topic.title, pending)} className={css.navItem}
         aria-current={chat && selectedTopic === topic.id ? 'page' : undefined}
-        onClick={() => launch(() => onTopic(topic.id))}><span className={css.topicTitle}>{topic.title}</span></SidebarButton>
+        onClick={() => launch(() => onTopic(topic.id))}><span className={css.topicTitle}>{topic.title}</span>{pending && badge}</SidebarButton>
       {onChangeTopic && topic.id.startsWith('side:') && <SidebarButton className={css.chatAction}
         label={t('topics.manage') + ' · ' + topic.title} aria-haspopup="dialog" onClick={() => setEditing(topic)}>⋯</SidebarButton>}
     </div>
@@ -203,9 +213,10 @@ export function Sidebar({
     <aside ref={sidebar} {...(inert ? { inert: '' } : {})} className={css.sidebar} data-collapse={collapsed || !chat} data-mobile={mobileOpen && chat}>
       <nav className={css.rail} aria-label={t('brand.name')}>
         <div className={css.nav}>
-          <SidebarButton destination label={t('chat.list')} onClick={toggleChats}
+          <SidebarButton destination label={label(t('chat.list'), hasWaiting)} onClick={toggleChats}
             aria-current={chat && !newSide ? 'page' : undefined}>
             <IconConversation size={24} />
+            {hasWaiting && <span className={css.waitingDot} aria-hidden="true" />}
           </SidebarButton>
           <SidebarButton label={t('topics.search')} keys={searchKeys} onClick={find}
             aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">{glass(24)}</SidebarButton>
@@ -251,13 +262,13 @@ export function Sidebar({
             className={css.smallIcon} onClick={() => setShowWork(value => !value)}>⋯</SidebarButton>
         </div>
         <div className={css.sidebarWork}>
-          <SidebarButton destination={!mobileOpen} className={css.navItem} label={t('topics.all')}
+          <SidebarButton destination={!mobileOpen} className={css.navItem} label={label(t('topics.all'), mainWaiting)}
             aria-current={chat && selectedTopic === null ? 'page' : undefined}
-            onClick={() => launch(onConversation)}>{t('topics.all')}</SidebarButton>
+            onClick={() => launch(onConversation)}>{t('topics.all')}{mainWaiting && badge}</SidebarButton>
           <div className={css.recentHeading}>
-            <SidebarButton label={t('topics.recent')} className={css.fold} aria-expanded={!folded}
+            <SidebarButton label={label(t('topics.recent'), recentWaiting)} className={css.fold} aria-expanded={!folded}
               data-selected={folded && selectedTopic !== null} onClick={() => setFolded(value => !value)}>
-              {t('topics.recent')}
+              {t('topics.recent')}{recentWaiting && badge}
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
             </SidebarButton>
             <SidebarButton className={css.smallIcon} label={t('chat.new')} keys={newKeys} data-selected={!!newSide}
@@ -266,8 +277,8 @@ export function Sidebar({
           {!folded && topics.filter(item => !item.archived).map(topicRow)}
           {topics.some(item => item.archived) && <>
             <div className={css.recentHeading}>
-              <SidebarButton label={t('topics.archived')} className={css.fold} aria-expanded={showArchived}
-                onClick={() => setShowArchived(value => !value)}>{t('topics.archived')}
+              <SidebarButton label={label(t('topics.archived'), archivedWaiting)} className={css.fold} aria-expanded={showArchived}
+                onClick={() => setShowArchived(value => !value)}>{t('topics.archived')}{archivedWaiting && badge}
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
               </SidebarButton>
             </div>

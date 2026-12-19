@@ -9,6 +9,7 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'work' | 'goals' | 'library' | 'memory' | 'assistants' | 'shortcut' | 'panel'>
+  & { onReturnToQuestion: (() => void) | undefined }
   & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'topic' | 'state' | 'positions' | 'receiptButtons' | 'attach' | 'topicWorkId' | 'projected' | 'assistantState' | 'focusTick' | 'quickVisible' | 'panelState' | 'shortcutState' | 'workState' | 'shortcutRecords' | 'mode' | 'closeQuick' | 'sideIdFor' | 'goalState'>
   & Pick<ReturnType<typeof useQuickDrafts>, 'quickDrafts'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'continueArtifactWork' | 'openTask'>
@@ -18,6 +19,7 @@ type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'work' | 'goals' | 'l
 
 /** use workspace panes. */
 export function useWorkspacePanes({
+  onReturnToQuestion,
   view, topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
   goals, library, memory, assistantState, assistants, focusTick, startNewWorkFromArtifact,
   continueArtifactWork, quickVisible, panelState, shortcutState, shortcut, workState,
@@ -59,6 +61,7 @@ export function useWorkspacePanes({
     } else openTask(id, select)
   }
   const quickPanel = quickVisible ? <QuickPanel
+    onReturnToQuestion={onReturnToQuestion}
     key={panelState.focusToken}
     t={t}
     state={shortcutState}

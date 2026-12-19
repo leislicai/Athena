@@ -79,6 +79,28 @@
 .sidebarWork { overflow-y: auto; min-height: 0; padding: 0 12px 16px; scrollbar-width: thin; }
 .navItem, .recentHeading { width: 100%; min-height: 36px; border-radius: 12px; text-align: start; padding: 0 12px; }
 .topicTitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.waitingDot {
+  position: absolute;
+  inset: 5px 5px auto auto;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--athena-chat-ground);
+  border-radius: 50%;
+  background: var(--athena-marker);
+}
+.waiting {
+  flex: none;
+  margin-inline-start: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--athena-choice-ink);
+  background: var(--athena-choice);
+  border-radius: 10px;
+}
+.fold .waiting { margin-inline-start: 0; }
 .recentHeading { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; padding-right: 0; }
 .fold { font-size: 14px; gap: 8px; margin-left: -8px; padding: 6px 8px; border-radius: 9px; color: var(--athena-text-secondary); }
 .fold svg { opacity: .5; }

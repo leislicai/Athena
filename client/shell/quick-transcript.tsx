@@ -13,9 +13,11 @@ type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadRec
   & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere' | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies'>
   & Pick<ReturnType<typeof useQuickDetail>, 'tail'>
   & Pick<ReturnType<typeof useQuickActions>, 'draftId' | 'draft'>
+  & { answering: boolean }
 
 /** quick transcript. */
 export function renderQuickTranscript({
+  answering,
   task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
   onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
   newSubmitting, visibleReplies
@@ -64,7 +66,7 @@ export function renderQuickTranscript({
           <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => onOpenInWorkspace(card.taskId, false)} onOpenFile={onOpenFile} />
         ))}
         </Fragment>)}
-      {tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
+      {answering ? null : tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
         <span className={css.label}>{t('role.assistant')}</span>
         <ReplyContent t={t} text={tail} streaming />
       </article> : (workingHere || (isNew && newSubmitting)) && !state.approvalIssue

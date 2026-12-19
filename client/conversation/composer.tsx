@@ -38,6 +38,8 @@ export interface ComposerProps {
   readonly onDraftChange?: (text: string, submitted?: string) => void
   /** Prevent submitting to a different work while the shared conversation is busy. */
   readonly sendBlocked?: boolean
+  /** Filtered views may share the session without owning the pending turn. */
+  readonly questionOwner?: boolean
   readonly selectedResources?: readonly ComposerResourceView[]
   /** Original versions and passages verified against this chat's last submitted message. */
   readonly previousResources?: readonly LibraryDraftResource[]
@@ -107,8 +109,8 @@ type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[
 
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
-  const question=usePendingQuestion(props.state.sessionId)
-  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>props.conversation.stop()} />
+  const question=usePendingQuestion(props.questionOwner === false ? null : props.state.sessionId)
+  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>props.conversation.stop(question.session)} />
   return <MessageComposer {...props}/>
 }
 
@@ -328,7 +330,7 @@ function MessageComposer(props: ComposerProps) {
         </div>
         <div className={css.composerSubmit}>
           {state.running ? (
-            <button type="button" className={css.stop} aria-label={t('composer.stop')} title={t('composer.stop')} onClick={() => { void conversation.stop() }}>
+            <button type="button" className={css.stop} aria-label={t('composer.stop')} title={t('composer.stop')} onClick={() => { if (state.sessionId) void conversation.stop(state.sessionId) }}>
               <ComposerIcon name="stop" />
             </button>
           ) : null}
