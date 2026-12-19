@@ -64,7 +64,23 @@ button.create {background:transparent;border:var(--rule)}
 .record[data-tone=sheet] .cover i {background:repeating-linear-gradient(90deg,transparent 0 22%,white 22% 24%),repeating-linear-gradient(transparent 0 10px,white 10px 13px),linear-gradient(#a0d4bd 16%,#e0f0e9 16%);border:10px solid white}
 .record:is([data-tone=image],[data-tone=slides]) .cover i {background:linear-gradient(147deg,transparent 60%,#ce7456 60%),linear-gradient(39deg,#f3cbaf 44%,transparent 44%),radial-gradient(circle at 68% 34%,#efb07d 0 12%,transparent 13%),white;border:9px solid white}
 .recent .date {display:block;grid-column:2;font-size:12px}
-.recent .source {display:none}
+.recent .record .source {display:block;padding-right:0}
+.recent .stamp {grid-row:2/5}
+.cards .open:focus-visible::after {
+  content:attr(title);
+  grid-column:1/-1;
+  padding:8px 8px 28px;
+  background:var(--athena-panel);
+  color:var(--athena-text);
+  font-size:12px;
+  line-height:1.4;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  overflow:auto;
+  pointer-events:none;
+  border:2px solid var(--athena-marker);
+  border-radius:10px;
+}
 .entry,.input {border-bottom:var(--rule);border-radius:0;font-size:14px}
 .relations {display:grid;grid-template-columns:minmax(165px,24%) minmax(0,1fr);gap:24px}
 .relations nav {padding-right:16px;border-right:var(--rule)}

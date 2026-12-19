@@ -32,17 +32,21 @@ export function FileButton({file,store,roots,t,card,selected,open,more,recent,re
       : file.sourceKind === 'external' ? [root?.name || t('library.external'),path].filter(Boolean).join(' / ')
         : [root?.name ?? t('library.local'),path || parent].filter(Boolean).join(' · ')
   const suffix = /^(.*)(\.[a-z0-9]{1,9})$/i.exec(file.name)
+  // Preserve the distinguishing end of a long name and its extension when space is tight.
+  const stem = Array.from(suffix?.[1] ?? file.name)
+  const tail = stem.length > 8 ? 4 : 0
+  const folder = path?.split('/').at(-1) || parent || root?.name
   const time = new Date(recent && file.lastUsedAt || file.updatedAt)
   const date = Number.isFinite(+time) ? time.toLocaleString(undefined,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}) : ''
   const status = file.sourceStatus === 'missing' ? t('library.offline') : file.sourceChange === 'changed' ? t('library.changed') : ''
   return <div className={css.record} data-card={card} data-tone={tone} data-picked={selected}>
-    <button type="button" className={css.open} onClick={open} aria-pressed={selected} title={file.name+' · '+file.displayPath}>
+    <button type="button" className={css.open} onClick={open} aria-pressed={selected} title={[file.name,file.displayPath || source].filter(Boolean).join(' · ')}>
       {card && <Cover key={file.currentVersionId} file={file} store={store}/>}
       {selected !== undefined && <span className={css.tick} aria-hidden="true">{selected ? '✓' : ''}</span>}
       <span className={css.stamp} aria-hidden="true">{mark}</span>
-      <strong><span className={css.filename}>{suffix && file.name.length>18
-        ? <><span>{suffix[1]}</span><span>{suffix[2]}</span></> : file.name}</span>{file.pinnedAt && <IconPinOutlineRegular size={14}/>}</strong>
-      <small className={css.source} title={file.displayPath}>{source}</small>
+      <strong><span className={css.filename}>{tail
+        ? <><span>{stem.slice(0,-tail).join('')}</span><span>{stem.slice(-tail).join('')}{suffix?.[2]}</span></> : file.name}</span>{file.pinnedAt && <IconPinOutlineRegular size={14}/>}</strong>
+      <small className={css.source} title={file.displayPath}>{recent && card && folder ? folder : source}</small>
       <small className={css.date} title={source+' · '+date}>{status ? <em title={status}>{status}</em> : results && file.workStatus
         ? <b data-confirmed={file.workStatus==='confirmed'}>{file.workStatus==='confirmed'?t('library.confirmed'):t('library.pending')}</b> : date}</small>
     </button>
