@@ -42,7 +42,7 @@ export const zh = {
   'pair.questions.matched':'结构化问答记录一致',
   'pair.questions.different':'结构化问答记录不同',
   'pair.checkAnswers':'核对题目、选项、说明和实际补答。问法变化也会显示为不同。',
-  'pair.changedHeader':'首轮中途更改了请求设置，请先检查两边的活动记录。',
+  'pair.changedHeader':'首轮中途的请求设置或可用工具有变化。选择只在聊天中起草也会收起工具，请核对两边的记录。',
   'pair.later':'另有后续消息，下表只计首轮。',
   'pair.scope':'只统计首轮。文字追问不计入工具次数。回合结束后，请结合原文判断是否交付了可用结果。',
 }
@@ -90,7 +90,7 @@ export const en: Record<keyof typeof zh, string> = {
   'pair.questions.matched':'Structured exchanges match',
   'pair.questions.different':'Structured exchanges differ',
   'pair.checkAnswers':'Check each question, its options, descriptions and the submitted answer. Wording changes also count as differences.',
-  'pair.changedHeader':'Request settings changed during a first turn. Check activity in both chats.',
+  'pair.changedHeader':'Request settings or tools changed during a first turn. A chat-only draft also removes tools. Check both chats.',
   'pair.later':'Later messages are excluded from the table.',
   'pair.scope':'Only the first turn is counted. Plain-text questions are excluded from tool counts. Read the replies to judge whether the result is usable.',
 }

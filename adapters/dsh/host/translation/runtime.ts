@@ -7,7 +7,7 @@ import { guidance, isolation, styleHint } from '../../../../service/translation/
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
 import { ClarificationRecovery } from './recovery.ts'
-import { canDraft, draftAnswer, singleQuestion, submittedDecision, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
+import { canDraft, draftAnswer, singleQuestion, submittedResponse, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
@@ -38,6 +38,12 @@ type Turn = {
 
 function deferredLimit(turn: Turn, choice: SingleChoice) {
   return turn.config.guide && turn.drafts >= 2 && choice.id.startsWith('draft-') && canDraft(choice.id,choice.labels.size)
+}
+
+// Do not offer a host action as a model-authored option. Leave historical
+// replay unchanged and require a successful custom response at execution.
+function reservedOption(choice:SingleChoice) {
+  return choice.labels.has(draftAnswer.zh) || choice.labels.has(draftAnswer.en)
 }
 
 function repeatOf(turn: Turn, key: ReturnType<typeof identityOf>) {
@@ -199,7 +205,7 @@ export class TranslationRuntime {
       const repeated=!!identity && !!repeatOf(turn,identity)
       // Only actual single questions can require a later answer. An unsupported
       // batch, a suppressed repeat, or a capped draft never reaches the panel.
-      if(choice && identity && !multiple && !repeated && !deferredLimit(turn,choice))
+      if(choice && identity && !multiple && !repeated && !reservedOption(choice) && !deferredLimit(turn,choice))
         turn.unanswered.add(identity.exact)
       turn.waiting={
         callId:ask.id, choice, multiple,
@@ -218,9 +224,10 @@ export class TranslationRuntime {
     const msg=result?.message
     if(!turn || !wait?.choice || wait.multiple || wait.resolved || binding.request_id!==turn.request ||
        !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
-    const decision=submittedDecision(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
-    if(!decision)return
-    const {answer:text,optionDescription}=decision
+    if(!Array.isArray(msg.content) || reservedOption(wait.choice))return
+    const response=submittedResponse(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
+    if(!response)return
+    const {answer:text,optionDescription}=response.decision
     turn.recovery?.answer(seq,wait.choice.question,text,optionDescription)
     const identity=identityOf(wait.choice)
     turn.unanswered.delete(identity.exact)
@@ -228,7 +235,7 @@ export class TranslationRuntime {
     if(identity.alias)turn.resolved.add(identity.alias)
     if(canDraft(wait.choice.id,wait.choice.labels.size)) {
       if(wait.choice.id.startsWith('draft-'))turn.drafts++
-      if(text===draftAnswer.zh || text===draftAnswer.en)turn.effects.abort()
+      if(response.form==='custom' && (text===draftAnswer.zh || text===draftAnswer.en))turn.effects.abort()
     }
     turn.resume=turn.config.guide || turn.effects.signal.aborted
     // Release only at the next model decision. Another tool in this batch did not see the answer.
@@ -245,6 +252,7 @@ export class TranslationRuntime {
       const choice=singleQuestion(args)
       if(current?.waiting?.multiple)return '请单独提出一个问题，并等待回答。'
       if(!choice)return '每次只问一件事。填写事实请省略 options，单选请给 2 至 4 个互斥选项，界面自带其他输入。'
+      if(reservedOption(choice))return '请只列出真实候选，不要把界面自带的操作当成选项。'
       const repeat=current && repeatOf(current,identityOf(choice))
       if(repeat==='exact')return '这个问题已有回答，请根据实际回答继续。'
       if(repeat==='alias')return '该编号和选项已用过，但题面不同。若是另一件事，请换用新编号单独提问，不能套用先前的回答。若只是改写，请沿用原答。'

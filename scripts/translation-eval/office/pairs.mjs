@@ -50,6 +50,7 @@ const scenarios={
   fewer:{style:'fewer',copy:'base',followup:true}, manual:{style:'balanced'},
   segment:{mode:'native',cut:true}, two:{mode:'native',extra:true}, swapped:{mode:'native',extra:true,reverse:true},
   temperature:{mode:'native',controls:{temperature:0.25}},
+  draft:{mode:'native',draft:true},
 }
 let current
 const wire=await offline(body=>{
@@ -60,7 +61,7 @@ const wire=await offline(body=>{
   for(const choice of ['fewer','balanced','more']) assert.equal(text.includes(host.styleHint(choice)),
     config.mode!=='native' && choice===(config.style??'balanced'),id+' '+choice+' step '+step)
   if(config.controls) assert.equal(body.temperature,config.controls.temperature)
-  assert.deepEqual(body.tools.map(t=>t.function.name),['ask_user_question'])
+  assert.deepEqual((body.tools??[]).map(t=>t.function.name),config.draft && step===1?[]:['ask_user_question'])
   assert(!text.includes(excluded) && !text.includes('later-version-Δ'))
   assert(!text.includes('agent-loop-v8'))
   const later=(config.chat && step===1) || (config.followup && step===2)
@@ -124,6 +125,7 @@ try {
     assert.deepEqual(selected.map(link=>link.excerpt),current.sources.map(ref=>ref.excerpt))
     waiting.push(current.id)
     const id=request.questions[0].id
+    if(config.draft)return {answers:[{id,selected:[],custom:host.draftAnswer.zh}]}
     return {answers:[{id,...(config.typed?{selected:[],custom:answer}:{selected:[config.answer??answer]})}]}
   })
   const path=join(root,'虚构资料.txt')
@@ -194,20 +196,20 @@ try {
   const chats=store.conversation(main).sideChats
   assert.equal(chats.length,receipts.length)
   const changed={changed:'limit',different:'prompt',segment:'material',two:'files',swapped:'files',temperature:'temperature'}
-  const fields={selection:'answer',description:'descriptions',typed:'form',chat:'left',unasked:'left'}
+  const fields={selection:'answer',description:'descriptions',typed:'form',chat:'left',unasked:'left',draft:'form'}
   const pairs=receipts.slice(1).map(({id})=>{
     const pair=comparisonOf({chats,leftId:'side:base',rightId:'side:'+id,left:panes.base,right:panes[id]})
     assert.equal(pair.input,changed[id]?'different':'matched',id)
     assert.deepEqual(pair.differences,changed[id]?[changed[id]]:undefined,id)
     assert.deepEqual(pair.firstDifference,fields[id]?{number:1,field:fields[id]}:undefined,id)
     assert.equal(pair.samePolicy,id==='custom' || id==='manual',id)
-    assert.equal(pair.questions,['selection','description','typed','chat','unasked'].includes(id)?'different':'matched',id)
+    assert.equal(pair.questions,fields[id]?'different':'matched',id)
     assert.equal(pair.later,['chat','both','fewer'].includes(id),id)
     assert.equal(pair.left.total,140,id)
     assert.equal(pair.right.total,id==='partial'?undefined:['chat','unasked'].includes(id)?70:140,id)
     assert.equal(pair.left.status,'ended',id)
     assert.equal(pair.right.status,'ended',id)
-    assert.equal(pair.headerChanged,false,id)
+    assert.equal(pair.headerChanged,id==='draft',id)
     assert(!JSON.stringify(pair).includes('回执-'))
     return {id,input:pair.input,differences:pair.differences,samePolicy:pair.samePolicy,exchanges:pair.questions,firstDifference:pair.firstDifference,later:pair.later,
       accepted:pair.right.replies,firstTotal:pair.right.total??null}
@@ -220,7 +222,7 @@ try {
   const styles=['base','fewer','preference'].map(id=>receipts.find(r=>r.id===id).first)
   assert.equal(new Set(styles).size,3)
   const control=receipts.find(r=>r.id==='control')
-  for(const r of receipts.filter(r=>['typed','description','selection','unasked','partial','chat','fromChat','both','fromBoth'].includes(r.id)))
+  for(const r of receipts.filter(r=>['typed','description','selection','unasked','partial','chat','fromChat','both','fromBoth','draft'].includes(r.id)))
     assert.equal(r.first,control.first,r.id)
   assert.equal(lab.preferences.read().votes.length,0)
   assert.deepEqual(waiting,Object.keys(scenarios).filter(id=>!scenarios[id].unasked && !scenarios[id].chat))

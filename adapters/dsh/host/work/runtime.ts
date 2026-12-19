@@ -134,9 +134,17 @@ export class WorkRuntime {
       }),
       this.ctx.on('agent/step-setup', async (payload,next)=>{
         const session=payload.agent.session.id
+        let chatOnly=false
         if(payload.agent.session.header.origin!=='subagent' && !this.isScheduledTurn(session) && !this.isGoalTurn(session)){
           this.liveAgents.set(session,payload.agent)
-          const user=this.latestHuman([...payload.messages])
+          const claimed=[...payload.messages]
+          const user=this.latestHuman(claimed)
+          // Resolve the same live request before DSH assembles the prompt and
+          // dispatch set. A newly steered request must get its own capabilities.
+          const binding=this.bindingForTurn(session,payload.turn)
+          const incoming=this.latestWorkSource(claimed,user)?.requestId ?? user?.source.rpcId
+          if(binding && (incoming===undefined || incoming===binding.request_id))
+            chatOnly=this.translations.effectSignal(binding)?.aborted===true
           // Native clients can also enqueue a message without the resource-send RPC.
           const lab=this.store.translation.lab
           if(user){
@@ -147,6 +155,7 @@ export class WorkRuntime {
           this.translations.stage(session,user?.source.rpcId)
         }
         const setup=await next()
+        if(chatOnly)return {...setup,allowedToolNames:[]}
         const pinned=this.store.translation.lab.pinned(session)
         if(!pinned)return setup
         const allowed=['ask_user_question']

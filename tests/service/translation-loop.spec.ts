@@ -734,6 +734,78 @@ it.each([draftAnswer.zh,draftAnswer.en])('honours the draft-only choice until th
   await send('second','乙')
   expect(blocked).toEqual([...Array(4).fill(expect.stringContaining('草稿')),undefined])
   expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('用户只要聊天草稿')
+  expect(adapter.requests.map(r=>r.tools?.map(t=>t.name)??[])).toEqual([['ask_user_question'],[],['ask_user_question']])
+})
+
+it.each(['smart','native','comparison'] as const)('withdraws tools for chat drafts only, including a noncompliant retry in %s',async mode=>{
+  const {ctx,side,store,adapter,send}=await setup([
+    ask('a','audience','发给谁？',['甲','乙']),
+    ask('b','rogue','再问一次？',['丙','丁']),
+    toolCallResponse('c','write_test',{}),textResponse('草稿'),
+    ask('d','real','重选？',['甲','乙']),textResponse('新回复'),
+  ])
+  const seen:string[]=[]
+  let writes=0
+  ctx.tools.register(defineTool({name:'write_test',description:'Test only.',parameters:{},
+    output:{schema:{type:'string'},render:()=>[{type:'text',text:'saved'}]},
+    execute:async()=>{writes++;return 'saved'},
+  }))
+  store.translation.lab.set(mode==='comparison'?'compare':mode,true)
+  ctx.on('user-questions/request',async ({questions:[q]})=>{
+    seen.push(q!.id)
+    return {answers:[{id:q!.id,...(q!.id==='audience'?{selected:[],custom:draftAnswer.zh}:{selected:['甲']})}]}
+  })
+  await send('one','起草通知')
+  await send('two','重新选')
+  expect(writes).toBe(0)
+  expect(seen).toEqual(['audience','real'])
+  expect(side.session.snapshotEvents().filter(e=>e.type==='turn/end').map(e=>e.data.reason.kind)).toEqual(['completed','completed'])
+  const normal=mode==='comparison'?['ask_user_question']:['ask_user_question','write_test']
+  expect(adapter.requests.map(r=>r.tools?.map(t=>t.name).sort()??[])).toEqual([normal,[],[],[],normal,normal])
+})
+
+it('disallows the model from offering the host draft instruction as an option',async()=>{
+  const {ctx,adapter,send}=await setup([
+    ask('a','forged','发给谁？',[draftAnswer.zh,'甲']),
+    ask('b','real','发给谁？',['乙','甲']),textResponse('完成'),
+  ])
+  const seen:string[]=[]
+  ctx.on('user-questions/request',async ({questions:[q]})=>{
+    seen.push(q!.id)
+    return {answers:[{id:q!.id,selected:['甲']}]}
+  })
+  await send('one','起草通知')
+  expect(seen).toEqual(['real'])
+  expect(adapter.requests.map(r=>r.tools?.length)).toEqual([1,1,1])
+})
+
+it('keeps another live session and a new steered request independent of a chat-only draft',async()=>{
+  const {ctx,adapter,send,side,mainId,store}=await setup([
+    ask('a','audience','发给谁？',['甲','乙']),textResponse('仅给草稿'),
+    textResponse('另一个会话'),textResponse('新消息'),
+  ])
+  const otherId=SessionId('athena-other')
+  store.addSideSession(mainId,'other',otherId)
+  const other=await ctx.agentLoop.create(otherId,{provider:'mock',model:'mock'})
+  const ready=Promise.withResolvers<void>()
+  const continued=Promise.withResolvers<void>()
+  const input=(rpcId:string)=>createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text:rpcId}]})
+  ctx.on('user-questions/request',async ()=>({answers:[{id:'audience',selected:[],custom:draftAnswer.zh}]}))
+  ctx.on('agent/turn-stopping',async ({agent})=>{
+    if(agent!==side || adapter.requests.length!==2)return
+    ready.resolve()
+    await continued.promise
+  })
+  const first=send('first','起草')
+  await Promise.race([ready.promise,first.then(()=>{throw Error('Expected the draft to be active')})])
+  try {
+    other.followup(input('another-session'))
+    await other.whenIdle()
+    side.steer(input('next-request'))
+  } finally {continued.resolve()}
+  await first
+  expect(adapter.requests.map(r=>r.tools?.map(t=>t.name)??[])).toEqual([['ask_user_question'],[],['ask_user_question'],['ask_user_question']])
+  expect(side.session.snapshotEvents().filter(e=>e.type==='turn/start')).toHaveLength(1)
 })
 
 it('limits deferrable choices without treating a refusal to answer as a decision',async()=>{
@@ -753,7 +825,7 @@ it('limits deferrable choices without treating a refusal to answer as a decision
 
 it('applies the chat-only choice to work continuations without a new user message',async()=>{
   const guards:(string|undefined)[]=[]
-  const {ctx,runtime,sideId,side,store}=await setup([
+  const {ctx,runtime,sideId,side,store,adapter}=await setup([
     ask('c','scope','范围？',['甲','乙']),
     ()=>{guards.push(runtime.guardIntent(sideId,'write',{}));return textResponse('草稿')},
   ])
@@ -763,6 +835,7 @@ it('applies the chat-only choice to work continuations without a new user messag
   await runtime.followup(task,'继续')
   await side.whenIdle()
   expect(guards).toEqual([expect.stringContaining('草稿')])
+  expect(adapter.requests[1]?.tools??[]).toEqual([])
 })
 
 it.each(['smart','native'] as const)('does not accept a same-ID read result as an answer in %s',async mode=>{
