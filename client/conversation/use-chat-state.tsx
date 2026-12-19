@@ -49,7 +49,6 @@ export function useChatState({ state, work, companion, goals, library, conversat
   const handledDraftQuoteRevision = useRef(libraryState.draftQuoteRevision)
 
   const preview = useMemo(() => library.previewVersion?.bind(library), [library])
-  const [copied, setCopied] = useState<string>()
   const [reactionMenu, setReactionMenu] = useState<string>()
   const [reactions, setReactions] = useState<Record<string, string>>(() => {
     try {
@@ -63,7 +62,7 @@ export function useChatState({ state, work, companion, goals, library, conversat
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions, copied, setCopied,
+    messageResources, plans, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   }

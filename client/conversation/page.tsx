@@ -30,7 +30,7 @@ export function ConversationPage({
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions, copied, setCopied,
+    messageResources, plans, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   } = useChatState({ state, work, companion, goals, library, conversation, memory })
@@ -85,7 +85,7 @@ export function ConversationPage({
               state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
               resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
               onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
-              copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+              library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
               actions, finalTurns, shownOutputs, setEditing
             })}
             {!comparison?.labGroup && state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}

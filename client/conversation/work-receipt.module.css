@@ -80,3 +80,7 @@
   :global([data-chat-page]) .record[data-output=false] { height: auto; }
   :global([data-chat-page]) .record[data-output=false] > .toggle { opacity: 1; }
 }
+@container (max-width: 1040px) {
+  :global([data-chat-page]) .record[data-output=false] { height: auto; }
+  :global([data-chat-page]) .record[data-output=false] > .toggle { opacity: 1; }
+}

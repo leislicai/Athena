@@ -15,6 +15,7 @@ import { hasVisibleAssistantContent } from './message-visibility.ts'
 import { WorkReceipt } from './work-receipt.tsx'
 import { WorkActionCard } from './work-action-card.tsx'
 import { ReplyContent } from './reply-content.tsx'
+import { ReplyCopy } from './reply-copy.tsx'
 import css from './conversation.module.css'
 import { planKeyOf, MemoryProposalActions, reactionsForChat, type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
@@ -24,18 +25,23 @@ import type { useTurnCards } from './use-turn-cards.tsx'
 
 type Inputs = { metricsFor: ReturnType<typeof comparisonRows>; companion: ConversationPageProps['companion'] }
   & { receiptButtons: ConversationPageProps['receiptButtons'] }
-  & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId'>
+  & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId' | 'library'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
-  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'copied' | 'setCopied' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
+  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
   & Pick<ReturnType<typeof useTranscript>, 'attachmentOwners' | 'finalReplies' | 'requestIds' | 'indexedTurns' | 'finalTurns' | 'shownOutputs'>
   & Pick<ReturnType<typeof useTurnCards>, 'resultsFor'>
+
+/** Keep the popup in view even when a long reply is only partly visible. */
+function revealReactions(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}
 
 /** turn row. */
 export function renderTurnRow({
   state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
   resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
   onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
-  copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+  library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
   actions, finalTurns, shownOutputs, setEditing, metricsFor
 }: Inputs) {
   return (
@@ -199,11 +205,8 @@ export function renderTurnRow({
                 {responseRequestId && state.sessionId && (!state.sideChatId ||
                   workState.sideChats?.some(chat=>chat.sessionId===state.sessionId && !chat.labGroup)) &&
                   <QuestionFeedback t={t} sessionId={state.sessionId} requestId={responseRequestId} />}
-                <button type="button" aria-label={t(copied === message.id ? 'topics.copied' : 'topics.copy')}
-                  title={t(copied === message.id ? 'topics.copied' : 'topics.copy')} onClick={() => {
-                  void navigator.clipboard?.writeText(message.text).then(() => setCopied(message.id), () => setCopied(undefined))
-                }}><svg viewBox="0 0 20 20" aria-hidden="true">{copied === message.id ? <path d="m3 10 5 5 9-10"/> :
-                  <><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V3h10v1"/></>}</svg></button>
+                <ReplyCopy key={JSON.stringify([state.sessionId, message.id, message.turnSeq, responseRequestId])}
+                  t={t} message={message} state={state} library={library} />
                 <button type="button" title={t('topics.quote')} aria-label={t('topics.quote')} onClick={() => {
                   const draft = conversation.getSnapshot().draft
                   setDraft(message.text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + draft)
@@ -213,7 +216,7 @@ export function renderTurnRow({
                   onClick={() => setReactionMenu(previous => previous === message.id ? undefined : message.id)}>
                   {reactions[message.id] ?? <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M7 8h.1m5.9 0h.1M7 12q3 4 6 0"/></svg>}
                 </button>
-                {reactionMenu !== message.id ? null : <div className={css.reactions}>
+                {reactionMenu !== message.id ? null : <div className={css.reactions} ref={revealReactions}>
                   {reactionsForChat.map(mark => <button key={mark} type="button"
                     aria-pressed={reactions[message.id] === mark} onClick={() => {
                       const next = { ...reactions }
