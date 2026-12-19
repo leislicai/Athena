@@ -4,7 +4,15 @@
 
 ## 快速复现
 
-从 Athena 根目录运行，使用 Node.js 24 和已构建的 DSH。以下命令只使用模拟传输，无需凭据。
+从 Athena 根目录运行，使用 Node.js 24、Python 3 和已构建的 DSH。冻结历史版本还需要能从本地 Git 读取指定提交。以下命令只使用模拟传输，无需凭据。
+
+完整回归可以运行一条命令。
+
+```sh
+node scripts/translation-eval/office/regression.mjs
+```
+
+[离线入口](regression.mjs)不接受额外参数，也不会把选项转发给支持真实连接的脚本。先检查装配，再依次运行开发组和留出组的完整配置、简化配置、续写、正文和引文试验，最后检查资料、选择、计量、策略和续答。进度输出到标准错误，标准输出为 JSON。2026 年 12 月 20 日验收共 20 组、568 个模拟会话。8 项评分测试和原文定位样本不计入会话数。只运行其中一部分时可使用下列命令。
 
 ```sh
 python3 scripts/athena.py check
@@ -14,6 +22,8 @@ for group in development holdout; do
   node scripts/translation-eval/office/run.mjs --arms native,v7,current --group "$group"
   node scripts/translation-eval/office/run.mjs --arms native,v7,current --group "$group" --core
   node scripts/translation-eval/office/run.mjs --arms native,v7,current --group "$group" --continuation
+  node scripts/translation-eval/office/run.mjs --arms current,compose --group "$group"
+  node scripts/translation-eval/office/run.mjs --arms current,cited --group "$group"
 done
 python3 scripts/translation-eval/loop-v7/freeze.py before-recovery
 node scripts/translation-eval/office/history.mjs
@@ -25,6 +35,7 @@ node scripts/translation-eval/office/defer.mjs
 node scripts/translation-eval/office/defer.mjs --language
 node scripts/translation-eval/office/metrics.mjs
 node scripts/translation-eval/office/pairs.mjs
+node scripts/translation-eval/office/styles.mjs
 node scripts/translation-eval/office/sources.mjs
 node scripts/translation-eval/office/retry.mjs
 node scripts/translation-eval/office/passages.mjs
