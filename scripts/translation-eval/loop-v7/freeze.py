@@ -8,9 +8,14 @@ root = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(root / 'scripts'))
 import athena
 
-revision = '9c4a71cf87126f3f478316c82a851f7d03f100f3'
-target = root / '.tooling/translation-eval/loop-v6-frozen'
-with TemporaryDirectory(prefix='athena-v6-') as tmp:
+revisions = {
+    'v6': '9c4a71cf87126f3f478316c82a851f7d03f100f3',
+    'v7': 'f0153c50dabf3448a6361d2aa74ee3c16ae51a4b',
+}
+version = sys.argv[1] if len(sys.argv) > 1 else 'v6'
+revision = revisions[version]
+target = root / f'.tooling/translation-eval/loop-{version}-frozen'
+with TemporaryDirectory(prefix=f'athena-{version}-') as tmp:
     source = Path(tmp).resolve()
     archive = subprocess.check_output(
         ['git', 'archive', revision, 'adapters/dsh', 'client', 'service', 'contracts', 'team', 'tests'], cwd=root)
@@ -32,4 +37,4 @@ with TemporaryDirectory(prefix='athena-v6-') as tmp:
             (target / path).parent.mkdir(parents=True, exist_ok=True)
             (target / path).write_bytes(data)
         (target / 'node_modules').symlink_to(root / 'vendor/deepseek-harness' / athena.HOST / 'node_modules')
-    print(f'v6 {revision[:7]} · {len(files)} files verified')
+    print(f'{version} {revision[:7]} · {len(files)} files verified')

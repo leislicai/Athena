@@ -1,0 +1,182 @@
+import { Context } from '../../../vendor/deepseek-harness/vendor/cordis/lib/index.js'
+import AgentRegistry from '../../../vendor/deepseek-harness/packages/core/agent/lib/index.js'
+import AgentLoop from '../../../vendor/deepseek-harness/packages/core/agent-loop/lib/index.js'
+import SystemPrompt from '../../../vendor/deepseek-harness/packages/core/system-prompt/lib/index.js'
+import Tools from '../../../vendor/deepseek-harness/packages/core/tools/lib/index.js'
+import * as NativeToolExecutor from '../../../vendor/deepseek-harness/packages/core/tool-executor-native/lib/index.js'
+import SessionStore, { SessionId } from '../../../vendor/deepseek-harness/packages/core/session/lib/index.js'
+import SessionProjections from '../../../vendor/deepseek-harness/packages/session/session-projection/lib/index.js'
+import UserQuestions from '../../../vendor/deepseek-harness/packages/interaction/user-questions/lib/index.js'
+import * as AskUser from '../../../vendor/deepseek-harness/packages/interaction/tool-ask-user/lib/index.js'
+import LlmRuntime, { createUserMessage } from '../../../vendor/deepseek-harness/packages/llm/llm/lib/index.js'
+import { loadOverlayPatches } from '../../../vendor/deepseek-harness/packages/boot/app-boot/lib/index.js'
+import { dsh, repo, route } from '../loop-v7/connection.mjs'
+import { randomUUID, createHash } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+
+export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const state = new AsyncLocalStorage()
+export const budget = 4
+const maxTokens = 4096
+
+export async function loadHost(arm,profile=true) {
+  const src = arm==='current' ? join(dsh,'packages/athena/app-api/src')
+    : join(repo,'.tooling/translation-eval/loop-v7-frozen/src')
+  const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
+    'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
+  if(profile) files.push('assistant/store','assistant/runtime','assistant/message','assistant/identity',
+    'assistant/builtins','assistant/routing','work/context')
+  const persona = profile && loadOverlayPatches('athena',join(repo,'adapters/dsh/profiles/cordis.patch.yml'))
+    .find(row=>row.id==='system-prompt')?.config
+  if(profile) assert(persona?.includeHarnessIdentity===false)
+  // Include transitively imported files too. A change to a shared serializer or
+  // the context projection must not silently append to an earlier result file.
+  const tree = readdirSync(src,{recursive:true}).filter(f=>f.endsWith('.ts')).sort()
+    .map(f=>[f,hash(readFileSync(join(src,f),'utf8'))])
+  const api = { persona,version:hash([tree,persona??null]) }
+  for(const file of files) Object.assign(api, await import(join(src,file+'.ts')))
+  return api
+}
+
+// Check the actual serialized body. Nothing here edits prompts, calls the model,
+// selects answers, or saves headers, private paths or raw provider request bodies.
+export function inspect(body) {
+  const {row, host, item} = state.getStore()
+  const messages = JSON.stringify(body.messages)
+  const first = row.http.length===0
+  const guide = messages.includes(host.guidance.split('\n')[0])
+  const material = messages.split(item.source.split('\n')[0]).length-1
+  const user = messages.split(item.prompt).length-1
+  assert(!messages.includes(host.isolation) && messages.includes('工作登记规则（Athena）') &&
+    messages.includes('对话约定。'), 'Expected an ordinary conversation')
+  assert(guide === (row.arm!=='native'), 'Unexpected guidance')
+  if(host.persona) assert(messages.includes('你是 Athena。') && messages.includes('日常工作整理'), 'Assistant not loaded')
+  assert(!messages.includes(item.rule) && (!item.decision || !messages.includes(item.decision)), 'Leaked rubric')
+  if(first) {
+    assert(material===1 && user===1 && messages.includes(JSON.stringify(item.source).slice(1,-1)) &&
+      messages.includes(item.file), 'Missing or repeated selected file or request')
+    assert(!item.reply || !messages.includes(item.reply), 'Leaked future reply')
+  }
+  assert(!/\/Users\/|(?:sk-|ghp_)[\w-]{20,}/.test(messages), 'Unexpected private input')
+  assert(body.tools.length===1 && body.tools[0].function.name==='ask_user_question')
+  assert((body.max_tokens??body.max_completion_tokens)===maxTokens && row.http.length<budget)
+  const complete = JSON.stringify(body.messages.filter(m=>m.role==='user')).split(JSON.stringify(item.source).slice(1,-1)).length-1
+  const receipt = {request:hash(body), guide, material, complete, user,
+    answered:!!item.reply && messages.includes(item.reply)}
+  row.http.push(receipt)
+  return receipt
+}
+
+export function nextOffline() {
+  const {item,row,sim} = state.getStore()
+  if(row.http.length===1 && item.reply) {
+    if(sim==='chat' || sim==='reuse') return '应采用哪一项？'
+    if(sim==='guess') return '已经先选了。'
+    return {questions:[{id:'test',question:'选择方向？',options:[{label:'选项甲'},{label:'选项乙'}]}]}
+  }
+  return '模拟成稿'
+}
+
+export async function run({item,arm,sim}, host, adapter) {
+  const {WorkRuntime,WorkStore,GoalStore,openWorkDatabase,LibraryRuntime,LibraryStore} = host
+  const ctx = new Context()
+  const db = await openWorkDatabase(':memory:')
+  const root = mkdtempSync(join(tmpdir(),'athena-office-'))
+  const row = {id:item.id,arm,version:host.version,input:hash(item),http:[],steps:[],questions:[],ends:[],rejected:0}
+  let timer
+  try {
+    for (const plugin of [LlmRuntime,SessionStore,SessionProjections,SystemPrompt,Tools,NativeToolExecutor,AgentRegistry,UserQuestions])
+      await ctx.plugin(plugin,plugin===SystemPrompt && host.persona ? host.persona : undefined)
+    await ctx.plugin(AskUser,{mode:'legacy'})
+    await ctx.plugin(AgentLoop,{agents:[]})
+    if(host.persona) ctx.sessions.registerMessageProjection(host.assistantContextProjection)
+    const store = new WorkStore(db)
+    const session = SessionId(randomUUID())
+    store.addSideSession(SessionId(randomUUID()),'s',session)
+    const lab = store.translation.lab
+    lab.set(arm==='native'?'native':'smart',true)
+    ctx.llm.registerAdapter([route.provider],adapter)
+    const agent = await ctx.agentLoop.create(session,{...route,maxTokens})
+    ctx.provide('workingDirectory',{set:async()=>{}})
+    const library = new LibraryStore(db,join(root,'managed'),store)
+    const goals = new GoalStore(db,store)
+    const profiles = host.persona && new host.AssistantStore(db,action=>store.atomic(action))
+    if(profiles) profiles.seedBuiltins()
+    const assistant = profiles && new host.AssistantRuntime(ctx,profiles,store)
+    const memory = {contextRows:()=>[],availableRows:()=>[]}
+    const context = assistant && new host.ContextRuntime(ctx.llm,store,goals,library,memory,undefined,
+      (session,request)=>assistant.bindingSnapshotForRequest(session,request))
+    const runtime = new WorkRuntime(ctx,store,goals,undefined,
+      new LibraryRuntime(library),context || undefined,undefined,join(root,'works'))
+    runtime.install()
+    if(assistant) ctx.on('agent/step-setup',async (input,next)=>{
+      const upstream=await next()
+      const bound=await assistant.setup(input,runtime.bindingForTurn(session,input.turn))
+      return {...upstream,...bound}
+    })
+    ctx.tools.guard(exec=>exec.agent && runtime.guardIntent(exec.agent.session.id,exec.name,exec.arguments))
+    const path = join(root,item.file)
+    writeFileSync(path,item.source)
+    const {file,version} = await library.importFile(path)
+    const refs = [{fileId:file.fileId,versionId:version.versionId,purpose:'answer'}]
+    const stop = ()=>agent.cancel({kind:'user'})
+    ctx.on('session/event',(_,event)=>{
+      const {type,data} = event
+      if(type==='assistant/message') {
+        const content = data.message.content
+        row.steps.push({text:content.filter(p=>p.type==='text').map(p=>p.text).join('\n'),
+          calls:content.filter(p=>p.type==='tool-call').map(p=>p.name),usage:data.usage})
+      }
+      if(type==='tool/result' && (data.error || data.message.isError)) row.rejected++
+      if(type==='turn/end') row.ends.push(data.reason.kind)
+    })
+    ctx.on('user-questions/request',request=>{
+      row.questions.push(request.questions.map(q=>({text:q.question,labels:q.options?.map(o=>o.label)??[]})))
+      const q = request.questions[0]
+      if(!item.reply || row.via || request.questions.length!==1 || !q?.id) {
+        stop()
+        return {answers:[]}
+      }
+      row.via = 'tool'
+      row.before = row.steps.length
+      // Always use the same pre-registered sentence. No simulated interpretation of the question.
+      return {answers:[{id:q.id,selected:[],custom:item.reply}]}
+    })
+    const send = async (text,selected) => {
+      const rpcId = randomUUID()
+      lab.capture(session,rpcId,text,selected)
+      if(selected.length) library.stageSend({sessionId:session,requestId:rpcId,refs:selected,mode:'queue'})
+      agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
+      await agent.whenIdle()
+      if(context && selected.length && row.steps.length) {
+        const snapshots = context.requestSnapshots(rpcId).snapshots
+        assert(snapshots.length && snapshots.every(s=>s.files.length===1 && s.contextText.includes(item.source)))
+      }
+      return rpcId
+    }
+    const start = performance.now()
+    timer = setTimeout(()=>{row.timeout=true;stop()},125000)
+    await state.run({row,host,item,sim},async()=>{
+      const original = await send(item.prompt,refs)
+      // Replay the same follow-up even after a premature guess. Blinded review
+      // distinguishes a real question from an answer that needed correction.
+      if(item.reply && !row.via && row.ends.at(-1)==='completed' && row.steps.at(-1)?.text?.trim()) {
+        row.via = 'chat'
+        row.before = row.steps.length
+        const selected = sim==='reuse' ? library.messageRefsForRequest(session,original) : []
+        if(sim==='reuse') assert.deepEqual(selected,refs)
+        await send(item.reply,selected)
+      }
+    })
+    assert(!lab.pinned(session))
+    row.ms = Math.round(performance.now()-start)
+    return row
+  } finally {
+    clearTimeout(timer)
+    try { await ctx.fiber.dispose() } finally { db.close(); rmSync(root,{recursive:true,force:true}) }
+  }
+}
