@@ -31,12 +31,35 @@ export function ComparisonNote({t,chat,empty,prepared}:{chat:AthenaSideChat|unde
   </p>
 }
 
+function ReloadSettings({t,lab}:{lab:Lab} & Labels) {
+  return <button type="button" disabled={lab.state.reloading} onClick={()=>void lab.store.load()}>
+    {t(lab.state.reloading?'lab.loading':'lab.retry')}
+  </button>
+}
+
+export function ComparisonBlocked({t}:Labels) {
+  const lab=useLab()
+  if (!lab) return null
+  if (lab.state.error) return <div className={css.blocked} role="alert">
+    <span>{t('pair.unavailable')}</span><ReloadSettings t={t} lab={lab}/>
+  </div>
+  if (lab.state.saving || !lab.state.value)
+    return <p className={css.blocked} role="status">{t('pair.checking')}</p>
+  return <p className={css.blocked} role="alert">{t('pair.paused')}</p>
+}
+
 export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:string;requestId:string}){
   const lab=useContext(LabContext)
   const pref=lab?.state.value?.preference
-  if(!lab?.state.value?.guide || !pref)return null
+  if (!lab) return null
+  const issue=lab.state.ratingIssue
+  const own=issue && issue.requestId===requestId && issue.sessionId===sessionId
+  if (own && lab.state.error==='read') return <span role="alert" data-rating-notice="">
+    {t('lab.ratingUnknown')}{' '}<ReloadSettings lab={lab} t={t}/>
+  </span>
+  if(!lab.state.value?.guide || !pref)return null
   const vote=pref.votes.find(v=>v.sessionId===sessionId && v.requestId===requestId)?.value
-  return <select className={css.rate} disabled={!!lab.state.saving} aria-label={t('lab.feedback')} title={t('lab.feedback')}
+  return <><select className={css.rate} disabled={!!lab.state.saving} aria-label={t('lab.feedback')} title={t('lab.feedback')}
     value={vote??''} onChange={event=>{
       const value=event.currentTarget.value as NonNullable<AthenaQuestionUpdate['value']>
       void lab.store.updatePreference({action:'rate',sessionId,requestId,value})
@@ -45,4 +68,5 @@ export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:str
     {options.map(k=><option key={k} value={k}>{t(ratings[k])}</option>)}
     {vote && <option value="undo">{t('lab.undo')}</option>}
   </select>
+  {own && <span role="alert" data-rating-notice="">{t('lab.ratingChanged')}</span>}</>
 }

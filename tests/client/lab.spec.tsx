@@ -341,3 +341,60 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
   fireEvent.click(screen.getByRole('button',{name:t('lab.modes')}))
   expect(screen.getByRole('radio',{name:t('lab.custom')})).toHaveProperty('checked',true)
 })
+
+it.each(['saved','unchanged','offline'])('checks a dropped rating only on its own row, %s',async condition=>{
+  const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
+  const saved={...base,preference:{...base.preference,votes:[
+    {sessionId:'s',requestId:'r',value:'missed' as const}]}}
+  const get=vi.fn(async():Promise<ReturnType<typeof ok>>=>ok(base))
+  const preferences=vi.fn(async()=>{throw new Error('lost acknowledgement')})
+  const store=new LabStore({get,set:vi.fn(),preferences})
+  render(<LabProvider store={store}>{[['s','r'],['second','r'],['s','other']].map(([session,request])=>
+    <section key={session+':'+request} aria-label={session+'-'+request}>
+      <QuestionFeedback t={t} sessionId={session!} requestId={request!}/>
+    </section>)}</LabProvider>)
+  const row=within(screen.getByRole('region',{name:'s-r'}))
+  const select=await row.findByRole('combobox')
+  if(condition==='offline')get.mockRejectedValueOnce(new Error('offline'))
+  if(condition==='saved')get.mockResolvedValueOnce(ok(saved))
+  fireEvent.change(select,{target:{value:'missed'}})
+  await waitFor(()=>expect(get).toHaveBeenCalledTimes(2))
+  if(condition==='offline'){
+    expect(await row.findByRole('alert')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(row.queryByRole('combobox')).toBeNull()
+    const read=Promise.withResolvers<ReturnType<typeof ok>>()
+    get.mockReturnValueOnce(read.promise)
+    const reload=row.getByRole('button',{name:t('lab.retry')})
+    fireEvent.click(reload)
+    fireEvent.click(reload)
+    expect(get).toHaveBeenCalledTimes(3)
+    read.resolve(ok(saved))
+  }
+  await waitFor(()=>expect(row.getByRole('combobox')).toHaveProperty('value',condition==='unchanged'?'':'missed'))
+  if(condition==='unchanged'){
+    expect(await row.findByRole('alert')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(store.getSnapshot().error).toBeUndefined()
+  } else expect(screen.queryByRole('alert')).toBeNull()
+  expect(preferences).toHaveBeenCalledTimes(1)
+  expect(screen.getAllByRole('combobox').slice(1).every(c=>(c as HTMLSelectElement).value==='')).toBe(true)
+})
+
+it.each([true,false])('does not count an unacknowledged undo as a new rating, undo committed %s',async removed=>{
+  const vote={sessionId:'s',requestId:'r',value:'missed' as const}
+  const second={...vote,sessionId:'another'}
+  const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[vote,second]}}
+  const get=vi.fn(async()=>ok(base))
+  const preferences=vi.fn(async()=>{throw new Error('lost acknowledgement')})
+  const store=new LabStore({get,set:vi.fn(),preferences})
+  await store.load()
+  if(removed)get.mockResolvedValueOnce(ok({...base,preference:{...base.preference,votes:[second]}}))
+  const request={action:'rate' as const,...vote,value:'undo' as const}
+  await store.updatePreference(request)
+  expect(preferences).toHaveBeenCalledExactlyOnceWith(request)
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(store.getSnapshot().value?.preference?.votes).toEqual(removed?[second]:[vote,second])
+  expect(!!store.getSnapshot().ratingIssue).toBe(!removed)
+  expect(store.getSnapshot().error).toBeUndefined()
+})

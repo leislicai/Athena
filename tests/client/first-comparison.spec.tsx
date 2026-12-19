@@ -108,7 +108,9 @@ const openDraft=async()=>fireEvent.click(await screen.findByRole('button',{name:
 function trial(count=2,enabled=true,withPage=false) {
   const config:AthenaLabSettings & {compare:boolean}={mode:'smart',compareMode:'native',guide:true,audit:false,compare:enabled,
     compareQuestions:{choice:'follow',effective:'model'}}
-  const lab=new LabStore({get:async()=>({ok:true,value:{...config}}),set:vi.fn()})
+  const get=vi.fn(async()=>({ok:true as const,value:{...config}}))
+  const set=vi.fn()
+  const lab=new LabStore({get,set})
   const lookup=vi.fn().mockResolvedValue(page)
   const library=new LibraryStore({} as never)
   library.messageResourcesBatch=lookup
@@ -135,7 +137,7 @@ function trial(count=2,enabled=true,withPage=false) {
   }
   const shown=render(<Preview/>)
   act(()=>pane.choose('side:new',true))
-  return {config,lab,lookup,send,open,chat,drafts,shown,current:()=>pane,
+  return {config,lab,get,set,lookup,send,open,chat,drafts,shown,current:()=>pane,
     change:(patch:Partial<AthenaLabSettings>)=>act(async()=>{Object.assign(config,patch);await lab.load()})}
 }
 
@@ -364,4 +366,35 @@ it('distinguishes absent questions from rejected answers, a running turn, an emp
   expect(screen.getByText(t('pair.sameHint'))).toBeTruthy()
   view.rerender(<FirstTurnComparison t={t} {...props} rightId={null}/>)
   expect(view.container.innerHTML).toBe('')
+})
+
+it.each([true,false])('keeps draft, distinguishes saving and disconnected, and only reads on recovery, offline %s',async offline=>{
+  const {config,lab,send,open,get,set,current}=trial(2,true,true)
+  await openDraft()
+  fireEvent.click(await screen.findByRole('button',{name:t('pair.fill')}))
+  await waitFor(()=>expect(screen.getByRole('textbox')).toHaveProperty('value','private prompt'))
+  const submit=()=>screen.getByRole('button',{name:'发送'})
+  const update=Promise.withResolvers<never>()
+  set.mockReturnValueOnce(update.promise)
+  let pending!:Promise<void>
+  act(()=>{pending=lab.change('smart','comparison')})
+  expect(lab.requiredMode('new')).toBe(false)
+  expect(submit()).toHaveProperty('disabled',true)
+  expect(screen.queryByText(t('pair.paused'))).toBeNull()
+  expect(screen.queryByRole('button',{name:t('lab.retry')})).toBeNull()
+  if(offline)get.mockRejectedValueOnce(new Error('disconnected'))
+  await act(async()=>{update.reject(new Error('write not confirmed'));await pending})
+  expect(screen.queryByText(t('pair.paused'))).toBeNull()
+  expect(lab.requiredMode('new')).toBe(false)
+  expect(submit()).toHaveProperty('disabled',true)
+  config.compareMode='smart'
+  config.compareQuestions={choice:'more',effective:'more'}
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:t('lab.retry')})))
+  expect(lab.requiredMode('new')).toBe('smart')
+  expect(screen.getByRole('textbox')).toHaveProperty('value','private prompt')
+  expect(current().files).toHaveLength(2)
+  expect(submit()).toHaveProperty('disabled',false)
+  expect(set).toHaveBeenCalledTimes(1)
+  expect(open).not.toHaveBeenCalled()
+  expect(send).not.toHaveBeenCalled()
 })

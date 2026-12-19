@@ -112,7 +112,7 @@ function QuestionPreference({t, preference, saving, update}: Labels & {
 export function LabPage({t, store}: Labels & { store: LabStore }) {
   const id = useId()
   const [section, setSection] = useState<typeof sections[number]>('modes')
-  const { value, saving, error } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const { value, saving, error, reloading } = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => {
     const refresh = () => { void store.load() }
     refresh()
@@ -137,7 +137,9 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
       </nav>
       {error && <div className={css.error} role="alert">
         {t(error === 'read' ? 'lab.readError' : 'lab.writeError')}
-        <button className={ui.subtle} type="button" onClick={() => void store.load()}>{t('lab.retry')}</button>
+        <button className={ui.subtle} type="button" disabled={reloading} onClick={() => void store.load()}>
+          {t(reloading?'lab.loading':'lab.retry')}
+        </button>
       </div>}
       {!value && !error && <p role="status">{t('lab.loading')}</p>}
       {value && <div aria-busy={!!saving}>

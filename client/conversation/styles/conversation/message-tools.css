@@ -15,3 +15,28 @@
 }
 .cancelQuote { display: block; margin: 0 auto 6px; background: none; border: 0; color: var(--athena-text-secondary); cursor: pointer; }
 .toolSlot { position: relative; }
+
+/* Keep the rating recovery action within its own reply, even after focus leaves it. */
+.messageTools:has(> [data-rating-notice]) {
+  position: relative;
+  inset: auto;
+  padding: 0;
+  flex-wrap: wrap;
+  opacity: 1;
+}
+.messageTools > [data-rating-notice] {
+  flex-basis: 100%;
+  order: 1;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--athena-warning);
+  overflow-wrap: anywhere;
+}
+.messageTools [data-rating-notice] button {
+  display: inline-block;
+  height: auto;
+  width: auto;
+  border-radius: 4px;
+  padding: 3px;
+  text-decoration: underline;
+}

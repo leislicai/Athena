@@ -1,3 +1,4 @@
+import { ComparisonBlocked } from './consultation.tsx'
 import { Composer } from './composer.tsx'
 import { previousAttachments } from './use-message-resources.ts'
 import { withoutSubmitted } from '../state/library/draft.ts'
@@ -10,7 +11,7 @@ import type { useTranscript } from './use-transcript.tsx'
 import type { useTurnCards } from './use-turn-cards.tsx'
 import type { useChatResources } from './use-chat-resources.tsx'
 
-type Inputs = { assistantTaskId: string | null; companion: ConversationPageProps['companion'] }
+type Inputs = { comparisonBlocked:boolean; assistantTaskId: string | null; companion: ConversationPageProps['companion'] }
   & Pick<ConversationPageProps, 't' | 'library' | 'onRetry' | 'state' | 'conversation' | 'topicWorkId' | 'topicId' | 'onRequest' | 'focusTick' | 'blocked' | 'assistantChoice' | 'assistants' | 'onAssistantChoice'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'above' | 'stick' | 'setAbove' | 'scroll'>
   & Pick<ReturnType<typeof useChatState>, 'memoryState' | 'libraryState' | 'setDraft' | 'draftFiles' | 'setDraftFiles' | 'messageResources'>
@@ -20,7 +21,7 @@ type Inputs = { assistantTaskId: string | null; companion: ConversationPageProps
 
 /** chat composer. */
 export function renderChatComposer({
-  above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
+  above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice, comparisonBlocked,
   assistantTaskId, library, memoryState, libraryState, messageResources, quote, setDraft, companion, conversation, topicWorkId, topicId,
   onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
   onAssistantChoice
@@ -47,7 +48,7 @@ export function renderChatComposer({
       ) : state.phase === 'connecting' ? (
         <p className={css.connectionNotice} role="status">{t('conversation.connecting')}</p>
       ) : null}
-      {notice === null ? null : <p className={css.error} role="alert">{notice}</p>}
+      {comparisonBlocked ? <ComparisonBlocked t={t}/> : notice === null ? null : <p className={css.error} role="alert">{notice}</p>}
       {memoryState.notice === 'automatic' ? <p className={css.activity} role="status">{t('memory.notice.automatic')}</p> : null}
       {libraryState.error === 'load' ? <p className={css.error}>{t('library.error')}</p> : null}
       {!quote ? null : <button type="button" className={css.cancelQuote} onClick={() => setDraft(state.draft.slice(quote.length))}>{t('topics.dismissQuote')} ×</button>}

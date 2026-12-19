@@ -81,7 +81,7 @@ export function ConversationPage({
             <h1>{t('conversation.welcomeTitle')}</h1>
             <p className={css.welcomeHint}>{t(topicId === null ? 'conversation.welcomeHint' : 'topics.sideHint')}</p>
           </div>
-          {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty prepared={!!required} />}
+          {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty prepared={required!==undefined} />}
         </>) : (
           <div className={css.messages}>
             {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
@@ -112,7 +112,8 @@ export function ConversationPage({
       </div>
       {renderChatComposer({
         above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state,
-        notice: required===false ? t('pair.paused') : required && state.error==='prompt' ? t('pair.recheck') : notice,
+        comparisonBlocked:required===false,
+        notice: required && state.error==='prompt' ? t('pair.recheck') : notice,
         assistantTaskId: topicId === null && !companion
           ? workState.focus?.selectedTaskId ?? (workState.index?.discussionTaskIds?.length === 1 ? workState.index.discussionTaskIds[0] ?? null : null)
           : topicWorkId ?? null,

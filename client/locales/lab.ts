@@ -67,6 +67,8 @@ export const zh = {
   'lab.stepTwo':'只换模式或提问偏好中的一项。左侧保留原对照，在并排视图右侧新建旁聊，展开「用左侧首轮做对照」。核对原话、资料和顺序后填入草稿，确认助手、模型和推理强度一致再发送。',
   'lab.stepThree':'并排打开两条对照旁聊，展开「核对首轮」，查看首轮输入、提问设置和结构化问答是否相同。八位编号仅供辨认。',
   'lab.stepFour':'用同一个目标回答追问，比较哪边先给出可用结果、哪边需要你反复解释。',
+  'lab.ratingUnknown':'未能确认这条评价。可重新读取当前记录。',
+  'lab.ratingChanged':'当前记录与刚才的评价不同。可重新选择。',
   'lab.loading':'正在读取实验室设置…','lab.saving':'正在保存…','lab.readError':'无法读取实验室设置。','lab.writeError':'保存未确认，已重新读取当前设置。','lab.retry':'重新读取',
 }
 export const en:Record<keyof typeof zh,string> = {
@@ -138,5 +140,7 @@ export const en:Record<keyof typeof zh,string> = {
   'lab.stepTwo':'Change just the mode or the question preference. Keep the first trial on the left and start a new chat on the right. Open “Reuse the first prompt on the left” and check the sources before filling the draft. Match the assistant, model and reasoning effort before sending.',
   'lab.stepThree':'Open both comparison chats side by side. Expand “Check first turn” to compare inputs, settings and structured exchanges. Short IDs are for reference only.',
   'lab.stepFour':'Answer questions with the same goal in mind. Compare how soon you get a useful result and how often you have to explain again.',
+  'lab.ratingUnknown':'This rating is unconfirmed. Reload to check the saved value.',
+  'lab.ratingChanged':'The saved rating differs from your choice. You can choose again.',
   'lab.loading':'Loading settings…','lab.saving':'Saving…','lab.readError':'Could not read settings.','lab.writeError':'Save unconfirmed. Reloaded current settings.','lab.retry':'Reload',
 }
