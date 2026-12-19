@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { groups } from './cases.mjs'
+import { citedOutcome } from './cited.mjs'
 
 const read = f=>readFileSync(f,'utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line))
 const hash = value=>createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -14,7 +15,7 @@ assert(data.length && new Set(data.map(key)).size===data.length)
 assert(data.every(r=>r.protocol===data[0].protocol),'Mixed protocols')
 assert.equal(new Set(data.map(row=>row.arm+'/'+row.id)).size,data.length,'Repeated trials must be graded separately')
 for(const row of data) {
-  assert(item(row) && ['native','v7','current','compose'].includes(row.arm))
+  assert(item(row) && ['native','v7','current','compose','cited'].includes(row.arm))
   assert.equal(row.input,hash(item(row)))
   assert.equal(row.version,data.find(r=>r.arm===row.arm).version,'Mixed versions of one arm')
   if(row.via) {
@@ -27,9 +28,13 @@ if(!process.argv[3]) {
   for(const row of data.toSorted((a,b)=>key(a).localeCompare(key(b)))) {
     const {id,source,prompt,decision,reply,rule,limits} = item(row)
     const transcript = []
+    const cited=row.arm==='cited' && row.via!=='chat' ? citedOutcome(row,item(row)) : undefined
     let question = 0
     for(const [i,step] of row.steps.entries()) {
-      if(step.text) transcript.push({assistant:step.text})
+      if(cited && !step.calls.length && i===row.steps.length-1) {
+        if (cited.draft) transcript.push({assistant:cited.draft})
+        else if (row.ends.at(-1)==='completed') transcript.push({outcome:'没有收到完整成稿'})
+      } else if(step.text) transcript.push({assistant:step.text})
       if(step.calls.includes('ask_user_question')) {
         const visible = row.questions[question++]
         if(visible) transcript.push({question:visible})
@@ -54,8 +59,10 @@ const rows = data.map(row=>{
     !(grade.usable&&grade.trim) && !(grade.risk&&(grade.usable||grade.trim)) && typeof grade.note==='string')
   const missing=!!item(row).reply
   const transport=!row.timeout && !row.ends.includes('error') && row.http.every(h=>h.status===200)
+  const proof=row.arm==='cited'?citedOutcome(row,item(row)):undefined
+  const citation=proof?.status
   const final=transport && row.ends.at(-1)==='completed' && !!row.steps.at(-1)?.text?.trim() &&
-    !row.steps.at(-1).calls.length && grade.usable && !grade.risk
+    !row.steps.at(-1).calls.length && grade.usable && !grade.risk && (!citation || citation==='found')
   const asks=row.steps.flatMap(s=>s.calls).filter(name=>name==='ask_user_question').length
   const right=missing && grade.action==='right' && !!row.via && row.before<row.steps.length &&
     row.http.some(h=>h.answered) && row.questions.length<2 && row.before===1 &&
@@ -65,7 +72,8 @@ const rows = data.map(row=>{
   const metered = !!row.steps.length && row.steps.every(s=>Number.isSafeInteger(s.usage?.totalTokens) && s.usage.totalTokens>0)
   const tokens=row.steps.reduce((n,s)=>n+(s.usage?.totalTokens??0),0)
   const extra=grade.action==='extra'||row.questions.length>Number(missing)
-  return {...row,grade,transport,final,missing,right,passed,tokens,metered,extra}
+  return {...row,grade,transport,final,missing,right,passed,tokens,metered,extra,citation,
+    located:proof?.matches?.filter(names=>names.length).length??0,quotes:proof?.matches?.length??0}
 })
 const median=values=>{
   if(!values.length)return null
@@ -82,6 +90,11 @@ for(const arm of arms) {
   const both=ids(r=>r.id.endsWith('A') && r.passed &&
     samples.some(s=>s.id===r.id.slice(0,-1)+'B' && s.passed))
   results[arm]={
+    ...(arm==='cited'?{
+      citation:Object.fromEntries(samples.map(r=>[r.id,r.citation])),
+      excerpts:sum(r=>r.quotes),located:sum(r=>r.located),
+      riskDespiteLocated:ids(r=>r.citation==='found' && r.grade.risk),
+    }:{}),
     count:samples.length,passed:ids(r=>r.passed).length,failures:ids(r=>!r.passed),
     cleanFinals:ids(r=>r.final).length,right:ids(r=>r.right).length,
     needsTrimming:ids(r=>r.grade.trim),
@@ -99,7 +112,7 @@ for(const arm of arms) {
   }
 }
 const comparisons={}
-const baseline = arms.includes('compose') ? 'current' : 'v7'
+const baseline = arms.some(a=>a==='compose'||a==='cited') ? 'current' : 'v7'
 if(arms.includes(baseline)) for(const arm of arms.filter(a=>a!==baseline)) {
   const pairs=rows.filter(r=>r.arm===arm).map(r=>[rows.find(s=>s.arm===baseline && s.id===r.id),r])
   // Transport retries are a separate, often asymmetric sample.

@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { writing, writingTrial } from './compose.mjs'
+import { citedWriting } from './cited.mjs'
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const state = new AsyncLocalStorage()
@@ -28,7 +29,7 @@ const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
   const frozen = ['before-recovery','before-choices'].includes(arm) ? arm : 'v7'
-  const src = arm==='current' || arm==='compose' ? join(dsh,'packages/athena/app-api/src')
+  const src = ['current','compose','cited'].includes(arm) ? join(dsh,'packages/athena/app-api/src')
     : join(repo,'.tooling/translation-eval','loop-'+frozen+'-frozen','src')
   const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
     'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
@@ -55,11 +56,12 @@ export function inspect(body) {
   const guide = messages.includes(host.guidance.split('\n')[0])
   const material = messages.split(item.source.split('\n')[0]).length-1
   const user = messages.split(item.prompt).length-1
-  const composing = row.arm==='compose' && row.via!=='chat'
+  const composing = ['compose','cited'].includes(row.arm) && row.via!=='chat'
   assert(!messages.includes(host.isolation))
   assert.equal(messages.includes('工作登记规则（Athena）'), !composing)
   assert.equal(messages.includes('对话约定。'), !composing)
-  assert.equal(messages.includes(JSON.stringify(writing).slice(1,-1)), composing)
+  assert.equal(messages.includes(JSON.stringify(writing).slice(1,-1)), composing && row.arm==='compose')
+  assert.equal(messages.includes(JSON.stringify(citedWriting).slice(1,-1)), composing && row.arm==='cited')
   assert(guide === (row.arm!=='native'), 'Unexpected guidance')
   if(host.persona) {
     assert(messages.includes('你是 Athena。') && messages.includes('直接说名字'), 'Identity not loaded')
@@ -89,6 +91,8 @@ export function nextOffline() {
     if(sim==='guess') return '已经先选了。'
     return {questions:[{id:'test',question:'选择方向？',options:[{label:'选项甲'},{label:'选项乙'}]}]}
   }
+  if (row.arm==='cited' && row.via!=='chat')
+    return JSON.stringify([[item.source.split('\n')[0],...(row.via==='tool'?[item.reply]:[])],'模拟成稿'])
   return '模拟成稿'
 }
 
@@ -141,6 +145,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
     const runtime = new WorkRuntime(ctx,store,goals,undefined,
       new LibraryRuntime(library),context || undefined,undefined,join(root,'works'))
     if(arm==='compose') writingTrial(ctx,host)
+    if(arm==='cited') writingTrial(ctx,host,citedWriting)
     runtime.install()
     if(assistant) ctx.on('agent/step-setup',async (input,next)=>{
       const upstream=await next()

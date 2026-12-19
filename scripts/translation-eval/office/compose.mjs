@@ -11,7 +11,7 @@ export const writing = [
   '按用户指定的格式、长度和语气从正文第一字写到最后一字。除非用户要求，省略引言、解释、备选版本、排版标记和后续建议。写完停笔。',
 ].join('\n')
 
-export function writingTrial(ctx, host) {
+export function writingTrial(ctx, host, instructions=writing) {
   let requestId
   ctx.on('agent/pre-step', async (input, next) => {
     const decision = await next()
@@ -32,7 +32,7 @@ export function writingTrial(ctx, host) {
       return !s.sections.some(section=>section.name==='工作规则')
     })
     const note = createUserMessage({source:{...method.source,skillHashes:[]},
-      content:[{type:'text',text:host.identityGuidance()+'\n\n'+writing}]})
+      content:[{type:'text',text:host.identityGuidance()+'\n\n'+instructions}]})
     return {...decision,messages:[note,...messages]}
   })
 }
