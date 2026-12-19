@@ -53,16 +53,23 @@ export function completeSubmission(session:string | null, row:ConversationMessag
   return group.map(draftOf)
 }
 
-export async function fetchSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
-  row:ConversationMessage) {
+/** An empty page is evidence of no links. A missing page is not. */
+export async function submissionLinks(library:Partial<Pick<LibraryStore,'messageResourcesBatch'>>, session:string,
+  row:Pick<ConversationMessage,'id'|'requestId'>) {
   const seq = sequence(row.id)
-  if (!seq || !row.requestId || !session) return
+  if (!seq || !row.requestId || !session || !library.messageResourcesBatch) return
   try {
     const page = await library.messageResourcesBatch({
       sessionId:brandString<SessionId>(session),messageSeqs:[seq],lastRequestId:row.requestId,
     })
-    return completeSubmission(session,row,page?.[row.id] ?? [])
+    return page?.[row.id]
   } catch { /* Keep the draft unchanged if the Host is unavailable. */ }
+}
+
+export async function fetchSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
+  row:ConversationMessage) {
+  const links=await submissionLinks(library,session,row)
+  return links && completeSubmission(session,row,links)
 }
 
 /** Refresh after an explicit click. Never write a stale set from an earlier render. */

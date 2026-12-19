@@ -1,4 +1,5 @@
 import { lazyComparisonMetrics } from './conversation/metrics.ts'
+import { activeQuestionOf } from './conversation/active-question.ts'
 import { submittedSourceOf } from './conversation/submitted-source.ts'
 import { turnWorkOf } from './turn-work.ts'
 import { brandString } from '@athena/platform/brand'
@@ -25,7 +26,7 @@ const INITIAL_STATE: ConversationState = {
   sessionId: null,
   messages: [],
   comparisonMetrics: undefined,
-  submittedSource: undefined,
+  activeQuestion: undefined, submittedSource: undefined,
   activity: null,
   running: false,
   sending: false,
@@ -184,7 +185,7 @@ export class SharedConversation implements ConversationStore {
     this.binding = binding
     const sessionId = String(binding.sessionId)
     if (this.state.sessionId !== sessionId) this.patch({ sessionId, ...(side == null ? { mainSessionId: sessionId } : {}),
-      messages: [], submittedSource: undefined, comparisonMetrics: undefined, activity: null, running: false,
+      messages: [], activeQuestion: undefined, submittedSource: undefined, comparisonMetrics: undefined, activity: null, running: false,
       activeTurnSeq: undefined, turnWork: new Map(), modelSelection: null })
     this.attach(binding)
   }
@@ -479,6 +480,7 @@ export class SharedConversation implements ConversationStore {
         phase: 'subscribed',
         error: this.state.error === 'prompt' ? 'prompt' : null,
         ...(sameEvents ? {} : { messages: messagesOf(durable),
+          activeQuestion: activeQuestionOf(String(binding.sessionId), durable),
           submittedSource: submittedSourceOf(String(binding.sessionId), durable),
           comparisonMetrics: this.state.sideChatId ? lazyComparisonMetrics(durable) : undefined,
           messageTimes: new Map(durable.filter(row => row.event.type === 'user/message'

@@ -1,7 +1,9 @@
-import { createContext, useContext, useId, useRef, useSyncExternalStore } from 'react'
+import { createContext, useContext, useId, useMemo, useRef, useSyncExternalStore } from 'react'
 import { canDraft, type QuestionDecision } from '../../contracts/clarification.ts'
 import type { AthenaKey } from '../locales.ts'
 import { answerLimit, answerTooLong, QuestionQueue, type PendingQuestion } from '../state/questions.ts'
+import { reviewQuestion } from '../state/conversation/active-question.ts'
+import { QuestionReview, type ReviewInputs } from './question-review.tsx'
 import css from './question-panel.module.css'
 
 export const QuestionsContext=createContext(new QuestionQueue())
@@ -10,7 +12,10 @@ export function usePendingQuestion(session:string|null|undefined){
   return useSyncExternalStore(queue.subscribe,queue.snapshot,queue.snapshot).find(q=>q.session===session)
 }
 
-type QuestionPanelProps = {item:PendingQuestion;t:(key:AthenaKey)=>string;stop:()=>Promise<boolean>}
+type QuestionPanelProps = {
+  item:PendingQuestion; t:(key:AthenaKey)=>string; stop:()=>Promise<boolean>
+  state?:ReviewInputs['state']; library?:ReviewInputs['library']
+}
 
 export function QuestionRecap({decision,t,compact=false}:{
   decision:QuestionDecision; t:QuestionPanelProps['t']; compact?:boolean
@@ -27,13 +32,14 @@ export function QuestionPanel(props:QuestionPanelProps){
   return <QuestionForm key={props.item.token} {...props}/>
 }
 
-function QuestionForm({item,t,stop}:QuestionPanelProps){
+function QuestionForm({item,t,stop,state,library}:QuestionPanelProps){
   const id=useId()
   const composing=useRef(false)
   const hasChoices=item.options.length>0
   const {draft}=item
   const {picked,custom,status}=useSyncExternalStore(draft.subscribe,draft.snapshot,draft.snapshot)
   const stopping=status==='stopping'||status==='closed'
+  const context=useMemo(()=>!stopping && state ? reviewQuestion(state,item) : undefined,[stopping,state,item])
   const choice=typeof picked==='number' ? item.options[picked] : undefined
   const typed=!hasChoices || picked==='custom' ? custom.trim() : ''
   const overflow=answerTooLong(typed)
@@ -58,7 +64,14 @@ function QuestionForm({item,t,stop}:QuestionPanelProps){
     if(valid)item.submit(choice ? {choice:choice.label} : {custom:typed})
   }}>
     <div className={css.body}>
-      <header><strong id={id}>{item.title}</strong>{hasChoices && <small>{t('question.choice')}</small>}</header>
+      <header>
+        <strong id={id}>{item.title}</strong>
+        {(hasChoices || context) && <div className={css.tools}>
+          {hasChoices && <small>{t('question.choice')}</small>}
+          {state && context && <QuestionReview key={context.key} t={t} state={state}
+            library={library} context={context} title={item.title}/>}
+        </div>}
+      </header>
       {item.detail && <p>{item.detail}</p>}
       {hasChoices ? <div role="radiogroup" aria-labelledby={id}>
         {item.options.map((option,i)=><label key={i} className={css.row} data-selected={picked===i}>

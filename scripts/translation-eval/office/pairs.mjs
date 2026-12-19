@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { loadHost, hash } from './loop.mjs'
 import { offline } from './offline.mjs'
+import { waitingReview } from './waiting.mjs'
 
 const client = join(dsh,'apps/athena-client/src/client/state/conversation')
 const { messagesOf } = await import(join(client,'messages.ts'))
@@ -101,8 +102,19 @@ try {
     return {...upstream,...bound}
   })
   ctx.tools.guard(exec=>exec.agent && runtime.guardIntent(exec.agent.session.id,exec.name,exec.arguments))
+  const waiting=[]
   ctx.on('user-questions/request',request=>{
     const {config}=current
+    const input=waitingReview(request)
+    assert.equal(input.prompt.text,config.prompt??prompt)
+    assert.equal(input.answers.length,0)
+    const session=request.agent.session.id
+    const links=library.messageLinksForSequences(session,[Number(input.prompt.id)],input.prompt.requestId)
+    const [selected]=links[input.prompt.id]
+    assert.equal(selected.versionNumber,1)
+    assert.equal(selected.excerpt,excerpt)
+    assert.equal(selected.submittedRequestId,input.prompt.requestId)
+    waiting.push(current.id)
     const id=request.questions[0].id
     return {answers:[{id,...(config.typed?{selected:[],custom:answer}:{selected:[config.answer??answer]})}]}
   })
@@ -191,7 +203,8 @@ try {
   for(const r of receipts.filter(r=>['typed','description','selection','unasked','partial','chat','fromChat','both','fromBoth'].includes(r.id)))
     assert.equal(r.first,control.first,r.id)
   assert.equal(lab.preferences.read().votes.length,0)
-  console.log(JSON.stringify({sessions:receipts.length,requests:receipts.reduce((n,r)=>n+r.requests,0),
+  assert.deepEqual(waiting,Object.keys(scenarios).filter(id=>!scenarios[id].unasked && !scenarios[id].chat))
+  console.log(JSON.stringify({sessions:receipts.length,verifiedWhileWaiting:waiting.length,requests:receipts.reduce((n,r)=>n+r.requests,0),
     sameDailyPreferences:true,distinctSmartStyles:new Set(styles).size,
     sourceCopiesPerInitial:1,compared:pairs.length,copies,pairs},null,2))
 }finally{

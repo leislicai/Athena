@@ -44,7 +44,7 @@ export interface ComposerProps {
   /** Original versions and passages verified against this chat's last submitted message. */
   readonly previousResources?: readonly LibraryDraftResource[]
   readonly resources?: readonly AthenaResourceRef[]
-  readonly library?: Pick<LibraryStore,'catalog'|'importChatFile'>
+  readonly library?: Pick<LibraryStore,'catalog'|'importChatFile'> & Partial<Pick<LibraryStore,'messageResourcesBatch'>>
   readonly onAttach?: (resource:LibraryDraftResource) => void
   readonly onAddResources?: () => void
   readonly onRemoveResource?: (fileId: string) => void
@@ -110,7 +110,8 @@ type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
   const question=usePendingQuestion(props.questionOwner === false ? null : props.state.sessionId)
-  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>props.conversation.stop(question.session)} />
+  if(question)return <QuestionPanel key={question.token} item={question} t={props.t}
+    state={props.state} library={props.library} stop={()=>props.conversation.stop(question.session)} />
   return <MessageComposer {...props}/>
 }
 

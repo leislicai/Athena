@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { dsh } from '../loop-v7/connection.mjs'
 import { loadHost, inspect, run } from './loop.mjs'
 import { offline } from './offline.mjs'
+import { waitingReview } from './waiting.mjs'
 import TokenMeter from '../../../vendor/deepseek-harness/packages/llm/token-meter/lib/index.js'
 
 const { compactSurfaceRegion } = await import(join(dsh,'packages/compaction/compaction-basic/src/region.ts'))
@@ -21,6 +22,7 @@ const second = {id:'date',question:'日期？',options:[{label:date},{label:'日
 
 async function history(arm, host, compact) {
   const counts = []
+  const seenAnswers = []
   let answered = 0
   let compressed = false
   const replay = {
@@ -42,6 +44,10 @@ async function history(arm, host, compact) {
     },
     answer(request) {
       assert.equal(request.questions.length,1)
+      const {prompt,answers}=waitingReview(request)
+      assert.equal(prompt.text,item.prompt)
+      assert.deepEqual(answers.map(m=>m.decision.answer),answered ? [item.reply] : [])
+      seenAnswers.push(answers.length)
       const question = request.questions[0]
       assert.equal(question.id, answered===0 ? first.id : second.id)
       return {answers:[answered++===0 ? {id:first.id,selected:[],custom:item.reply} : {id:second.id,selected:[date]}]}
@@ -81,7 +87,8 @@ async function history(arm, host, compact) {
         dateAnswer:i>=2?1:0, revision:i===3?1:0,summary:inSummary?1:0,
       }, arm+' step '+i)
     }
-    return {arm,version:host.version,compact,counts,initial:result.http[0].request}
+    assert.deepEqual(seenAnswers,[0,1])
+    return {arm,version:host.version,compact,counts,seenAnswers,initial:result.http[0].request}
   } finally { wire.close() }
 }
 

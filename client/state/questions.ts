@@ -51,6 +51,7 @@ export type PendingQuestion = {
   token:number
   draft:AnswerDraft
   id?:string
+  callId?:string
   session:string
   title:string
   detail?:string

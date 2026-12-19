@@ -29,7 +29,7 @@ export function SourceReview({ t, source, back, selection }: {
   t: (key:AthenaKey) => string
   source: ReplySource
   back: () => void
-  selection: string
+  selection?: string
 }) {
   const input = useRef<HTMLInputElement>(null)
   const exit = useRef<HTMLButtonElement>(null)
@@ -82,8 +82,8 @@ export function SourceReview({ t, source, back, selection }: {
           }
         }} />
       <div className={css.matchTools}>
-        <button type="button" onClick={()=>{ find(selection); input.current?.focus() }}
-          disabled={!selection}>{t('reply.findSelection')}</button>
+        {selection!==undefined && <button type="button" onClick={()=>{ find(selection); input.current?.focus() }}
+          disabled={!selection}>{t('reply.findSelection')}</button>}
         <span role="status">{passages && t('reply.sharedWords')+' '}{query ? (count ? index + 1 : 0) + ' / ' + count : ''}</span>
         {([-1,1] as const).map(direction=>{
           const label=t(direction < 0 ? 'reply.findPrevious' : 'reply.findNext')

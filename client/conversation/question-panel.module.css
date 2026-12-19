@@ -51,3 +51,17 @@
 .recap div {margin-top:5px; white-space:pre-wrap}
 .recap small {margin-right:10px; color:var(--athena-muted)}
 .note {display:block; font-size:12px; line-height:1.5; margin-top:6px; color:var(--athena-text-secondary); overflow-wrap:anywhere}
+.body header:has(.look) { flex-wrap:wrap; gap:3px 12px; }
+.tools { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+.panel button.look {
+  padding: 3px 2px;
+  font-size: 13px;
+  min-height: 0;
+  background: transparent;
+  color: var(--athena-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  border-radius: 4px;
+}
+.panel button.look:hover { color: var(--athena-text); }
+.panel button.look:focus-visible { outline: 2px solid var(--athena-marker); }

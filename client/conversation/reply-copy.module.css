@@ -147,3 +147,24 @@
     .actions { margin-top: 4px; }
   }
 }
+
+/* The same submitted-source reader can also be opened before answering. */
+.dialog.questionReview { width: min(620px, calc(100vw - 28px)); }
+.questionReview header { align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--athena-border); }
+.questionReview .backToQuestion { padding: 6px 9px; background: var(--athena-hover); font-size: 13px; }
+.reviewScroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 18px 18px; }
+.questionContext :is(h3, p) { margin: 0 0 5px; white-space: pre-wrap; }
+.questionContext h3:not(:first-child) { margin-top: 16px; }
+.questionContext .file p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.questionContext .answered { border-inline-start: 2px solid var(--athena-marker); margin-top: 9px; padding-inline-start: 12px; }
+.answered small { margin-inline-end: 10px; }
+.questionReview .sourceBody { max-height: clamp(126px, 44dvh, 430px); }
+@container (max-width: 410px) {
+  .questionReview header { padding: 8px 12px; }
+  .questionReview h2 { font-size: 15px; }
+  .questionReview .backToQuestion { font-size: 12px; padding: 6px; }
+  .reviewScroll { padding: 9px 12px 14px; }
+}
+@media (max-height: 540px) {
+  .questionReview .sourceBody { max-height: 30dvh; }
+}

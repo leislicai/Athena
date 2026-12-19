@@ -1,4 +1,5 @@
 import type { ComparisonMetrics } from './metrics.ts'
+import type { activeQuestionOf } from './active-question.ts'
 import type { submittedSourceOf } from './submitted-source.ts'
 import type { QuestionDecision } from '../../../contracts/clarification.ts'
 import { type TurnWork } from '../turn-work.ts'
@@ -108,6 +109,7 @@ export interface ConversationState {
   readonly sideChatId?: string | null
   readonly messages: readonly ConversationMessage[]
   readonly comparisonMetrics?: ((seq: number) => ComparisonMetrics | undefined) | undefined
+  readonly activeQuestion?: ReturnType<typeof activeQuestionOf>
   readonly submittedSource?: ReturnType<typeof submittedSourceOf> | undefined
   readonly messageTimes?: ReadonlyMap<string, number>
   readonly activity: ConversationActivity | null

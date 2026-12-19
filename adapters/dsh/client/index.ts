@@ -278,6 +278,7 @@ export async function apply(ctx: Context): Promise<void> {
         }
         const remove=questions.add({session,title:q.question,options:q.options??[],
           ...(validated?{id:validated.id}:{}),
+          ...(request.wait?.callId?{callId:request.wait.callId}:{}),
           ...(q.detail?{detail:q.detail}:{}),
           submit:value=>{
             if(settled || request.signal?.aborted)return

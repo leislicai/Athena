@@ -1,11 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { isPassage } from '../../contracts/resource-reference.ts'
+import { References } from './submitted-references.tsx'
 import type { AthenaKey } from '../locales.ts'
 import type { LibraryStore } from '../state/library.ts'
 import type { ConversationMessage, ConversationState } from '../state/shared-conversation.ts'
-import { submittedLink } from '../state/conversation/submitted-source.ts'
-import { useMessageResources } from './use-message-resources.ts'
+import type { useMessageResources } from './use-message-resources.ts'
 import { SourceReview, type ReplySource } from './reply-source.tsx'
 import css from './reply-copy.module.css'
 
@@ -15,52 +14,6 @@ type Inputs = {
   state: Pick<ConversationState, 'sessionId' | 'messages' | 'submittedSource'>
   library: Pick<LibraryStore, 'messageResourcesBatch'>
   messageResources?: ReturnType<typeof useMessageResources>
-}
-
-type ReferenceProps = Inputs & {
-  show: (item:Omit<ReplySource,'initial'>, trigger:HTMLButtonElement) => void
-  prior?: ConversationMessage | undefined
-  historical?: boolean
-}
-
-/** Recheck the exact human submission, including when editing an older reply. */
-function References({ t, library, message, state, show, prior, historical }: ReferenceProps) {
-  const [expanded, setExpanded] = useState(false)
-  const group = useId()
-  const messages = useMemo(() => [message], [message])
-  const source = { sessionId: state.sessionId, messages }
-  const links = useMessageResources(library, source)
-  const session = state.sessionId
-  if (!session) return null
-  const submitted = links[message.id]
-  if (prior && submitted?.length === 0)
-    return <References t={t} library={library} state={state} message={prior} show={show} historical />
-  const valid = submitted?.filter(link=>submittedLink(session,message,link))
-  if (!valid?.length) return null
-  const label = t(historical ? 'reply.readPrevious' : 'reply.readSource')
-  const files = valid.map(link => (
-    <div key={JSON.stringify([link.fileId,link.versionId])} className={css.file}>
-      <strong>{link.fileName}</strong> <small>v{link.versionNumber} · {t(isPassage(link) ? 'composer.excerpt' : 'composer.whole')}</small>
-      {!historical && link.excerpt && <p>{link.excerpt}</p>}
-      <button type="button" aria-label={label+' · '+link.fileName} onClick={event=>show({
-        fileName: link.fileName, versionNumber: link.versionNumber, passage: isPassage(link),
-        text: link.excerpt ?? state.submittedSource?.(message, link), historical: !!historical,
-      },event.currentTarget)}>{label} ›</button>
-    </div>
-  ))
-  if (!historical) return <>{files}</>
-  return <div className={css.previous}>
-    <button type="button" aria-expanded={expanded} aria-controls={group} onClick={()=>setExpanded(!expanded)}>
-      {t('reply.previousContext')}<span aria-hidden>{expanded ? '⌃' : '⌄'}</span>
-    </button>
-    <div id={group} hidden={!expanded}>
-      {expanded && <>
-        <small>{t('reply.previousOnly')}</small>
-        <p>{message.text}</p>
-        {files}
-      </>}
-    </div>
-  </div>
 }
 
 /** Visible links are only a hint. Never take text or attachments directly from them. */
