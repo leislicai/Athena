@@ -30,7 +30,7 @@ it('does not lend the active text, late receipts or stop control to another topi
 it('returns to the selected topic after remount and preserves drafts without writing their text to storage', () => {
   let draft = ''
   const conversation = { getSnapshot: () => ({ draft }), setDraft: (value: string) => { draft = value } } as unknown as SharedConversation
-  const library = { getSnapshot: () => ({ draftResources: [] }), setDraftResources: vi.fn() } as unknown as LibraryStore
+  const library = { getSnapshot: () => ({ draftResources: [] }), switchDraft: vi.fn() } as unknown as LibraryStore
   const hook = () => useTopics(state, conversation, library)
   const result = renderHook(hook)
   act(() => { result.result.current.choose('one'); result.result.current.attach('one', 'a') })

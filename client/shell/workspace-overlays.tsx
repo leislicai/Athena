@@ -1,6 +1,5 @@
 import { TaskDrawer } from '../task-drawer/drawer.tsx'
 import { ResourceReader } from '../conversation/resource-reader.tsx'
-import { type LibraryDraftResource } from '../state/library.ts'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
 import type { useWorkspaceActions } from './use-workspace-actions.tsx'
@@ -119,9 +118,7 @@ export function renderWorkspaceOverlays({
           const versionId = libraryState.readVersionId
           if (fileId === undefined || versionId === null) return
           const inOther = readingAlongside.current && parallel && split
-          const stage = inOther ? (item: LibraryDraftResource) => {
-            other.setFiles([...other.files.filter(file => file.ref.fileId !== fileId), item])
-          } : undefined
+          const stage = inOther ? other.quoteTarget(fileId) : undefined
           const quote = libraryState.readExtractionId !== null && citation !== undefined && citation.blockIds.length > 0
             ? library.quoteDocumentIntoDraft(
               fileId, versionId, libraryState.readExtractionId, excerpt, citation.blockIds, citation.location, stage,

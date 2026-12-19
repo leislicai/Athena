@@ -64,6 +64,30 @@ it('uses the current restored version, permits preview-only access, and cancels 
   expect(onRegisterSources).not.toHaveBeenCalled()
 })
 
+it('does not apply a completed registration to a picker that has already closed', async () => {
+  const source = { rootId: 'root', relativePath: 'one.md', name: 'one.md' }
+  const ready = Promise.withResolvers<[]>()
+  const onRegisterSources = vi.fn(() => ready.promise)
+  const onConfirm = vi.fn()
+  const noop = () => undefined
+  const view = render(<ResourcePicker open libraryLabel="资料库" title="添加资料" closeLabel="取消选择" confirmLabel="完成选择"
+    searchLabel="搜索文件名" emptyLabel="没有找到资料。" sourceErrorLabel="无法添加所选资料" versionLabel="版本"
+    locationLabel="位置" originLabel="来源" previewLabel="查看" removeLabel="移除" selectedLabel="份已选" loadMoreLabel="更多"
+    scopes={[{ id: 'folders', label: '文件夹' }]} scope="folders"
+    roots={[{ rootId: 'root', name: '资料', displayPath: '/fixtures' }]} selectedRootId="root" relativePath=""
+    directories={[]} sourceFiles={[source]} relations={[]} searchEnabled hasMore={false} loading={false} query=""
+    files={[]} selection={[]} onScopeChange={noop} onRootChange={noop} onRelationChange={noop}
+    onOpenDirectory={noop} onParentDirectory={noop} onQueryChange={noop} onToggle={noop} onVersionChange={noop}
+    onRequestVersions={noop} onPreview={noop} onClose={noop} onRegisterSources={onRegisterSources}
+    onConfirm={onConfirm} onLoadMore={noop} />)
+  fireEvent.click(view.getByRole('checkbox', { name: source.name }))
+  fireEvent.click(view.getByRole('button', { name: '完成选择' }))
+  expect(onRegisterSources).toHaveBeenCalledExactlyOnceWith([source])
+  view.unmount()
+  await act(async () => { ready.resolve([]) })
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
 it('keeps selection independent of version options and preserves an earlier draft version while browsing', async () => {
   const noop = vi.fn()
   const open = vi.fn()

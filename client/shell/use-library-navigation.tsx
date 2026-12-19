@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type LibraryViewMode } from '../library/page.tsx'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
@@ -127,32 +127,47 @@ export function useLibraryNavigation({
     if (event !== null) void library.onExtractionReady(event.fileId, event.versionId, event.extractionId, event.extractionState)
   }, [library, workState.extractionRevision])
 
+  const starting = useRef(0)
   const startTaskDraft = useCallback((taskId: string, draft: string) => {
+    if (conversation.getSnapshot().sending) return
+    const request = ++starting.current
+    const origin = library.draftSignal
     void work.readDetail(taskId).then(async (detail) => {
-      if (detail === undefined) return
-      chooseTopic(sideIdFor(taskId))
-      if (!await conversation.whenReady()) return
-      await work.selectDiscussionTask(taskId)
+      if (!detail || origin.aborted || request !== starting.current || conversation.getSnapshot().sending) return
+      if (!chooseTopic(sideIdFor(taskId))) return
+      const target = library.draftSignal
+      const current = () => !target.aborted && request === starting.current && !conversation.getSnapshot().sending
+      if (!await conversation.whenReady() || !current()) return
+      if (!await work.selectDiscussionTask(taskId) || !current()) return
       work.closeDrawer()
-      conversation.setDraft(`${t('conversation.work.startNamed').replace('{title}', detail.title)}\n\n${draft}`)
+      if (!conversation.getSnapshot().draft) {
+        conversation.setDraft(`${t('conversation.work.startNamed').replace('{title}', detail.title)}\n\n${draft}`)
+      }
       setView('conversation')
     })
-  }, [chooseTopic, conversation, t, work, sideIdFor])
+  }, [chooseTopic, conversation, t, work, sideIdFor, library, setView])
 
   const startNewWorkFromArtifact = useCallback((fileId: string, versionId: string) => {
+    if (conversation.getSnapshot().sending) return
+    const request = ++starting.current
+    const origin = library.draftSignal
     void (async () => {
       const cleared = await work.clearDiscussion()
-      if (!cleared) return
-      chooseTopic('side:' + crypto.randomUUID())
-      const source = await library.stageVersionForNewWork(fileId, versionId)
-      if (source === null) return
+      if (!cleared || origin.aborted || request !== starting.current || conversation.getSnapshot().sending) return
+      if (!chooseTopic('side:' + crypto.randomUUID())) return
+      const target = library.draftSignal
+      const current = () => !target.aborted && request === starting.current && !conversation.getSnapshot().sending
+      const source = await library.stageVersionForNewWork(fileId, versionId, current)
+      if (source === null || !current()) return
       work.closeDrawer()
-      conversation.setDraft(`${t('work.artifacts.newWorkPrompt')}\n\n${source.fileName} · ${t('library.version')} ${source.versionNumber}`)
+      if (!conversation.getSnapshot().draft) {
+        conversation.setDraft(`${t('work.artifacts.newWorkPrompt')}\n\n${source.fileName} · ${t('library.version')} ${source.versionNumber}`)
+      }
       setView('conversation')
       setFocusTick(tick => tick + 1)
       panel.setMode('workspace')
     })()
-  }, [chooseTopic, conversation, library, panel, t, work])
+  }, [chooseTopic, conversation, library, panel, t, work, setView, setFocusTick])
   return {
     startNewWorkFromArtifact, showActivity, showWorkList, workEntry, returnToWork, returnToActivity, showLinkedGoal, startTaskDraft, changeLibraryMode,
     selectLibraryRelation, activateLibraryMode, loadLibraryLinks, showMemory, showGoals, showLibrary

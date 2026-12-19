@@ -414,6 +414,21 @@ describe('Athena M2B work state', () => {
 })
 
 describe('cross-entry updates', () => {
+  for (const previous of ['select', 'clear'] as const) {
+    it('does not report an obsolete ' + previous + ' as ready for a new draft', async () => {
+      const gate = Promise.withResolvers<void>()
+      const store = new WorkStore({ ...remoteFace(), taskSelect: async ({ taskId }) => {
+        if (taskId !== 'next') await gate.promise
+        return ok({ focus: taskId ? { selectedTaskId: taskId } : {} })
+      } })
+      const stale = previous === 'select' ? store.selectDiscussionTask('old') : store.clearDiscussion()
+      expect(await store.selectDiscussionTask('next')).toBe(true)
+      gate.resolve()
+      expect(await stale).toBe(false)
+      expect(store.getSnapshot()).toMatchObject({ focus: { selectedTaskId: 'next' }, error: null, busy: false })
+    })
+  }
+
   const detail = (id: string) => ({ ...task(id), objective: id, requirements: [], plans: [], executions: [], results: [], bindings: [] })
   it('ignores a late detail refresh after switching and after closing a drawer', async () => {
     const late = Promise.withResolvers<void>()
