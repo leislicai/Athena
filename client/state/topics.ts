@@ -3,9 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationState, SharedConversation } from './shared-conversation.ts'
 import type { LibraryStore, LibraryState } from './library.ts'
+import type { AssistantChoice } from './assistants.ts'
 
 type Topic = { id: string; requests: string[] }
-export type Draft = { text: string; files: LibraryState['draftResources'] }
+export type Draft = {
+  text: string
+  files: LibraryState['draftResources']
+  /** Only set while an unsent companion has no Host session. Never persisted. */
+  local?: { number: number; assistant: AssistantChoice | null }
+}
 
 function readTopics(key: string): Topic[] {
   try {
@@ -79,6 +85,8 @@ export function useTopics(state: ConversationState, conversation: SharedConversa
     active.current = id
     drafts.current.set(previous, { text: conversation.getSnapshot().draft, files: library.getSnapshot().draftResources })
     const saved = drafts.current.get(id)
+    // Full chat owns the session from now on. Its ordinary draft remains shared.
+    if (saved?.local) drafts.current.set(id, { text:saved.text, files:saved.files })
     library.switchDraft(saved?.files ?? [])
     conversation.setDraft(saved?.text ?? '')
     select(id)

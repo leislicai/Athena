@@ -117,9 +117,9 @@ export function useWorkspaceNavigation({
   const [focusTick, setFocusTick] = useState(0)
   const { selected: topic, choose: switchTopic, attach, titles, projected, positions, requests, drafts } = useTopics(state, conversation, library)
   const chooseTopic = useCallback((next: Parameters<typeof switchTopic>[0]) => {
-    if (next !== topic && !state.sending) assistants.setRequestChoice(null)
+    if (next !== topic && !state.sending) assistants.setRequestChoice(drafts.get(next)?.local?.assistant ?? null)
     return switchTopic(next)
-  }, [topic, state.sending, assistants, switchTopic])
+  }, [topic, state.sending, assistants, switchTopic, drafts])
   const other = useAlongside(alongside, drafts)
   const sides = workState.sideChats ?? []
   const sideIdFor = useCallback((taskId: string): string | null => {
