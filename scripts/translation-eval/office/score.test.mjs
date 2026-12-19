@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { groups } from './cases.mjs'
 import { readCited, citedOutcome, stressCases } from './cited.mjs'
 
-function fixture(t) {
+function fixture(t,script='score.mjs') {
   const dir=mkdtempSync(join(tmpdir(),'athena-office-review-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   return (data,review)=>{
@@ -18,7 +18,7 @@ function fixture(t) {
       writeFileSync(path,rows.map(row=>JSON.stringify(row)).join('\n'))
       return path
     })
-    return spawnSync(process.execPath,[join(import.meta.dirname,'score.mjs'),...files],{encoding:'utf8'})
+    return spawnSync(process.execPath,[join(import.meta.dirname,script),...files],{encoding:'utf8'})
   }
 }
 
@@ -148,4 +148,36 @@ test('masks the evidence during review and independently checks both quotation f
   assert.equal(result.passed,1)
   assert.deepEqual(result.risks,['02D'])
   assert.deepEqual(result.failures,['01D','02C','02D'])
+})
+
+test('first actions mask the style, credit a displayed question and keep all controls mandatory', t=>{
+  const score=fixture(t,'style-score.mjs')
+  const study=[...'ABCDEFG'].flatMap(id=>['fewer','more'].map(style=>{
+    const asked=id==='G' || (style==='more' && id<'C')
+    return {id,arm:'current',version:'build',protocol:'1',input:id,style,
+      http:[{...posted,request:id+style,sameExceptStyle:id}],
+      steps:asked?[ask]:[text],questions:asked?[question]:[],ends:[asked?'aborted':'completed']}
+  }))
+  const masked=score(study)
+  assert.equal(masked.status,0)
+  assert(!/more|fewer|Tokens|build|protocol/.test(masked.stdout))
+  const rows=masked.stdout.trim().split('\n').map(line=>JSON.parse(line))
+  const review=rows.map(r=>({key:r.key,note:'checked',action:r.via==='tool'?'ask':'direct'}))
+  const result=JSON.parse(score(study,review).stdout)
+  assert.equal(result.difference,2)
+  assert.equal(result.controls,3)
+  assert.equal(result.gate,true)
+  assert.equal(result.unmetered,4)
+  const bad=(id,action)=>review.map((r,i)=>rows[i].id===id?{...r,action}:r)
+  assert.equal(JSON.parse(score(study,bad('E','ask')).stdout).gate,false)
+  assert.equal(JSON.parse(score(study,bad('A','off')).stdout).gate,false)
+  assert.notEqual(score(study,bad('G','direct')).status,0)
+  assert.notEqual(score(study.slice(1),review).status,0)
+  assert.notEqual(score(study,[review[0],...review.slice(0,-1)]).status,0)
+  const hidden=structuredClone(study)
+  hidden[1].questions=[]
+  assert.notEqual(score(hidden,review).status,0)
+  const mismatch=structuredClone(study)
+  mismatch[0].http[0].sameExceptStyle='changed'
+  assert.notEqual(score(mismatch,review).status,0)
 })

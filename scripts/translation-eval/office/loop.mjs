@@ -110,7 +110,9 @@ async function previousSelection(session, agent, library, original) {
   return draft.map(d=>d.ref)
 }
 
-export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay) {
+export async function run({item,arm,sim,scopeProbe=false,comparison}, host, adapter, replay) {
+  if(comparison) assert(arm==='current' && host.persona && !replay && !scopeProbe && !item.reply &&
+    ['fewer','more'].includes(comparison.style),'Only isolated, first-action comparisons')
   assert(!scopeProbe || sim, 'Source replacement is an offline simulation')
   assert(!replay || (sim==='history' && host.persona), 'History replay needs the full offline profile')
   const {WorkRuntime,WorkStore,GoalStore,openWorkDatabase,LibraryRuntime,LibraryStore} = host
@@ -131,6 +133,12 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
     store.addSideSession(SessionId(randomUUID()),'s',session)
     const lab = store.translation.lab
     lab.set(arm==='native'?'native':'smart',true)
+    if(comparison) {
+      lab.set('compare',true)
+      lab.set(comparison.style,true,'comparison')
+      row.style=comparison.style
+      row.http=comparison.http
+    }
     ctx.llm.registerAdapter([route.provider],adapter)
     const agent = await ctx.agentLoop.create(session,{...route,maxTokens})
     ctx.provide('workingDirectory',{set:async()=>{}})
@@ -184,13 +192,14 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
     })
     const send = async (text,selected) => {
       const rpcId = randomUUID()
-      lab.capture(session,rpcId,text,selected)
+      lab.capture(session,rpcId,text,selected,comparison && 'smart',comparison?.style)
       if(selected.length) library.stageSend({sessionId:session,requestId:rpcId,refs:selected,mode:'queue'})
       agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
       await agent.whenIdle()
       if(context && selected.length && row.steps.length) {
         const snapshots = context.requestSnapshots(rpcId).snapshots
-        assert(snapshots.length && snapshots.every(s=>s.files.length===1 && s.contextText.includes(item.source)))
+        if(comparison) assert.equal(snapshots.length,0)
+        else assert(snapshots.length && snapshots.every(s=>s.files.length===1 && s.contextText.includes(item.source)))
       }
       return rpcId
     }
@@ -217,7 +226,10 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
         await send(item.reply,selected)
       }
     })
-    assert(!lab.pinned(session))
+    if(comparison) {
+      assert.equal(lab.pinned(session)?.style,comparison.style)
+      assert.equal(lab.view().preference.effective,'balanced')
+    } else assert(!lab.pinned(session))
     row.ms = Math.round(performance.now()-start)
     return row
   } finally {
