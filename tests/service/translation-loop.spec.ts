@@ -178,7 +178,7 @@ it('isolates sources and leaves the decision to the loop without any auxiliary c
   await sending
   expect(adapter.requests).toHaveLength(2)
   for(const r of adapter.requests){
-    expect(JSON.stringify(r.messages)).toContain('ξ1 ξ2')
+    expect(JSON.stringify(r.messages).split('ξ1 ξ2')).toHaveLength(2)
     expect(r.tools?.map(t=>t.name)).toEqual(['ask_user_question'])
   }
   expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('β')
@@ -199,6 +199,26 @@ it('native omits added guidance and stored turns, file checks never review ordin
   await send('q','Ω')
   expect(adapter.requests).toHaveLength(2)
   expect(JSON.stringify(adapter.requests)).not.toContain('athena_submit_reply')
+})
+
+it.each(['smart','native'] as const)('keeps one copy of selected material through two answers in %s',async mode=>{
+  const {ctx,store,sideId,side,adapter,send,library,root}=await setup([
+    ask('a','fact1','甲？'),ask('b','fact2','乙？'),textResponse('完成'),
+  ])
+  const path=join(root,'source.txt')
+  const marker='visible-evidence-ξ'
+  writeFileSync(path,marker+'词'.repeat(12_000))
+  const {file,version}=await library.importFile(path)
+  const refs=[{fileId:file.fileId,versionId:version.versionId,purpose:'answer'}]
+  const lab=store.translation.lab
+  lab.set(mode,true)
+  lab.capture(sideId,'attached','问题',refs)
+  library.stageSend({sessionId:sideId,requestId:'attached',refs,mode:'queue'})
+  ctx.on('user-questions/request',async req=>({answers:[{id:req.questions[0]!.id,selected:[],custom:'补充'}]}))
+  await send('attached','问题')
+  expect(adapter.requests).toHaveLength(3)
+  expect(adapter.requests.map(r=>JSON.stringify(r.messages).split(marker).length-1)).toEqual([1,1,1])
+  expect(side.session.snapshotEvents().filter(e=>e.type==='user/message' && e.data.source.kind==='plugin:athena-library')).toHaveLength(1)
 })
 
 it('keeps explicit ratings reversible and isolates the preference snapshot',async()=>{

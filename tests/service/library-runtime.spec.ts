@@ -9,7 +9,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { snapshotJsonValue } from '../../../util/values/src/index.ts'
-import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
+import { LibraryRuntime, reuseLibraryContext } from '../../adapters/dsh/host/library/runtime.ts'
 import { readLibraryPreview } from '../../adapters/dsh/host/library-preview.ts'
 import { LibraryStore } from '../../service/library/store.ts'
 import { GoalStore } from '../../service/goal/store.ts'
@@ -289,6 +289,24 @@ describe('Athena library versions, execution manifests, and message bindings', (
       refs: [{ fileId: versionOne.file.fileId, versionId: versionOne.version.versionId, versionNumber: 1 }] })
     expect(injected?.source).not.toHaveProperty('requestId')
     expect(injected?.source).not.toHaveProperty('excerpt')
+  })
+
+  it('reuses only the last visible identical library input, never just a file id or prior event', () => {
+    const source = { kind: 'plugin:athena-library', form: 'input-snapshot', executionId: 'run',
+      refs: [{ fileId:'file', fileName:'x.md', versionId:'v', versionNumber:1, purpose:'source', excerpt:'part' }] } as const
+    const content = [{ type:'text', text:'part' }] as const
+    const file = createUserMessage({ source, content:[...content] })
+    const note = workMessage({ form:'snapshot', requestId:'continued', sections:[] },'continue')
+    const decision = { kind:'enter' as const, messages:[file,note] }
+    const projected = (...messages: UserMessage[]) => reuseLibraryContext({ deriveMessages:()=>messages }, decision)
+    const blank = { ...file, content:[] }
+    const changed = createUserMessage({ source, content:[{type:'text',text:'altered'}] })
+    const other = createUserMessage({ source:{...source,executionId:'other'}, content:[...content] })
+    const excerpt = createUserMessage({ source:{...source,refs:[{...source.refs[0],excerpt:'other'}]}, content:[...content] })
+    expect(projected()).toBe(decision)
+    for (const prior of [blank,changed,other,excerpt]) expect(projected(file,prior)).toBe(decision)
+    expect(projected(structuredClone(file),note)).toEqual({kind:'enter',messages:[note]})
+    expect(decision.messages).toEqual([file,note])
   })
 
   it('binds an accepted user request to its durable sequence once and keeps ordinary Q&A task-free', async () => {

@@ -29,7 +29,7 @@ import { conversationGuidance } from '../../../../service/assistant/communicatio
 import type { GoalStore } from '../../../../service/goal/store.ts'
 import type { AthenaWorkReport } from '../../../../contracts/types.ts'
 import type { BindingRow, ExecutionRow, TaskRow, WorkStore } from '../../../../service/work/store.ts'
-import type { LibraryRuntime } from '../library/runtime.ts'
+import { reuseLibraryContext, type LibraryRuntime } from '../library/runtime.ts'
 import type { AthenaWorkingDirectory } from '../../../../service/working-directory.ts'
 import type { ContextRuntime } from '../../../../service/work/context.ts'
 
@@ -583,9 +583,11 @@ export class WorkRuntime {
     const translated = human && !payload.signal.aborted
       ? this.translations.prepare(binding,libraryDecision,payload.modelSelection)
       : this.translations.resume(binding,libraryDecision)
-    if (isolated || this.contextRuntime === undefined) return translated
-    return this.contextRuntime.augmentContext(binding, translated,
-      { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
+    const prepared = isolated || this.contextRuntime === undefined ? translated
+      : await this.contextRuntime.augmentContext(binding, translated,
+        { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
+    // Seal comparisons and record the full effective snapshot before avoiding a duplicate append.
+    return !human && !source && payload.step > 0 ? reuseLibraryContext(payload.agent.session, prepared) : prepared
   }
 
   private async routeWorkingDirectory(agent: Agent, binding: BindingRow, task: TaskRow | undefined, signal: AbortSignal): Promise<void> {

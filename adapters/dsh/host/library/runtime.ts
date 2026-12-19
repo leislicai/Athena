@@ -1,7 +1,9 @@
 /** Joins resource sends, work bindings, and fixed text inputs at DSH lifecycle hooks. */
 
 import { createUserMessage, type MessageSourceMap, type UserMessage } from '@deepseek-ai/dsh-llm'
+import type { Session } from '@deepseek-ai/dsh-session'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { BindingRow } from '../../../../service/work/store.ts'
 import type { AthenaDocumentLocation } from '../../../../contracts/types.ts'
@@ -100,6 +102,22 @@ export class LibraryRuntime {
     messages.splice(latestHuman < 0 ? messages.length : latestHuman, 0, message)
     return { ...decision, messages }
   }
+}
+
+/**
+ * DSH appends pre-step messages to its existing model history. Reuse only an
+ * identical, still-visible attachment on a tool continuation. Always compare
+ * the latest projection, since compaction or a context replacement can hide it
+ * while the original event and its source metadata remain in the log.
+ */
+export function reuseLibraryContext(session: Pick<Session,'deriveMessages'>, decision: PreStepDecision): PreStepDecision {
+  if (decision.kind !== 'enter') return decision
+  const material = decision.messages.find(m => m.source.kind === 'plugin:athena-library')
+  if (!material) return decision
+  const previous = session.deriveMessages().findLast(m => m.role === 'user' && m.source.kind === 'plugin:athena-library')
+  if (!previous || !isDeepStrictEqual(previous.source, material.source) || !isDeepStrictEqual(previous.content, material.content))
+    return decision
+  return { ...decision, messages: decision.messages.filter(m => m !== material) }
 }
 
 /** Build one plugin-owned source message without undefined optional fields. */
