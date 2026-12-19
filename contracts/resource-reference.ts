@@ -1,6 +1,15 @@
-import type { AthenaResourceRef } from './types.ts'
+import type { AthenaDocumentLocation, AthenaResourceRef } from './types.ts'
 
 type Citation = Omit<AthenaResourceRef, 'fileId' | 'versionId' | 'purpose'>
+
+/** Shared by the admitted library message and its local, read-only replay. */
+export function librarySectionTitle(fileName:string, versionNumber:number, purpose:string) {
+  return fileName+' · v'+String(versionNumber)+' · '+purpose
+}
+
+export function documentMarker(blockId:string,location:AthenaDocumentLocation) {
+  return '\n[source block='+blockId+' location='+JSON.stringify(location)+']'
+}
 
 /** An extraction alone pins a parser version. It does not imply a partial selection. */
 export function isPassage(source: Citation): boolean {

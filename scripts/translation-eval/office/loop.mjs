@@ -193,7 +193,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
     timer = setTimeout(()=>{row.timeout=true;stop()},125000)
     await state.run({row,host,item,sim},async()=>{
       const original = await send(item.prompt,refs)
-      if(replay) return replay.revise({agent,context,original,send})
+      if(replay) return replay.revise({agent,context,original,send,session,library,path})
       // Replay the same follow-up even after a premature guess. Blinded review
       // distinguishes a real question from an answer that needed correction.
       if(item.reply && !row.via && row.ends.at(-1)==='completed' && row.steps.at(-1)?.text?.trim()) {

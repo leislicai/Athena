@@ -34,6 +34,7 @@ const link = { fileId: 'a', fileName: '仓库.docx', versionId: 'old', versionNu
 
 function conversation() {
   const send = vi.fn()
+  const submittedSource = vi.fn()
   const setDraft = vi.fn()
   const query = vi.fn().mockResolvedValue({ '3': [link, { ...link, excerpt: '后来加的', submittedRequestId: undefined },
     { ...link, targetId: 'other:3', excerpt: '其他聊天的' }, { ...link, excerpt: '不匹配', submittedRequestId: 'changed' }] })
@@ -42,7 +43,7 @@ function conversation() {
     { ...user, turnSeq: 11, id: '12', text: '后来的要求', requestId: 'next' }]
   function view(sessionId='chat', rows: readonly ConversationMessage[]=messages, english=false) {
     const props = {
-      state: { sessionId, messages: rows, draft: 'untouched' }, t: (key: AthenaKey) => (english ? en : zh)[key],
+      state: { sessionId, messages: rows, draft: 'untouched', submittedSource }, t: (key: AthenaKey) => (english ? en : zh)[key],
       messageResources: {}, library: { messageResourcesBatch: query }, conversation: { send }, setDraft,
       actions: new Map(), workState: { messageArtifacts: {} }, finalReplies: new Set(['9']),
       cards: { bindings: new Map(), tasks: new Map(), plans: new Map(), results: new Map() },
@@ -50,7 +51,7 @@ function conversation() {
     }
     return renderTurnRow(props as unknown as Parameters<typeof renderTurnRow>[0])
   }
-  return { view, send, setDraft, query }
+  return { view, send, setDraft, query, submittedSource }
 }
 const button = (name: string) => screen.getByRole('button', { name })
 const open = () => fireEvent.click(button('编辑后复制'))
@@ -112,6 +113,93 @@ it('edits just the reply, looks up the original submission, and copies only the 
   expect(setDraft).not.toHaveBeenCalled()
   open()
   expect(editor().value).toBe(raw)
+})
+
+it('finds selected text only in the clicked source, with exact keyboard navigation and an independent clipboard',async()=>{
+  const {view,submittedSource,query,send,setDraft}=conversation()
+  const {excerpt:_,...whole}=link
+  const second={...whole,fileId:'b',versionId:'two',fileName:'another.txt',linkId:'b'}
+  query.mockResolvedValue({'3':[whole,second]})
+  const source='周五发车。\n周五不送达。\n.*[ [ 1 ] <em>原文</em>\n'+'周三'.repeat(50000)
+  submittedSource.mockReturnValue(source)
+  render(view())
+  open()
+  const launch=await screen.findByRole('button',{name:'查阅本轮资料 · 仓库.docx'})
+  expect(submittedSource).not.toHaveBeenCalled()
+  editor().setSelectionRange(raw.indexOf('周'),raw.indexOf('周')+2)
+  fireEvent.select(editor())
+  fireEvent.click(launch)
+  expect(submittedSource).toHaveBeenCalledExactlyOnceWith(user,whole)
+  const search=screen.getByRole<HTMLInputElement>('searchbox')
+  const shown=screen.getByRole('region',{name:link.fileName})
+  expect(shown.textContent).toBe(source)
+  expect(shown.querySelector('em')).toBeNull()
+  expect(document.activeElement).toBe(search)
+  expect(search.value).toBe('周五')
+  expect(shown.querySelector('mark')?.textContent).toBe('周五')
+  expect(screen.getByText('1 / 2')).toBeTruthy()
+  fireEvent.keyDown(search,{key:'Enter',isComposing:true})
+  expect(screen.getByText('1 / 2')).toBeTruthy()
+  fireEvent.keyDown(search,{key:'Enter'})
+  expect(screen.getByText('2 / 2')).toBeTruthy()
+  fireEvent.keyDown(search,{key:'Enter',shiftKey:true})
+  expect(screen.getByText('1 / 2')).toBeTruthy()
+  fireEvent.click(button('上一处'))
+  expect(screen.getByText('2 / 2')).toBeTruthy()
+  fireEvent.click(button('下一处'))
+  expect(screen.getByText('1 / 2')).toBeTruthy()
+  fireEvent.change(search,{target:{value:'.*['}})
+  expect(shown.querySelector('mark')?.textContent).toBe('.*[')
+  fireEvent.change(search,{target:{value:'周三'}})
+  expect(shown.querySelectorAll('mark')).toHaveLength(1)
+  expect(screen.getByText('1 / 50000')).toBeTruthy()
+  fireEvent.change(search,{target:{value:'不存在'}})
+  expect(shown.querySelector('mark')).toBeNull()
+  expect(screen.getByText(zh['reply.sourceMiss'])).toBeTruthy()
+  expect(editor().value).toBe(raw)
+  edit('核实后只写发车。')
+  editor().setSelectionRange(5,7)
+  fireEvent.select(editor())
+  fireEvent.click(button('查找选中文字'))
+  expect(search.value).toBe('发车')
+  fireEvent.keyDown(search,{key:'Escape'})
+  expect(document.activeElement).toBe(launch)
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(query).toHaveBeenCalledTimes(1)
+  expect(writeText).not.toHaveBeenCalled()
+  fireEvent.click(button('复制到剪贴板'))
+  await waitFor(()=>expect(writeText).toHaveBeenCalledExactlyOnceWith('核实后只写发车。'))
+  expect(submittedSource).toHaveBeenCalledTimes(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(setDraft).not.toHaveBeenCalled()
+})
+
+it('uses a submitted excerpt as its own boundary, never consulting the rest of a document',async()=>{
+  const {view,submittedSource}=conversation()
+  render(view())
+  open()
+  const launch=await screen.findByRole('button',{name:'查阅本轮资料 · 仓库.docx'})
+  fireEvent.click(launch)
+  expect(screen.getByRole('region',{name:link.fileName}).textContent).toBe(link.excerpt)
+  expect(submittedSource).not.toHaveBeenCalled()
+  fireEvent(screen.getByRole('dialog'),new Event('cancel',{cancelable:true}))
+  expect(document.activeElement).toBe(launch)
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+it('leaves the draft usable if the source record is missing, and clears the review on a session switch',async()=>{
+  const {view,query}=conversation()
+  const {excerpt:_,...whole}=link
+  query.mockResolvedValue({'3':[whole]})
+  const mounted=render(view('chat',[user,reply],true))
+  fireEvent.click(button('Edit before copying'))
+  fireEvent.click(await screen.findByRole('button',{name:'Review this source · 仓库.docx'}))
+  expect(screen.getByText(en['reply.sourceUnavailable'])).toBeTruthy()
+  expect(editor().value).toBe(raw)
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  mounted.rerender(view('other',[user,reply],true))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writeText).not.toHaveBeenCalled()
 })
 
 it('keeps unsaved edits on Escape, allows a deliberate discard, and restores the original reply', async () => {

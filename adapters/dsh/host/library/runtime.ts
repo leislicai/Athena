@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { BindingRow } from '../../../../service/work/store.ts'
 import type { AthenaDocumentLocation } from '../../../../contracts/types.ts'
+import { librarySectionTitle } from '../../../../contracts/resource-reference.ts'
 import { LibraryStore } from '../../../../service/library/store.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -14,6 +15,8 @@ declare module '@deepseek-ai/dsh-llm' {
     'plugin:athena-library': {
       readonly kind: 'plugin:athena-library'
       readonly form: 'input-snapshot' | 'message-references'
+      /** UTF-16 content lengths in refs order, excluding separators and titles. */
+      readonly sectionLengths?: readonly number[]
       readonly requestId?: string
       readonly executionId?: string
       readonly refs: readonly { readonly fileId: string; readonly fileName: string; readonly versionId: string; readonly versionNumber: number; readonly purpose: string; readonly excerpt?: string; readonly sourceExtractionId?: string; readonly blockIds?: readonly string[]; readonly locations?: readonly AthenaDocumentLocation[]; readonly excerptSha256?: string }[]
@@ -76,7 +79,7 @@ export class LibraryRuntime {
       const text = content.content
       chars += text.length
       if (chars > 120_000) throw new Error('athena-library: selected text exceeds the context limit; choose fewer files or a smaller source')
-      sections.push({ name: `${file.name} · v${String(version.versionNumber)} · ${ref.purpose}`, text })
+      sections.push({ name: librarySectionTitle(file.name, version.versionNumber, ref.purpose), text })
     }
     const sourceRequestId = usingFrozenInputs ? undefined : binding.request_id
     const form = usingFrozenInputs ? 'input-snapshot' as const : 'message-references' as const
@@ -129,7 +132,8 @@ function libraryMessage(source: Omit<Extract<MessageSourceMap[keyof MessageSourc
   return createUserMessage({
     content: [{ type: 'text', text }],
     source: { kind: 'plugin:athena-library', form, ...(requestId === undefined ? {} : { requestId }),
-      ...(executionId === undefined ? {} : { executionId }), refs },
+      ...(executionId === undefined ? {} : { executionId }), refs,
+      ...(form === 'message-references' && { sectionLengths: sections.map(section=>section.text.length) }) },
   })
 }
 

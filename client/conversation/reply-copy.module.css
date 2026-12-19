@@ -59,11 +59,31 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.body aside > div { margin-top: 10px; }
+.context > div { margin-top: 10px; }
 .body aside p { white-space: pre-wrap; }
 .file { margin-top: 8px; padding: 10px 12px; border-radius: var(--athena-radius-md); background: var(--athena-hover); }
 .file strong { font-weight: 500; font-size: 13px; }
 .file p { font-size: 13px; color: var(--athena-text-secondary); margin-top: 6px; }
+.file button, .review > button { color: var(--athena-text); font-size: 13px; padding: 5px 0; text-align: start; }
+.body aside[data-reading=true] { max-height: none; }
+.review { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 2px; font-size: 13px; }
+.review > button { align-self: start; }
+.review strong { font-weight: 550; }
+.review input {
+  width: 100%; box-sizing: border-box; color: inherit; background: var(--athena-canvas);
+  border: 1px solid var(--athena-border-strong); border-radius: var(--athena-radius-md);
+  padding: 8px; font: inherit;
+}
+.review :is(input,.sourceBody):focus-visible { outline: 2px solid var(--athena-accent); }
+.matchTools { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 12px; }
+.matchTools button { padding: 4px 5px; min-width: 26px; }
+.matchTools span { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--athena-text-secondary); }
+.sourceBody {
+  white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; padding: 9px 10px;
+  border-radius: var(--athena-radius-md); background: var(--athena-hover); font-size: 14px;
+  overflow-y: auto; max-height: clamp(125px, 30dvh, 310px); overscroll-behavior: contain;
+}
+.sourceBody mark { background: var(--athena-choice); color: var(--athena-choice-ink); border-bottom: 2px solid var(--athena-marker); }
 .body section { flex: 1; min-width: 0; }
 .body textarea {
   display: block;
@@ -93,6 +113,7 @@
   .dialog header, .dialog footer { padding: 12px 14px; gap: 6px; }
   .body { flex-direction: column; padding: 0 14px; gap: 12px; }
   .body aside { flex: none; width: 100%; max-height: 20dvh; }
+  .body aside[data-reading=true] .sourceBody { max-height: 24dvh; }
   .body section { flex: none; }
   .body textarea { height: clamp(135px, 32dvh, 265px); }
   .actions button { padding-inline: 5px; }

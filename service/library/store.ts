@@ -6,7 +6,7 @@ import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, ren
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { isPassage, resourceRef } from '../../contracts/resource-reference.ts'
+import { documentMarker, isPassage, resourceRef } from '../../contracts/resource-reference.ts'
 import { RemoteError } from '@athena/platform/typert-protocol'
 import type {
   AthenaExecutionFileInputValue, AthenaExecutionFileInputsValue, AthenaLibraryBrowseEntry, AthenaLibraryFileValue,
@@ -105,7 +105,7 @@ function documentBlock(row: BlockRow): AthenaDocumentBlockValue {
 }
 
 function documentContent(extraction: ExtractionRow, selected: readonly AthenaDocumentBlockValue[], excerpt?: string): LibraryContentValue {
-  const content = excerpt ?? selected.map(block => `${block.text}\n[source block=${block.blockId} location=${JSON.stringify(block.location)}]`).join('\n\n')
+  const content = excerpt ?? selected.map(block => block.text + documentMarker(block.blockId,block.location)).join('\n\n')
   return { content, extractionId:extraction.extraction_id, extractorName:extraction.extractor_name, extractorVersion:extraction.extractor_version,
     blockIds:selected.map(block => block.blockId), locations:selected.map(block => block.location),
     ...(excerpt === undefined ? {} : { excerptSha256:sha256(Buffer.from(content)) }) }

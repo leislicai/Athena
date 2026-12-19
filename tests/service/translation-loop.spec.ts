@@ -243,6 +243,28 @@ it.each(['smart','native'] as const)('keeps one copy of selected material throug
   expect(side.session.snapshotEvents().filter(e=>e.type==='user/message' && e.data.source.kind==='plugin:athena-library')).toHaveLength(1)
 })
 
+it('retains exact local section boundaries without adding them to model-visible text',async()=>{
+  const {store,sideId,side,adapter,send,library,root}=await setup([textResponse('done')])
+  const bodies=['A🙂\n\n### second.txt · v1 · conversation-message\nlooks like a file','B-β']
+  const refs=[]
+  for(const [i,name] of ['first.txt','second.txt'].entries()){
+    const path=join(root,name)
+    writeFileSync(path,bodies[i]!)
+    const {file,version}=await library.importFile(path)
+    refs.push({fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message'})
+  }
+  store.translation.lab.capture(sideId,'boundary','核对',refs)
+  library.stageSend({sessionId:sideId,requestId:'boundary',refs,mode:'queue'})
+  await send('boundary','核对')
+  const materials=side.session.snapshotEvents().flatMap(e=>e.type==='user/message' &&
+    e.data.source.kind==='plugin:athena-library'?[e.data]:[])
+  expect(materials).toHaveLength(1)
+  expect(materials[0]!.source).toMatchObject({sectionLengths:bodies.map(s=>s.length)})
+  const text='### first.txt · v1 · conversation-message\n'+bodies[0]+'\n\n### second.txt · v1 · conversation-message\n'+bodies[1]
+  expect(materials[0]!.content).toEqual([{type:'text',text}])
+  expect(adapter.requests).toHaveLength(1)
+})
+
 it.each([false,true])('keeps Office block boundaries after a question settles (comparison %s)',async compare=>{
   const {ctx,store,sideId,adapter,send,library,root}=await setup([
     ask('a','time','何时？'),textResponse('完成'),

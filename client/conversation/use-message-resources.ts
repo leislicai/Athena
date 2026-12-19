@@ -5,6 +5,7 @@ import type { SessionId } from '@athena/platform/session/types'
 import { resourceRef } from '../../contracts/resource-reference.ts'
 import type { LibraryDraftResource, LibraryStore } from '../state/library.ts'
 import type { ConversationState } from '../state/shared-conversation.ts'
+import { submittedLink } from '../state/conversation/submitted-source.ts'
 
 type TranscriptWindow = Pick<ConversationState,'sessionId'|'messages'>
 type ByMessage = Readonly<Record<string,readonly AthenaResourceLinkValue[]>>
@@ -41,8 +42,7 @@ export function previousAttachments({sessionId,messages}: TranscriptWindow, link
   const previous = messages.findLast(message => message.role==='user')
   if (!sessionId || !previous?.requestId || sequence(previous.id)===undefined) return []
   return (links[previous.id] ?? []).flatMap(link => {
-    if (link.targetKind!=='message' || link.targetId!==sessionId+':'+previous.id ||
-        link.submittedRequestId!==previous.requestId || link.purpose!=='conversation-message') return []
+    if (!submittedLink(sessionId,previous,link)) return []
     return [{ref:resourceRef(link),fileName:link.fileName,versionNumber:link.versionNumber}]
   })
 }

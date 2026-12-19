@@ -21,6 +21,7 @@ python3 scripts/translation-eval/loop-v7/freeze.py before-choices
 node scripts/translation-eval/office/choices.mjs
 node scripts/translation-eval/office/metrics.mjs
 node scripts/translation-eval/office/pairs.mjs
+node scripts/translation-eval/office/sources.mjs
 ```
 
 - `native` 和 `v7` 分别使用固定提交 `f0153c5` 的原生模式和智能协作。首次冻结需要本地能读取该提交。主机文件装配在忽略目录，之后按文件校验。省略 `--arms` 只跑这两组。
@@ -39,6 +40,8 @@ node scripts/translation-eval/office/pairs.mjs
 ## 旁聊用量与补答次数
 
 [首轮核对回放](pairs.mjs)在一个临时工作区新建 12 个独立对照旁聊，使用同一份虚构资料的选段、内置助手、真实执行循环和模拟传输。收集 23 次序列化请求和客户端投影，核对其中 11 组。对照不同提问偏好、相同设置的不同模式、手填与点选、选项说明、输出上限、原话改变、普通追问、未提问以及缺报。检查首轮不会泄露其他会话的答复，不使用未选段落，不根据补答结果改变首个请求。不会接触个人连接和真实资料。
+
+[资料回看](sources.mjs)在开发组的 16 个会话中运行 40 次模拟请求。将同名原件更新至 v2，再发一条不带资料的独立消息。检查旧消息仍能回看 v1，后续请求不带原文。去掉资料事件、换会话、改版本、使用新消息，都不能冒用原文。
 
 [流式计量回放](metrics.mjs)通过真实 PiAi 适配器、执行循环和客户端统计，给出 6 种模拟回执。两步各报 70 时显示 140，其中一步全零或缺报时隐藏总量。缺报可能在适配器里被转成全零。每次仍检查时间可用、步数和有效补答次数。这里模拟的是用量上报情况，没有发起真实模型请求。
 

@@ -1,4 +1,5 @@
 import type { ComparisonMetrics } from './metrics.ts'
+import type { submittedSourceOf } from './submitted-source.ts'
 import type { QuestionDecision } from '../../../contracts/clarification.ts'
 import { type TurnWork } from '../turn-work.ts'
 import type { ISessions } from '@athena/platform/api-session-controller/client'
@@ -105,6 +106,7 @@ export interface ConversationState {
   readonly sideChatId?: string | null
   readonly messages: readonly ConversationMessage[]
   readonly comparisonMetrics?: ((seq: number) => ComparisonMetrics | undefined) | undefined
+  readonly submittedSource?: ReturnType<typeof submittedSourceOf> | undefined
   readonly messageTimes?: ReadonlyMap<string, number>
   readonly activity: ConversationActivity | null
   readonly approvalIssue?: { readonly tool: string; readonly reason: string; readonly unavailable: boolean } | undefined

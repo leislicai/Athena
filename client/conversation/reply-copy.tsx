@@ -4,25 +4,35 @@ import { isPassage } from '../../contracts/resource-reference.ts'
 import type { AthenaKey } from '../locales.ts'
 import type { LibraryStore } from '../state/library.ts'
 import type { ConversationMessage, ConversationState } from '../state/shared-conversation.ts'
-import { previousAttachments, useMessageResources } from './use-message-resources.ts'
+import { submittedLink } from '../state/conversation/submitted-source.ts'
+import { useMessageResources } from './use-message-resources.ts'
+import { SourceReview, type ReplySource } from './reply-source.tsx'
 import css from './reply-copy.module.css'
 
 type Inputs = {
   t: (key: AthenaKey) => string
   message: ConversationMessage
-  state: Pick<ConversationState, 'sessionId' | 'messages'>
+  state: Pick<ConversationState, 'sessionId' | 'messages' | 'submittedSource'>
   library: Pick<LibraryStore, 'messageResourcesBatch'>
 }
 
 /** Read only the matching human submission, including when editing an older reply. */
-function References({ t, library, message, state }: Inputs) {
+function References({ t, library, message, state, show }: Inputs & {
+  show: (item:Omit<ReplySource,'initial'>, trigger:HTMLButtonElement) => void
+}) {
   const messages = useMemo(() => [message], [message])
   const source = { sessionId: state.sessionId, messages }
   const links = useMessageResources(library, source)
-  return <>{previousAttachments(source, links).map(({ fileName, versionNumber, ref }) => (
-    <div key={ref.fileId} className={css.file}>
-      <strong>{fileName}</strong> <small>v{versionNumber} · {t(isPassage(ref) ? 'composer.excerpt' : 'composer.whole')}</small>
-      {ref.excerpt && <p>{ref.excerpt}</p>}
+  const session = state.sessionId
+  if (!session) return null
+  return <>{(links[message.id] ?? []).filter(link=>submittedLink(session,message,link)).map(link => (
+    <div key={JSON.stringify([link.fileId,link.versionId])} className={css.file}>
+      <strong>{link.fileName}</strong> <small>v{link.versionNumber} · {t(isPassage(link) ? 'composer.excerpt' : 'composer.whole')}</small>
+      {link.excerpt && <p>{link.excerpt}</p>}
+      <button type="button" aria-label={t('reply.readSource')+' · '+link.fileName} onClick={event=>show({
+        fileName: link.fileName, versionNumber: link.versionNumber, passage: isPassage(link),
+        text: link.excerpt ?? state.submittedSource?.(message, link),
+      },event.currentTarget)}>{t('reply.readSource')} ›</button>
     </div>
   ))}</>
 }
@@ -50,7 +60,10 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
   const [inputs] = useState(() => earlierInputs(props))
   const [original] = useState(message.text)
   const [draft, setDraft] = useState(original)
-  const [selected, setSelected] = useState(false)
+  const [selected, setSelected] = useState('')
+  const [source, setSource] = useState<ReplySource>()
+  const sourceTrigger = useRef<HTMLButtonElement | null>(null)
+  const lookup = /[\r\n]/.test(selected.trim()) ? '' : selected.trim()
   const [confirm, setConfirm] = useState(false)
   const [status, setStatus] = useState<'idle' | 'busy' | 'copied' | 'failed'>(failed ? 'failed' : 'idle')
   const panel = useRef<HTMLDialogElement>(null)
@@ -74,6 +87,14 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
       input.current?.select()
     }
   }, [confirm, status])
+  useLayoutEffect(() => {
+    if (!source && sourceTrigger.current) {
+      const trigger = sourceTrigger.current
+      sourceTrigger.current = null
+      if (trigger.isConnected) trigger.focus()
+      else input.current?.focus()
+    }
+  }, [source])
 
   function requestClose() {
     if (confirm) {
@@ -84,7 +105,7 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
   }
 
   function change(value: string) {
-    setSelected(false)
+    setSelected('')
     setConfirm(false)
     setStatus('idle')
     setDraft(value)
@@ -103,29 +124,45 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
   }
 
   return createPortal(<dialog ref={panel} className={css.dialog} aria-labelledby={title} aria-describedby={hint}
-    onKeyDown={event => { if (event.key === 'Escape') event.stopPropagation() }}
-    onCancel={event => { event.preventDefault(); requestClose() }}>
+    onKeyDown={event => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      if (source && !confirm && !event.nativeEvent.isComposing) {
+        event.preventDefault()
+        setSource(undefined)
+      }
+    }}
+    onCancel={event => { event.preventDefault(); if (source && !confirm) setSource(undefined); else requestClose() }}>
     <header>
       <div><h2 id={title}>{t('reply.editCopy')}</h2><p id={hint}>{t('reply.copyHint')}</p></div>
       <button type="button" className={css.close} aria-label={t('reply.close')} onClick={requestClose}>×</button>
     </header>
     <div className={css.body}>
-      {inputs.length > 0 && <aside>
-        <h3>{t('reply.copyContext')}</h3>
-        {inputs.map(row => row.role === 'user' ? <div key={row.id}>
-          <p>{row.text}</p>
-          {row.requestId && <References {...props} message={row} />}
-        </div> : <div key={row.id}>
-          <small>{row.decision?.question}</small><p>{row.decision?.answer}</p>
-          {row.decision?.optionDescription && <>
-            <small>{t('question.explanation')}</small><p>{row.decision.optionDescription}</p>
-          </>}
-        </div>)}
+      {inputs.length > 0 && <aside data-reading={!!source}>
+        {source && <SourceReview t={t} source={source} selection={lookup} back={()=>setSource(undefined)} />}
+        <div hidden={!!source} className={css.context}>
+          <h3>{t('reply.copyContext')}</h3>
+          {inputs.map(row => row.role === 'user' ? <div key={row.id}>
+            <p>{row.text}</p>
+            {row.requestId && <References {...props} message={row} show={(item,trigger)=>{
+              sourceTrigger.current = trigger
+              setSource({...item,initial:lookup})
+            }}/>}
+          </div> : <div key={row.id}>
+            <small>{row.decision?.question}</small><p>{row.decision?.answer}</p>
+            {row.decision?.optionDescription && <>
+              <small>{t('question.explanation')}</small><p>{row.decision.optionDescription}</p>
+            </>}
+          </div>)}
+        </div>
       </aside>}
       <section>
         <textarea ref={input} aria-label={t('reply.copyText')} value={draft} readOnly={busy}
           onChange={event => change(event.currentTarget.value)}
-          onSelect={() => setSelected(!!selection().trim() && selection() !== input.current?.value)} />
+          onSelect={() => {
+            const span=selection()
+            setSelected(span.trim() && span !== input.current?.value ? span : '')
+          }} />
         <div className={css.actions}>
           <button type="button" disabled={!selected || busy} onClick={() => {
             const span = selection()

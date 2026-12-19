@@ -1,4 +1,5 @@
 import { lazyComparisonMetrics } from './conversation/metrics.ts'
+import { submittedSourceOf } from './conversation/submitted-source.ts'
 import { turnWorkOf } from './turn-work.ts'
 import { brandString } from '@athena/platform/brand'
 import { SessionSeq } from '@athena/platform/session/types'
@@ -24,6 +25,7 @@ const INITIAL_STATE: ConversationState = {
   sessionId: null,
   messages: [],
   comparisonMetrics: undefined,
+  submittedSource: undefined,
   activity: null,
   running: false,
   sending: false,
@@ -181,7 +183,9 @@ export class SharedConversation implements ConversationStore {
     }
     this.binding = binding
     const sessionId = String(binding.sessionId)
-    if (this.state.sessionId !== sessionId) this.patch({ sessionId, ...(side == null ? { mainSessionId: sessionId } : {}), messages: [], activity: null, running: false, activeTurnSeq: undefined, turnWork: new Map(), modelSelection: null })
+    if (this.state.sessionId !== sessionId) this.patch({ sessionId, ...(side == null ? { mainSessionId: sessionId } : {}),
+      messages: [], submittedSource: undefined, comparisonMetrics: undefined, activity: null, running: false,
+      activeTurnSeq: undefined, turnWork: new Map(), modelSelection: null })
     this.attach(binding)
   }
 
@@ -410,7 +414,8 @@ export class SharedConversation implements ConversationStore {
   /** Mirror the event window and running state. */
   private attach(binding: SessionBinding): void {
     const { eventSource, session } = binding
-    let previous: readonly SessionEventLikeEntry[] = []
+    // A newly retained, empty history must replace the last visible window too.
+    let previous: readonly SessionEventLikeEntry[] | undefined
     let revision: number | undefined
     let live = new LiveReply([])
     let frame: number | undefined
@@ -457,7 +462,8 @@ export class SharedConversation implements ConversationStore {
       const entries = window.entries
       live = new LiveReply(entries)
       const durable = entries.filter(entry => entry.type === 'event')
-      const sameEvents = durable.length === previous.length && durable.every((row, index) => row.event === previous[index]?.event)
+      const last = previous
+      const sameEvents = last !== undefined && durable.length === last.length && durable.every((row, index) => row.event === last[index]?.event)
       previous = durable
       const lastTurnEvent = running ? entries.findLast(entry => entry.type === 'event'
         && (entry.event.type === 'turn/start' || entry.event.type === 'turn/end')) : undefined
@@ -465,6 +471,7 @@ export class SharedConversation implements ConversationStore {
         phase: 'subscribed',
         error: this.state.error === 'prompt' ? 'prompt' : null,
         ...(sameEvents ? {} : { messages: messagesOf(durable),
+          submittedSource: submittedSourceOf(String(binding.sessionId), durable),
           comparisonMetrics: this.state.sideChatId ? lazyComparisonMetrics(durable) : undefined,
           messageTimes: new Map(durable.filter(row => row.event.type === 'user/message'
             || (row.event.type === 'agent/inbox/spliced' && row.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice'))).map(row => [String(row.event.seq), row.event.time])),

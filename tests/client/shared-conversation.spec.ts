@@ -197,6 +197,59 @@ it('retains only the last side chat on a rapid switch and restores the main sess
   await store.dispose()
 })
 
+it('drops submitted source text across switches and when a replacement history opens empty', async () => {
+  const ref = { fileId: 'f', versionId: 'v', fileName: 'a.txt', versionNumber: 1, purpose: 'conversation-message' }
+  const link = { ...ref, linkId: 'l', createdAt: '', submittedRequestId: 'r', targetKind: 'message' as const, targetId: 'main:3' }
+  const entries = (session: string) => [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { role: 'user',
+      source: { kind: 'plugin:athena-library', form: 'message-references', requestId: 'r', refs: [ref] },
+      content: [{ type: 'text', text: '### a.txt · v1 · conversation-message\n' + session }] } },
+    { type: 'user/message', data: createUserMessage({ source: { kind: 'user', rpcId: 'r' },
+      content: [{ type: 'text', text: 'Review' }] }) },
+  ].map((event,index) => ({ type: 'event', event: { ...event, seq: index + 1, time: index } }))
+  let empty = false
+  const retain = (sessionId: string) => ({
+    ready: Promise.resolve({
+      sessionId, session: {
+        getSnapshot: () => ({ openState: 'open', running: false }),
+        subscribe: () => () => undefined, projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+      },
+      eventSource: { getSnapshot: () => ({ entries: empty ? [] : entries(sessionId) }), subscribe: () => () => undefined },
+    }),
+    release: vi.fn(),
+  })
+  const store = new SharedConversation({
+    sessions: { retain, refresh: async () => undefined } as never,
+    athena: { currentConversation: async ({ sideChatId }: { sideChatId?: string }) =>
+      ({ ok: true, value: { sessionId: sideChatId ?? 'main' } }) } as never,
+    remoteSession: {} as never,
+  })
+  try {
+    await store.open()
+    const main = store.getSnapshot()
+    expect(main.submittedSource?.(main.messages[0]!, link)).toBe('main')
+    store.setDraft('unsent')
+    empty = true
+    await store.open()
+    expect(store.getSnapshot().draft).toBe('unsent')
+    expect(store.getSnapshot().messages).toEqual([])
+    expect(store.getSnapshot().submittedSource?.(main.messages[0]!, link)).toBeUndefined()
+    empty = false
+    await store.open()
+    expect(store.getSnapshot().submittedSource?.(main.messages[0]!, link)).toBe('main')
+    store.selectSideChat('other')
+    expect(store.getSnapshot().submittedSource).toBeUndefined()
+    expect(await store.whenReady()).toBe(true)
+    const other = store.getSnapshot()
+    const sideLink = { ...link, targetId: 'other:3' }
+    expect(other.submittedSource?.(other.messages[0]!, link)).toBeUndefined()
+    expect(other.submittedSource?.(other.messages[0]!, sideLink)).toBe('other')
+  } finally {
+    await store.dispose()
+  }
+})
+
 it('shows a delivered side summary once at inbox insertion, before or after model admission', () => {
   const summary = createUserMessage({ content: [{ type: 'text', text: '这是「拜访」旁聊的汇总。\n\n周五回访。' }],
     source: { kind: 'plugin:athena-side-summary', side: 'visit', requestId: 'request', files: [] } })
