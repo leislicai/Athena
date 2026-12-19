@@ -14,27 +14,67 @@ type Inputs = {
   message: ConversationMessage
   state: Pick<ConversationState, 'sessionId' | 'messages' | 'submittedSource'>
   library: Pick<LibraryStore, 'messageResourcesBatch'>
+  messageResources?: ReturnType<typeof useMessageResources>
 }
 
-/** Read only the matching human submission, including when editing an older reply. */
-function References({ t, library, message, state, show }: Inputs & {
+type ReferenceProps = Inputs & {
   show: (item:Omit<ReplySource,'initial'>, trigger:HTMLButtonElement) => void
-}) {
+  prior?: ConversationMessage | undefined
+  historical?: boolean
+}
+
+/** Recheck the exact human submission, including when editing an older reply. */
+function References({ t, library, message, state, show, prior, historical }: ReferenceProps) {
+  const [expanded, setExpanded] = useState(false)
+  const group = useId()
   const messages = useMemo(() => [message], [message])
   const source = { sessionId: state.sessionId, messages }
   const links = useMessageResources(library, source)
   const session = state.sessionId
   if (!session) return null
-  return <>{(links[message.id] ?? []).filter(link=>submittedLink(session,message,link)).map(link => (
+  const submitted = links[message.id]
+  if (prior && submitted?.length === 0)
+    return <References t={t} library={library} state={state} message={prior} show={show} historical />
+  const valid = submitted?.filter(link=>submittedLink(session,message,link))
+  if (!valid?.length) return null
+  const label = t(historical ? 'reply.readPrevious' : 'reply.readSource')
+  const files = valid.map(link => (
     <div key={JSON.stringify([link.fileId,link.versionId])} className={css.file}>
       <strong>{link.fileName}</strong> <small>v{link.versionNumber} · {t(isPassage(link) ? 'composer.excerpt' : 'composer.whole')}</small>
-      {link.excerpt && <p>{link.excerpt}</p>}
-      <button type="button" aria-label={t('reply.readSource')+' · '+link.fileName} onClick={event=>show({
+      {!historical && link.excerpt && <p>{link.excerpt}</p>}
+      <button type="button" aria-label={label+' · '+link.fileName} onClick={event=>show({
         fileName: link.fileName, versionNumber: link.versionNumber, passage: isPassage(link),
-        text: link.excerpt ?? state.submittedSource?.(message, link),
-      },event.currentTarget)}>{t('reply.readSource')} ›</button>
+        text: link.excerpt ?? state.submittedSource?.(message, link), historical: !!historical,
+      },event.currentTarget)}>{label} ›</button>
     </div>
-  ))}</>
+  ))
+  if (!historical) return <>{files}</>
+  return <div className={css.previous}>
+    <button type="button" aria-expanded={expanded} aria-controls={group} onClick={()=>setExpanded(!expanded)}>
+      {t('reply.previousContext')}<span aria-hidden>{expanded ? '⌃' : '⌄'}</span>
+    </button>
+    <div id={group} hidden={!expanded}>
+      {expanded && <>
+        <small>{t('reply.previousOnly')}</small>
+        <p>{message.text}</p>
+        {files}
+      </>}
+    </div>
+  </div>
+}
+
+/** Visible links are only a hint. Never take text or attachments directly from them. */
+function precedingSubmission({state, messageResources}: Inputs, inputs: ConversationMessage[]) {
+  const users = inputs.filter(row=>row.role==='user')
+  const current = users[0]
+  if (!state.sessionId || users.length !== 1 || !current?.requestId || current.turnSeq === undefined) return
+  const at = state.messages.indexOf(current)
+  if (at <= 0) return
+  const prior = state.messages.slice(0,at).findLast(row=>row.role==='user')
+  if (!prior?.requestId || prior.requestId === current.requestId || prior.turnSeq === undefined ||
+    prior.turnSeq >= current.turnSeq) return
+  if (messageResources?.[prior.id]?.some(link=>link.targetKind==='message' &&
+    link.targetId===state.sessionId+':'+prior.id && link.purpose==='conversation-message')) return prior
 }
 
 function earlierInputs({ state, message }: Inputs) {
@@ -57,7 +97,10 @@ async function copy(text: string) {
 /** Keep the editor and its clipboard state entirely separate from the chat composer. */
 function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
   const { t, message, failed, dismiss } = props
-  const [inputs] = useState(() => earlierInputs(props))
+  const [{inputs,prior}] = useState(() => {
+    const inputs = earlierInputs(props)
+    return { inputs, prior:precedingSubmission(props,inputs) }
+  })
   const [original] = useState(message.text)
   const [draft, setDraft] = useState(original)
   const [selected, setSelected] = useState('')
@@ -144,7 +187,7 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
           <h3>{t('reply.copyContext')}</h3>
           {inputs.map(row => row.role === 'user' ? <div key={row.id}>
             <p>{row.text}</p>
-            {row.requestId && <References {...props} message={row} show={(item,trigger)=>{
+            {row.requestId && <References {...props} message={row} prior={prior} show={(item,trigger)=>{
               sourceTrigger.current = trigger
               setSource({...item,initial:lookup})
             }}/>}

@@ -203,7 +203,7 @@ export function renderTurnRow({
                   workState.sideChats?.some(chat=>chat.sessionId===state.sessionId && !chat.labGroup)) &&
                   <QuestionFeedback t={t} sessionId={state.sessionId} requestId={responseRequestId} />}
                 <ReplyCopy key={JSON.stringify([state.sessionId, message.id, message.turnSeq, responseRequestId])}
-                  t={t} message={message} state={state} library={library} />
+                  t={t} message={message} state={state} library={library} messageResources={messageResources} />
                 <button type="button" title={t('topics.quote')} aria-label={t('topics.quote')} onClick={() => {
                   const draft = conversation.getSnapshot().draft
                   setDraft(message.text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + draft)

@@ -41,10 +41,10 @@ function conversation() {
   const messages = [{ ...user, id: '1', text: '先前的要求', turnSeq: 0 }, user, decision, reply,
     { ...decision, id: '10', decision: { question: '后来的问题', answer: '周六' } },
     { ...user, turnSeq: 11, id: '12', text: '后来的要求', requestId: 'next' }]
-  function view(sessionId='chat', rows: readonly ConversationMessage[]=messages, english=false) {
+  function view(sessionId='chat', rows: readonly ConversationMessage[]=messages, english=false, messageResources: object={}) {
     const props = {
       state: { sessionId, messages: rows, draft: 'untouched', submittedSource }, t: (key: AthenaKey) => (english ? en : zh)[key],
-      messageResources: {}, library: { messageResourcesBatch: query }, conversation: { send }, setDraft,
+      messageResources, library: { messageResourcesBatch: query }, conversation: { send }, setDraft,
       actions: new Map(), workState: { messageArtifacts: {} }, finalReplies: new Set(['9']),
       cards: { bindings: new Map(), tasks: new Map(), plans: new Map(), results: new Map() },
       requestIds: new Map([[2,'ask']]), indexedTurns: new Map(), resultsFor: () => [], reactions: {},
@@ -71,6 +71,64 @@ it('shows the option context apart from the selected answer without adding it to
   expect(editor().value).toBe(raw)
   fireEvent.click(dialog.getByRole('button',{name:zh['reply.copyAll']}))
   await waitFor(()=>expect(writeText).toHaveBeenCalledExactlyOnceWith(raw))
+})
+
+const previous = { ...user, id: '2', turnSeq: 1, requestId: 'start', text: '按发车单写一条，别承诺到货。' }
+const historical = { ...link, targetId: 'chat:2', submittedRequestId: 'start', excerpt: undefined }
+const followUp = [previous, { ...reply,id:'q',turnSeq:1,text:'哪天发车？' }, user, reply]
+const seen = { '2': [{ ...historical,submittedRequestId:undefined }] }
+
+it('keeps the previous submission behind a separate local review after a plain follow-up',async()=>{
+  const { view, query, send, submittedSource, setDraft } = conversation()
+  query.mockResolvedValueOnce({'3':[]}).mockResolvedValueOnce({'2':[historical]})
+  submittedSource.mockReturnValue('周五只表示发车日。')
+  render(view('chat',followUp,false,seen))
+  open()
+  const panel=within(screen.getByRole('dialog'))
+  const toggle=await panel.findByRole('button',{name:'对照上条消息',expanded:false})
+  expect(query).toHaveBeenNthCalledWith(2,{sessionId:'chat',messageSeqs:[2],lastRequestId:'start'})
+  expect(submittedSource).not.toHaveBeenCalled()
+  expect(panel.queryByRole('button',{name:/查阅上条资料/})).toBeNull()
+  expect(panel.queryByText('哪天发车？')).toBeNull()
+  expect(panel.queryByRole('button',{name:/查阅本轮资料/})).toBeNull()
+  fireEvent.click(toggle)
+  expect(panel.getByText(previous.text)).toBeTruthy()
+  editor().setSelectionRange(raw.indexOf('周'),raw.indexOf('周')+2)
+  fireEvent.select(editor())
+  const launch=panel.getByRole('button',{name:'查阅上条资料 · 仓库.docx'})
+  fireEvent.click(launch)
+  expect(submittedSource).toHaveBeenCalledExactlyOnceWith(previous,historical)
+  expect(panel.getByRole('region').querySelector('mark')?.textContent).toBe('周五')
+  expect(panel.getByRole('region').parentElement?.textContent).toContain('上条消息的资料 · 仅供对照')
+  fireEvent.keyDown(panel.getByRole('searchbox'),{key:'Escape'})
+  expect(document.activeElement).toBe(launch)
+  edit('周五发车。')
+  fireEvent.click(button('复制到剪贴板'))
+  await panel.findByText('已复制')
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('周五发车。')
+  expect(send).not.toHaveBeenCalled()
+  expect(setDraft).not.toHaveBeenCalled()
+})
+
+it('never goes past another message or substitutes earlier links for unavailable current ones',async()=>{
+  for(const [rows,refs,current] of [
+    [followUp,seen,{'3':[link]}],
+    [followUp,seen,{'3':[{...link,submittedRequestId:undefined}]}],
+    [followUp,seen,null],
+    [followUp,{'2':[{...historical,targetId:'other:2'}]},{'3':[]}],
+    [[previous,{...previous,id:'5',requestId:'middle'},user,reply],seen,{'3':[]}],
+    [[previous,user,{ ...user, id:'4',requestId:'another' },reply],seen,{'3':[]}],
+  ] as const){
+    const { view, query, submittedSource }=conversation()
+    query.mockResolvedValue(current)
+    const mounted=render(view('chat',rows,false,refs))
+    open()
+    await act(async()=>{})
+    expect(query.mock.calls.map(([req])=>req.lastRequestId)).not.toContain('start')
+    expect(within(screen.getByRole('dialog')).queryByText(previous.text)).toBeNull()
+    expect(submittedSource).not.toHaveBeenCalled()
+    mounted.unmount()
+  }
 })
 
 it('retains exact one-click copying and does not prefetch files', async () => {

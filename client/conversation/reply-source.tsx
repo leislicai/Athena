@@ -6,6 +6,7 @@ export interface ReplySource {
   fileName: string
   versionNumber: number
   passage: boolean
+  historical: boolean
   text: string | undefined
   initial: string
 }
@@ -49,11 +50,19 @@ export function SourceReview({ t, source, back, selection }: {
   useLayoutEffect(() => {
     const node = viewport.current
     const mark = hit.current
-    if (node) node.scrollTop = mark
-      ? node.scrollTop + mark.getBoundingClientRect().top - node.getBoundingClientRect().top - node.clientHeight/3 : 0
+    if (!node) return
+    if (!mark) {
+      node.scrollTop = 0
+      return
+    }
+    node.scrollTop += mark.getBoundingClientRect().top - node.getBoundingClientRect().top - node.clientHeight/3
+    // The source viewport can itself be clipped by the dialog's scrollable
+    // body. Bring the hit into view there as well, keeping the input focused.
+    mark.scrollIntoView?.({block:'nearest',inline:'nearest',behavior:'instant'})
   }, [query,position])
   return <div className={css.review}>
     <button type="button" ref={exit} onClick={back}>‹ {t('reply.returnContext')}</button>
+    {source.historical && <small className={css.origin}>{t('reply.previousSource')}</small>}
     <strong>{source.fileName} <small>v{source.versionNumber} · {t(source.passage ? 'composer.excerpt' : 'composer.whole')}</small></strong>
     {source.text === undefined ? <p role="status">{t('reply.sourceUnavailable')}</p> : <>
       <input ref={input} type="search" autoComplete="off" spellCheck={false}

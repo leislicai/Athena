@@ -60,6 +60,13 @@
   overscroll-behavior: contain;
 }
 .context > div { margin-top: 10px; }
+.previous { margin-top: 12px; border-top: 1px solid var(--athena-border); }
+.previous > button {
+  display: flex; width: 100%; align-items: center; gap: 5px; justify-content: space-between;
+  padding: 8px 3px; font-size: 13px; font-weight: 500; text-align: start;
+}
+.previous > button:focus-visible { outline-offset: -2px; }
+.previous p { margin-top: 6px; }
 .body aside p { white-space: pre-wrap; }
 .file { margin-top: 8px; padding: 10px 12px; border-radius: var(--athena-radius-md); background: var(--athena-hover); }
 .file strong { font-weight: 500; font-size: 13px; }
@@ -68,6 +75,7 @@
 .body aside[data-reading=true] { max-height: none; }
 .review { display: flex; flex-direction: column; align-items: stretch; gap: 6px; padding: 2px; font-size: 13px; }
 .review > button { align-self: start; }
+.review .origin { color: var(--athena-text); font-size: 12px; }
 .review strong { font-weight: 550; }
 .review input {
   width: 100%; box-sizing: border-box; color: inherit; background: var(--athena-canvas);
@@ -83,7 +91,10 @@
   border-radius: var(--athena-radius-md); background: var(--athena-hover); font-size: 14px;
   overflow-y: auto; max-height: clamp(125px, 30dvh, 310px); overscroll-behavior: contain;
 }
-.sourceBody mark { background: var(--athena-choice); color: var(--athena-choice-ink); border-bottom: 2px solid var(--athena-marker); }
+.sourceBody mark {
+  background: var(--athena-choice); color: var(--athena-choice-ink); border-bottom: 2px solid var(--athena-marker);
+  scroll-margin-block: 22px;
+}
 .body section { flex: 1; min-width: 0; }
 .body textarea {
   display: block;
@@ -121,9 +132,15 @@
 @media (max-height: 540px) {
   .dialog header, .dialog footer { padding-block: 8px; }
   .dialog footer { margin-top: 6px; }
+  .dialog:has(.review) header p { display: none; }
+  .review { gap: 3px; }
+  .review > button { padding-block: 3px; }
+  .review > small { font-size: 12px; line-height: 1.4; }
+  .review input { padding: 5px 8px; }
   @container (max-width: 605px) {
     .body { gap: 8px; }
     .body aside { max-height: 16dvh; }
+    .body aside[data-reading=true] .sourceBody { box-sizing: border-box; max-height: 24dvh; }
     .body textarea { height: 27dvh; }
     .actions { margin-top: 4px; }
   }
