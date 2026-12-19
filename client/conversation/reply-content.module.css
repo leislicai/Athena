@@ -11,6 +11,9 @@
 .reply h1 { font-size: 1.18em; }
 .reply h2 { font-size: 1.1em; }
 .reply :is(p, ul, ol) { margin-block: 7px; }
+/* Paragraph text keeps soft breaks. MarkdownText also emits a newline after each hard break. */
+.reply > div > p { white-space: pre-wrap; }
+.reply > div > p br { display: none; }
 .reply > div > :first-child { margin-block-start: 0; }
 .reply > div > :last-child { margin-block-end: 0; }
 .reply th,

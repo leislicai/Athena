@@ -7,6 +7,13 @@ import { zh } from '../../client/locales.ts'
 afterEach(cleanup)
 
 const t = (key: keyof typeof zh) => zh[key]
+it('keeps one newline in the paragraph text for both soft and hard breaks', () => {
+  const view = render(<ReplyContent t={t} text={'甲\n乙'} streaming />)
+  expect(view.container.querySelector('p')?.textContent).toBe('甲\n乙')
+  view.rerender(<ReplyContent t={t} text={'甲  \n乙'} />)
+  expect(view.container.querySelector('p')?.textContent).toBe('甲\n乙')
+})
+
 const chartStart = '\x60\x60\x60athena-chart'
 const chartEnd = '\x60\x60\x60'
 
