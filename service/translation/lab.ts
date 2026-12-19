@@ -142,8 +142,15 @@ export class TranslationLab {
     return decode(row) ?? this.pinned(session) ?? this.ordinary()
   }
 
-  capture(session:string,request:string,_text:string,refs:readonly {fileId:string;versionId:string}[]) {
+  capture(session:string,request:string,_text:string,refs:readonly {fileId:string;versionId:string}[],expected?:Mode) {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
+    // This precondition can only narrow admission. A stale draft must never turn
+    // into a daily request if another window changes the settings first.
+    if (expected!==undefined) {
+      const {comparison}=this.selections()
+      if (!comparison.compare || comparison.mode!==expected || existing || this.pinned(session) || !this.emptySide(session))
+        throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
+    }
     if (existing) return existing
     let actual = this.pinned(session)
     if (!actual) {

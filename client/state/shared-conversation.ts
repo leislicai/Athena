@@ -203,6 +203,9 @@ export class SharedConversation implements ConversationStore {
     const submitted = performance.now()
     const trimmed = text.trim()
     if (!trimmed || this.disposed || this.state.sending) return false
+    const side = this.state.sideChatId
+    const expectedComparison = this.services.lab?.requiredMode(side)
+    if (expectedComparison === false) return false
     // An empty companion is local. Only the first real submission needs a host session.
     if (this.state.phase === 'draft') {
       this.patch({ sending: true, phase: 'connecting', error: null })
@@ -255,6 +258,7 @@ export class SharedConversation implements ConversationStore {
           mode: 'queue',
           text: trimmed,
           refs,
+          ...(expectedComparison ? {expectedComparison} : {}),
           ...(discussionTaskId === undefined ? {} : { discussionTaskId }),
           elapsedMs: Math.ceil(performance.now()-submitted),
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -264,10 +268,12 @@ export class SharedConversation implements ConversationStore {
         abandonSubmission = undefined
         if (assistant !== undefined) await this.services.athena.assistantRequestSelectionClear({ sessionId: binding.sessionId, requestId })
         console.warn('[athena-client] prompt rejected', result.error.code)
+        if (expectedComparison) void this.services.lab?.load()
         this.patch({ error: 'prompt' })
         return false
       }
       abandonSubmission = undefined
+      if (expectedComparison && side) this.services.lab?.releaseDraft(side)
       onAccepted?.(requestId)
       return true
     } catch (error: unknown) {

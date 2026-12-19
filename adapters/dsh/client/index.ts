@@ -56,7 +56,13 @@ export async function apply(ctx: Context): Promise<void> {
 
   const sessionRemote = ctx.remote.session
   await ctx.inject(['remote.athena'], (scope) => {
+    const lab = new LabStore({
+      get: () => scope.remote.athena.labGet(),
+      set: request => scope.remote.athena.labSet(request),
+      preferences: request => scope.remote.athena.questionPreferenceSet(request),
+    })
     const createConversation = () => new SharedConversation({
+      lab,
       sessions: scope.sessions,
       athena: {
         summaryReview: request => scope.remote.athena.summaryReview(request),
@@ -75,11 +81,6 @@ export async function apply(ctx: Context): Promise<void> {
       },
     })
     const conversation = createConversation()
-    const lab = new LabStore({
-      get: () => scope.remote.athena.labGet(),
-      set: request => scope.remote.athena.labSet(request),
-      preferences: request => scope.remote.athena.questionPreferenceSet(request),
-    })
     scope.on('connection/reset', () => lab.reconnect())
     const modelConnections = new ModelConnectionsStore(scope, conversation)
     scope.effect(() => {

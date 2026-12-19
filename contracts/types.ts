@@ -1018,6 +1018,8 @@ export interface AthenaExecutionFileInputsValue {
 }
 /** Send user text and separately persisted file references in one session prompt. */
 export interface AthenaLibrarySendWithResourcesRequest {
+  /** Require this mode in an empty, isolated comparison. Never select or enable it. */
+  readonly expectedComparison?: AthenaLabMode
   /** Duration only, never compare wall clocks across processes. */
   readonly elapsedMs?: number
   readonly sessionId: SessionId

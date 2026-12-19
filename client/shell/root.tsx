@@ -10,6 +10,7 @@ import { IdentityProvider } from './identity.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
 import { LabProvider } from '../conversation/consultation.tsx'
 import { FirstTurnComparison } from '../conversation/first-comparison.tsx'
+import { ComparisonDraft } from '../conversation/comparison-draft.tsx'
 import { QuestionsContext } from '../conversation/question-panel.tsx'
 import { ApprovalCard, ApprovalNotice } from './approval-card.tsx'
 import { QuickBar } from './quick-bar.tsx'
@@ -141,6 +142,7 @@ export function AthenaRoot({
               if (other.id === id) { setSideBySide(false); other.choose(null) }
               if (change.action === 'delete') {
                 drafts.delete(id)
+                lab.releaseDraft(change.id)
                 positions.delete(id)
                 other.positions.delete(id)
                 if (shortcut.chat.getSnapshot().sideChatId === change.id) shortcut.chat.useSession(null)
@@ -206,9 +208,13 @@ export function AthenaRoot({
         </div> : null}
         {pending !== undefined ? <ApprovalCard t={t} pending={pending} /> : state.approvalIssue !== undefined
           ? <ApprovalNotice t={t} issue={state.approvalIssue} stop={() => { void conversation.stop() }} /> : null}
-        {mode === 'workspace' && split && parallel && workState.sideChats &&
+        {mode === 'workspace' && split && parallel && workState.sideChats && <>
           <FirstTurnComparison t={t} chats={workState.sideChats}
-            leftId={topic} rightId={rightId} left={state} right={other.state}/>}
+            leftId={topic} rightId={rightId} left={state} right={other.state}/>
+          <ComparisonDraft t={t} library={library} chats={workState.sideChats}
+            leftId={topic} rightId={rightId} left={state} right={other.state} prepare={other.prepareComparison}
+            blank={!other.state.sending && !other.state.running && other.state.draft==='' && other.files.length===0}/>
+        </>}
         {mode === 'workspace' ? (
           <div className={css.panes} data-split={split}>
           {renderWorkspaceContent({

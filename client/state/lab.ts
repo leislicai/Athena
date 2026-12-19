@@ -30,6 +30,9 @@ type Snapshot = {
 /** Only show confirmed values. A delayed read may never undo a completed save. */
 export class LabStore {
   private readonly listeners = new Set<() => void>()
+  // Shared by the two panes for the lifetime of their in-memory drafts only.
+  // Never store the copied prompt, files, answer or source chat here.
+  private readonly prepared = new Set<string>()
   private snapshot: Snapshot = {}
   private generation = 0
 
@@ -44,6 +47,25 @@ export class LabStore {
   private publish(snapshot: Snapshot) {
     this.snapshot = snapshot
     this.listeners.forEach(listener => listener())
+  }
+
+  protectDraft(sideId:string) {
+    const {value,saving,error}=this.snapshot
+    if (!sideId || !value?.compare || saving || error) return false
+    this.prepared.add(sideId)
+    this.publish({...this.snapshot})
+    return true
+  }
+
+  /** undefined = ordinary draft, false = protected and currently blocked. */
+  requiredMode(sideId:string | null | undefined) {
+    if (!sideId || !this.prepared.has(sideId)) return
+    const {value,saving,error}=this.snapshot
+    return value?.compare && !saving && !error ? value.compareMode : false
+  }
+
+  releaseDraft(sideId:string) {
+    if (this.prepared.delete(sideId)) this.publish({...this.snapshot})
   }
 
   async load(afterFailure = false): Promise<void> {

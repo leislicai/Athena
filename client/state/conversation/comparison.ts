@@ -88,3 +88,27 @@ export function comparisonOf({ chats, leftId, rightId, left, right }: Comparison
 }
 
 export type FirstComparison = NonNullable<ReturnType<typeof comparisonOf>>
+
+/** A separate, explicit path for preparing a blank right-hand draft. Only
+ * project the human text and lookup identity. Never expose the answers here. */
+export function firstInputOf({chats,leftId,rightId,left,right}: ComparisonPanes) {
+  if (!right.sideChatId || rightId!=='side:'+right.sideChatId || leftId===rightId ||
+    right.phase!=='draft' || right.sessionId!==null || right.messages.length ||
+    (left.mainSessionId && right.mainSessionId && left.mainSessionId!==right.mainSessionId) ||
+    chats.some(chat=>chat.id===right.sideChatId)) return
+  const chat=visible(chats,leftId,left)
+  if (!chat || !chat.labGroup || !['native','smart','custom'].includes(chat.labGroup)) return
+  const key=checked(chat)
+  const count=chat.labCount
+  if(!key || count===undefined || !Number.isSafeInteger(count) || count<0 || count>100 ||
+    first(left,key.requestId).status!=='ended') return
+  const row=left.messages.find(m=>m.role==='user')
+  if (!row?.text.trim() || !Number.isSafeInteger(Number(row.id)) || Number(row.id)<=0 ||
+      String(Number(row.id))!==row.id || row.text!==row.text.trim()) return
+  return {
+    source:chat.sessionId, target:right.sideChatId, count, group:chat.labGroup, digest:key.digest,
+    prompt:{id:row.id,requestId:key.requestId,role:'user' as const,text:row.text},
+  }
+}
+
+export type FirstInput = NonNullable<ReturnType<typeof firstInputOf>>

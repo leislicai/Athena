@@ -47,6 +47,8 @@ export interface SessionRemoteFace {
 
 /** Services the conversation reads. */
 export interface SharedConversationServices {
+  /** Keep a prepared first comparison isolated across both workspace panes. */
+  readonly lab?: Pick<import('../lab.ts').LabStore, 'requiredMode' | 'releaseDraft' | 'load'>
   /** Official Client session service. */
   readonly sessions: ISessions
   /** Generated Athena Remote face. */

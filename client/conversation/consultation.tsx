@@ -7,6 +7,7 @@ import css from './consultation.module.css'
 type Labels = {t:(key:AthenaKey)=>string}
 type Lab = {store:LabStore; state:ReturnType<LabStore['getSnapshot']>}
 const LabContext=createContext<Lab|undefined>(undefined)
+export const useLab = () => useContext(LabContext)
 const styles={balanced:'lab.balanced',more:'lab.more',fewer:'lab.fewer',auto:'lab.auto'} as const
 const ratings={missed:'lab.missed',right:'lab.right',excess:'lab.excess'} as const
 const options=['missed','right','excess'] as const
@@ -17,7 +18,7 @@ export function LabProvider({store,children}:{store:LabStore;children:ReactNode}
   return <LabContext.Provider value={{store,state}}>{children}</LabContext.Provider>
 }
 
-export function ComparisonNote({t,chat,empty}:{chat:AthenaSideChat|undefined;empty:boolean} & Labels){
+export function ComparisonNote({t,chat,empty,prepared}:{chat:AthenaSideChat|undefined;empty:boolean;prepared?:boolean} & Labels){
   const lab=useContext(LabContext)
   if(chat?.labLegacy)return <p className={css.note}>{t('lab.legacy')}</p>
   if(!chat?.labGroup && !(empty && lab?.state.value?.compare))return null
@@ -25,7 +26,7 @@ export function ComparisonNote({t,chat,empty}:{chat:AthenaSideChat|undefined;emp
     {chat?.labGroup ? <> · {labModeName(t,chat.labGroup)} · {labInputLabel(t,chat)} · {t('lab.files')} {chat.labCount}
       {chat.labStyle && <> · {t(styles[chat.labStyle])}</>}</> :
       lab?.state.value && <> · {labModeName(t,lab.state.value.compareMode)}</>}
-    {empty && <><br/>{t('lab.attach')}</>}
+    {empty && <><br/>{t(prepared?'pair.prepared':'lab.attach')}</>}
   </p>
 }
 

@@ -59,7 +59,7 @@ export function useSplitView({
     conversation={other.chat} work={work} goals={goals} library={library} memory={memory}
     assistantChoice={other.assistant} assistants={assistantState.assistants}
     onAssistantChoice={(choice, submitted) => other.setAssistant(current => !submitted || current === submitted ? choice : current)}
-    focusTick={1} onRetry={() => { void other.chat.open() }}
+    focusTick={other.focusTick} onRetry={() => { void other.chat.open() }}
     onStartNewWorkFromArtifact={startNewWorkFromArtifact} onContinueArtifactWork={continueArtifactWork}
   /> : null
   return {

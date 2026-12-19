@@ -1120,7 +1120,7 @@ export class AthenaAppApi extends TypertRemoteService {
       request:request.requestId,origin:'chat' as const,text:request.text}
     store.atomic(() => {
       if (store.translation.ledger.ticket(input)) throw new Error('这条消息已登记，请查看原消息。')
-      store.translation.lab.capture(input.session,input.request,input.text,request.refs)
+      store.translation.lab.capture(input.session,input.request,input.text,request.refs,request.expectedComparison)
       store.translation.ledger.receive(input,Number.isFinite(request.elapsedMs)?request.elapsedMs:0)
       if (request.refs.length) this.libraryStore().stageSend(request)
       store.upsertBinding({ requestId: request.requestId, sessionId: request.sessionId, taskId: taskId ?? undefined, origin: 'human' })

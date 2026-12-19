@@ -53,18 +53,24 @@ export function completeSubmission(session:string | null, row:ConversationMessag
   return group.map(draftOf)
 }
 
-/** Refresh after an explicit click. Never write a stale set from an earlier render. */
-export async function confirmSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
-  row:ConversationMessage, displayed:readonly LibraryDraftResource[]) {
+export async function fetchSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
+  row:ConversationMessage) {
   const seq = sequence(row.id)
-  if (!seq || !row.requestId || !session || !displayed.length) return
+  if (!seq || !row.requestId || !session) return
   try {
     const page = await library.messageResourcesBatch({
       sessionId:brandString<SessionId>(session),messageSeqs:[seq],lastRequestId:row.requestId,
     })
-    const current = completeSubmission(session,row,page?.[row.id] ?? [])
-    if (current && JSON.stringify(current) === JSON.stringify(displayed)) return current
+    return completeSubmission(session,row,page?.[row.id] ?? [])
   } catch { /* Keep the draft unchanged if the Host is unavailable. */ }
+}
+
+/** Refresh after an explicit click. Never write a stale set from an earlier render. */
+export async function confirmSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
+  row:ConversationMessage, displayed:readonly LibraryDraftResource[]) {
+  if (!displayed.length) return
+  const current = await fetchSubmission(library,session,row)
+  if (current && JSON.stringify(current) === JSON.stringify(displayed)) return current
 }
 
 /** Respect the last visible human message. A plain next turn ends the suggestion. */

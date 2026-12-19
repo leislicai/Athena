@@ -142,6 +142,28 @@ it('keeps equal text from different document blocks separate across isolated cha
   expect(store.conversation(mainId).sideChats!.find(c=>c.id==='a')?.labCheck?.digest).toBe(firstDigest)
 })
 
+it('only admits a prepared comparison into a fresh side chat with the displayed mode still enabled',async()=>{
+  const {store,mainId,sideId,db}=await setup([])
+  const lab=store.translation.lab
+  const capture=(id:string,session:string=sideId)=>lab.capture(session,id,'same question',[],'native')
+  expect(()=>capture('off')).toThrow()
+  lab.set('compare',true)
+  lab.set('smart',true,'comparison')
+  expect(()=>capture('changed')).toThrow()
+  lab.set('native',true,'comparison')
+  expect(()=>capture('main',mainId)).toThrow()
+  lab.set('compare',false)
+  expect(()=>capture('disabled')).toThrow()
+  expect(db.prepare('SELECT * FROM tr_run').all()).toHaveLength(0)
+  expect(lab.pinned(sideId)).toBeUndefined()
+  lab.set('compare',true)
+  lab.set('native',true,'comparison')
+  expect(capture('prepared')).toMatchObject({mode:'native',compare:true,count:0,isolation:2})
+  expect(()=>capture('not-first')).toThrow()
+  expect(lab.read().mode).toBe('smart')
+  expect(db.prepare('SELECT * FROM tr_run').all()).toHaveLength(1)
+})
+
 it('keeps ordinary chat on the everyday policy when another pane starts or stops comparing',async()=>{
   const {store,adapter,send,db,sideId,mainId}=await setup([textResponse('α'),textResponse('β'),textResponse('γ')])
   const lab=store.translation.lab

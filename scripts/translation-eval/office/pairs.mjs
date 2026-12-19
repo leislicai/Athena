@@ -23,7 +23,8 @@ import { offline } from './offline.mjs'
 const client = join(dsh,'apps/athena-client/src/client/state/conversation')
 const { messagesOf } = await import(join(client,'messages.ts'))
 const { lazyComparisonMetrics } = await import(join(client,'metrics.ts'))
-const { comparisonOf } = await import(join(client,'comparison.ts'))
+const { comparisonOf,firstInputOf } = await import(join(client,'comparison.ts'))
+const { fetchSubmission,confirmSubmission } = await import(join(client,'../../conversation/use-message-resources.ts'))
 const host=await loadHost('current')
 const ctx=new Context()
 const db=await host.openWorkDatabase(':memory:')
@@ -37,10 +38,12 @@ const options=[{label:'A',description:'对象一-μ'},{label:'B',description:'�
 const full={prompt_tokens:60,completion_tokens:10,total_tokens:70,prompt_tokens_details:{cached_tokens:25}}
 const zero={prompt_tokens:0,completion_tokens:0,total_tokens:0}
 const scenarios={
-  base:{}, control:{mode:'native'}, custom:{mode:'custom'}, preference:{style:'more'},
+  base:{}, control:{mode:'native',copy:'base'}, custom:{mode:'custom'}, preference:{style:'more'},
   selection:{mode:'native',answer:'A'}, description:{mode:'native',description:'其他对象-κ'},
   typed:{mode:'native',typed:true}, chat:{mode:'native',chat:true}, partial:{mode:'native',partial:true},
   changed:{mode:'native',maxTokens:2048}, different:{mode:'native',prompt:prompt+'β'}, unasked:{mode:'native',unasked:true},
+  fromChat:{mode:'native',copy:'chat'},
+  both:{mode:'native',followup:true}, fromBoth:{mode:'native',copy:'both'},
 }
 let current
 const wire=await offline(body=>{
@@ -49,16 +52,18 @@ const wire=await offline(body=>{
   assert(text.includes(host.isolation))
   assert.equal(text.includes(host.guidance.split('\n')[0]),config.mode!=='native')
   assert.deepEqual(body.tools.map(t=>t.function.name),['ask_user_question'])
-  assert(!text.includes(excluded))
+  assert(!text.includes(excluded) && !text.includes('later-version-Δ'))
   assert(!text.includes('agent-loop-v8'))
-  assert(!text.includes('回执-') && (!text.includes('附加信息-σ') || config.chat && step>0),'Foreign answer in '+id)
+  const later=(config.chat && step===1) || (config.followup && step===2)
+  assert(!text.includes('回执-') || (later && text.includes('回执-'+id)),'Foreign reply in '+id)
+  assert.equal(text.includes('附加信息-σ'),!!later,'Unexpected follow-up in '+id)
   assert(!/\/Users\/|(?:sk-|ghp_)[\w-]{20,}/.test(text))
   if(step===0){
     assert.equal(text.split(excerpt).length-1,1)
     assert.equal(text.split(config.prompt??prompt).length-1,1)
     current.first=hash(body)
   }
-  if(!config.chat)assert.equal(text.split(excerpt).length-1,1)
+  if(!later)assert.equal(text.split(excerpt).length-1,1)
   current.step++
   return {step,partial:config.partial}
 },()=>{
@@ -103,27 +108,48 @@ try {
   const {file,version}=await library.importFile(path)
   const refs=[{fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message',excerpt}]
   lab.set('compare',true)
-  const panes={}, receipts=[]
+  const panes={}, receipts=[],copies=[]
+  const lookup={messageResourcesBatch:async q=>library.messageLinksForSequences(q.sessionId,q.messageSeqs,q.lastRequestId)}
   for(const [id,config] of Object.entries(scenarios)){
+    let draft
+    if (config.copy) {
+      const input=firstInputOf({chats:store.conversation(main).sideChats,left:panes[config.copy],
+        leftId:'side:'+config.copy,rightId:'side:'+id,right:{phase:'draft',sideChatId:id,sessionId:null,messages:[]}})
+      assert.equal(input.prompt.text,prompt)
+      assert.equal(input.count,1)
+      const displayed=await fetchSubmission(lookup,input.source,input.prompt)
+      assert.equal(displayed.length,1)
+      if(id==='control'){
+        writeFileSync(path,'later-version-Δ')
+        const next=await library.importFile(path)
+        assert.equal(next.version.versionNumber,2)
+      }
+      const verified=await confirmSubmission(lookup,input.source,input.prompt,displayed)
+      assert.equal(verified[0].versionNumber,1)
+      draft={text:input.prompt.text,refs:verified.map(item=>item.ref)}
+      assert.deepEqual(draft,{text:prompt,refs})
+      copies.push({id,from:config.copy,version:verified[0].versionNumber,latest:2,selected:verified[0].ref.excerpt===excerpt})
+    }
     const session=SessionId(randomUUID())
     store.addSideSession(main,id,session)
     lab.preferences.update({action:'set',mode:config.style??'balanced'})
     lab.set(config.mode??'smart',true,'comparison')
     const agent=await ctx.agentLoop.create(session,{...route,maxTokens:config.maxTokens??4096})
     current={id,config,step:0}
-    async function send(text,selected=[]){
+    async function send(text,selected=[],required){
       const rpcId=randomUUID()
-      lab.capture(session,rpcId,text,selected)
+      lab.capture(session,rpcId,text,selected,required)
       if(selected.length)library.stageSend({sessionId:session,requestId:rpcId,refs:selected,mode:'queue'})
       agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
       await agent.whenIdle()
     }
-    await send(config.prompt??prompt,refs)
-    if(config.chat)await send('附加信息-σ')
+    if (draft) await send(draft.text,draft.refs,config.mode)
+    else await send(config.prompt??prompt,refs)
+    if(config.chat || config.followup)await send('附加信息-σ')
     const events=agent.session.snapshotEvents()
     assert.deepEqual(events.flatMap(e=>e.type==='turn/end'?[e.data.reason.kind]:[]),
-      config.chat?['completed','completed']:['completed'],id)
-    assert.equal(current.step,config.unasked?1:2)
+      config.chat || config.followup?['completed','completed']:['completed'],id)
+    assert.equal(current.step,config.followup?3:config.unasked?1:2)
     const entries=events.map(event=>({type:'event',event}))
     panes[id]={sessionId:session,sideChatId:id,mainSessionId:main,phase:'subscribed',
       messages:messagesOf(entries),comparisonMetrics:lazyComparisonMetrics(entries)}
@@ -137,7 +163,7 @@ try {
     assert.equal(pair.input,['changed','different'].includes(id)?'different':'matched',id)
     assert.equal(pair.samePolicy,id==='custom',id)
     assert.equal(pair.questions,['selection','description','typed','chat','unasked'].includes(id)?'different':'matched',id)
-    assert.equal(pair.later,id==='chat',id)
+    assert.equal(pair.later,id==='chat' || id==='both',id)
     assert.equal(pair.left.total,140,id)
     assert.equal(pair.right.total,id==='partial'?undefined:['chat','unasked'].includes(id)?70:140,id)
     assert.equal(pair.left.status,'ended',id)
@@ -149,11 +175,11 @@ try {
   })
   assert.equal(receipts[0].first,receipts.find(r=>r.id==='custom').first)
   const control=receipts.find(r=>r.id==='control')
-  for(const r of receipts.filter(r=>['typed','description','selection','unasked','partial','chat'].includes(r.id)))
+  for(const r of receipts.filter(r=>['typed','description','selection','unasked','partial','chat','fromChat','both','fromBoth'].includes(r.id)))
     assert.equal(r.first,control.first,r.id)
   assert.equal(lab.preferences.read().votes.length,0)
   console.log(JSON.stringify({sessions:receipts.length,requests:receipts.reduce((n,r)=>n+r.requests,0),
-    sourceCopiesPerInitial:1,compared:pairs.length,pairs},null,2))
+    sourceCopiesPerInitial:1,compared:pairs.length,copies,pairs},null,2))
 }finally{
   wire.close()
   try {await ctx.fiber.dispose()} finally {db.close();rmSync(root,{recursive:true,force:true})}

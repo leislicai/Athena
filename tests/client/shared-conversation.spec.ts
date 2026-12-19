@@ -3,6 +3,7 @@ import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { SessionBinding, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SharedConversation, messagesOf, type ConversationState } from '../../client/state/shared-conversation.ts'
+import { LabStore } from '../../client/state/lab.ts'
 import type { AssistantChoice } from '../../client/state/assistants.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
 import { hasVisibleAssistantContent } from '../../client/conversation/message-visibility.ts'
@@ -87,6 +88,41 @@ describe('assistant selection on resource prompts', () => {
     expect(librarySendWithResources).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-a', requestId, text: 'use this source', refs, elapsedMs: expect.any(Number) }))
     expect(prompt).not.toHaveBeenCalled()
   })
+})
+
+it('keeps the comparison requirement until acceptance and never downgrades during a settings change',async()=>{
+  const config={mode:'smart' as const,compareMode:'native' as const,compare:true,guide:true,audit:false}
+  const lab=new LabStore({get:async()=>({ok:true,value:{...config}}),set:vi.fn()})
+  await lab.load()
+  expect(lab.protectDraft('side')).toBe(true)
+  const abandon=vi.fn()
+  const beginSubmission=vi.fn(()=>({requestId:'try',abandon}))
+  const send=vi.fn().mockResolvedValueOnce({ok:false,error:{code:'changed'}}).mockResolvedValue({ok:true})
+  const conversation=new SharedConversation({lab,sessions:{} as never,remoteSession:{} as never,
+    athena:{librarySendWithResources:send} as never})
+  const mutable=conversation as unknown as {state:ConversationState;binding:SessionBinding}
+  mutable.state={...conversation.getSnapshot(),draft:'prepared',phase:'subscribed',sessionId:'chat',sideChatId:'side'}
+  mutable.binding={sessionId:'chat',session:{beginSubmission}} as unknown as SessionBinding
+  config.compare=false
+  await lab.load()
+  expect(await conversation.send('prepared')).toBe(false)
+  expect(beginSubmission).not.toHaveBeenCalled()
+  expect(lab.requiredMode('side')).toBe(false)
+  config.compare=true
+  await lab.load()
+  config.compare=false
+  expect(await conversation.send('prepared')).toBe(false)
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedComparison:'native',text:'prepared'}))
+  expect(abandon).toHaveBeenCalledOnce()
+  expect(conversation.getSnapshot().draft).toBe('prepared')
+  expect(lab.requiredMode('side')).toBe(false)
+  config.compare=true
+  await lab.load()
+  expect(await conversation.send('prepared')).toBe(true)
+  expect(lab.requiredMode('side')).toBeUndefined()
+  expect(send.mock.calls[1]![0].expectedComparison).toBe('native')
+  await conversation.send('later')
+  expect(send.mock.calls[2]![0]).not.toHaveProperty('expectedComparison')
 })
 
 it('never stops the replacement session when a question control outlives its chat', async () => {

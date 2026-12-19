@@ -19,7 +19,9 @@ export function useAlongside({ chat, records }: ConversationPane, drafts: Map<st
   const epoch = useRef(0)
   const [files, updateFiles] = useState<Draft['files']>([])
   const [assistant, setAssistant] = useState<AssistantChoice | null>(null)
+  const [focusTick,focusComposer] = useState(1)
   const positions = useRef(new Map<string | null, number>())
+  const generation = epoch.current
 
   function choose(next: string | null, newDraft = false) {
     if (chat.getSnapshot().sending) return
@@ -61,6 +63,20 @@ export function useAlongside({ chat, records }: ConversationPane, drafts: Map<st
     chat.setDraft(text)
   }
 
-  return { id, choose, files, getFiles, setFiles, quoteTarget, setText, assistant, setAssistant, positions: positions.current,
+  /** Only a locally created blank side chat may receive the two fields together. */
+  function prepareComparison(side:string, value:Draft, protect:()=>boolean) {
+    const current=chat.getSnapshot()
+    if (generation!==epoch.current || !id || id!=='side:'+side || active.current!==id ||
+      current.sideChatId!==side || current.phase!=='draft' || current.sessionId!==null ||
+      current.sending || current.running || current.messages.length || current.draft!=='' ||
+      getFiles().length || !value.text.trim() || !protect()) return false
+    drafts.set(id,value)
+    updateFiles(value.files)
+    chat.setDraft(value.text)
+    focusComposer(n=>n+1)
+    return true
+  }
+
+  return { id, choose, files, getFiles, setFiles, quoteTarget, setText, prepareComparison, focusTick, assistant, setAssistant, positions: positions.current,
     state, index, chat, records }
 }
