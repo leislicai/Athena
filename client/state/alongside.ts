@@ -35,12 +35,16 @@ export function useAlongside({ chat, records }: ConversationPane, drafts: Map<st
     updateFiles(value)
   }
 
+  function getFiles(): Draft['files'] {
+    return id === undefined ? [] : drafts.get(id)?.files ?? []
+  }
+
   function setText(text: string) {
     if (id === undefined) return
     drafts.set(id, { text, files: drafts.get(id)?.files ?? [] })
     chat.setDraft(text)
   }
 
-  return { id, choose, files, setFiles, setText, assistant, setAssistant, positions: positions.current,
+  return { id, choose, files, getFiles, setFiles, setText, assistant, setAssistant, positions: positions.current,
     state, index, chat, records }
 }

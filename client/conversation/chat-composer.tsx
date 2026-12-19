@@ -1,5 +1,6 @@
 import { Composer } from './composer.tsx'
 import { previousAttachments } from './use-message-resources.ts'
+import { withoutSubmitted } from '../state/library/draft.ts'
 import { citationFields } from '../../contracts/resource-reference.ts'
 import css from './conversation.module.css'
 import { type ConversationPageProps } from './page-types.tsx'
@@ -24,6 +25,13 @@ export function renderChatComposer({
   onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
   onAssistantChoice
 }: Inputs) {
+  // A new side chat acquires its first session ID while the prompt is in flight.
+  // A different pane or a replacement session must never receive its callbacks.
+  function ownsDraft() {
+    const current = conversation.getSnapshot()
+    return current.sideChatId === state.sideChatId && (!state.sessionId || current.sessionId === state.sessionId)
+  }
+  const liveFiles = () => companion ? companion.getFiles() : library.getSnapshot().draftResources
   return (
     <div className={css.footArea}>
       {above ? <button type="button" className={css.jump} onClick={() => {
@@ -52,6 +60,9 @@ export function renderChatComposer({
           stop: () => conversation.stop(), setDraft: text => setDraft(text),
         }}
         state={state}
+        onDraftChange={(text, submitted) => {
+          if (submitted === undefined || (ownsDraft() && conversation.getSnapshot().draft === submitted)) setDraft(text)
+        }}
         focusTick={focusTick}
         sendBlocked={blocked}
         previousResources={previousAttachments(state,messageResources)}
@@ -63,10 +74,17 @@ export function renderChatComposer({
         }))}
         assistantTaskId={assistantTaskId}
         library={library}
-        onAttach={item => setDraftFiles([...draftFiles.filter(file => file.ref.fileId !== item.ref.fileId), item])}
+        onAttach={item => {
+          if (ownsDraft()) setDraftFiles([...liveFiles().filter(file => file.ref.fileId !== item.ref.fileId), item])
+        }}
         onAddResources={openPicker}
         onRemoveResource={fileId => setDraftFiles(draftFiles.filter(item => item.ref.fileId !== fileId))}
-        onClearResources={() => setDraftFiles([])}
+        onClearResources={() => {
+          if (!draftFiles.length || !ownsDraft()) return
+          const current = liveFiles()
+          const remaining = withoutSubmitted(current, draftFiles)
+          if (remaining.length !== current.length) setDraftFiles(remaining)
+        }}
         runningResourceNote={t('library.nextRun')}
         assistantChoice={assistantChoice}
         assistants={assistants}

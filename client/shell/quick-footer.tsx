@@ -1,4 +1,5 @@
 import { Composer } from '../conversation/composer.tsx'
+import { withoutSubmitted } from '../state/library/draft.ts'
 import css from './quick.module.css'
 import { Icon, nextAction, primaryLabel, type QuickPanelProps } from './quick-panel-types.tsx'
 import type { useQuickRoute } from './use-quick-route.tsx'
@@ -48,16 +49,22 @@ export function renderQuickFooter({
           stop: () => conversation.stop(), setDraft: text => conversation.setDraft(text),
         }}
         state={{ ...state, running: workingHere, sending: state.sending || newSubmitting }} focusTick={1}
-        draft={draft.text} onDraftChange={text => onDraftChange(draftId, { text })}
+        draft={draft.text} onDraftChange={(text, submitted) => onDraftChange(draftId, submitted === undefined
+          ? { text } : current => current.text === submitted ? { text } : {})}
         sendBlocked={isNew ? busyElsewhere || (state.running && newRequests.length > 0) : !selected} assistantChoice={draft.assistant} assistants={assistants}
-        onAssistantChoice={assistant => onDraftChange(draftId, { assistant })}
+        onAssistantChoice={(assistant, submitted) => onDraftChange(draftId, !submitted
+          ? { assistant } : current => current.assistant === submitted ? { assistant } : {})}
         resources={draft.resources.map(item => item.ref)}
         selectedResources={draft.resources.map(item => ({ ...item.ref, fileName: item.fileName, versionNumber: item.versionNumber }))}
         {...library ? { library } : {}}
-        onAttach={item => onDraftChange(draftId, { resources: [...draft.resources.filter(file => file.ref.fileId !== item.ref.fileId), item] })}
+        onAttach={item => onDraftChange(draftId, current => ({
+          resources: [...current.resources.filter(file => file.ref.fileId !== item.ref.fileId), item],
+        }))}
         onAddResources={() => onAddResources(draftId)}
-        onRemoveResource={fileId => onDraftChange(draftId, { resources: draft.resources.filter(item => item.ref.fileId !== fileId) })}
-        onClearResources={() => onDraftChange(draftId, { resources: [] })}
+        onRemoveResource={fileId => onDraftChange(draftId, current => ({
+          resources: current.resources.filter(item => item.ref.fileId !== fileId),
+        }))}
+        onClearResources={() => onDraftChange(draftId, current => ({ resources: withoutSubmitted(current.resources, draft.resources) }))}
         runningResourceNote={t('library.nextRun')} />
     </div> : null}
     </>

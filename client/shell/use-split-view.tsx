@@ -57,7 +57,8 @@ export function useSplitView({
     onRequest={attach} topicWorkId={other.state.sessionId === null ? null : other.index?.discussionTaskIds?.at(-1) ?? null}
     blocked={false} t={t} state={other.state} companion={{ ...other, onRead: () => { readingAlongside.current = true } }}
     conversation={other.chat} work={work} goals={goals} library={library} memory={memory}
-    assistantChoice={other.assistant} assistants={assistantState.assistants} onAssistantChoice={other.setAssistant}
+    assistantChoice={other.assistant} assistants={assistantState.assistants}
+    onAssistantChoice={(choice, submitted) => other.setAssistant(current => !submitted || current === submitted ? choice : current)}
     focusTick={1} onRetry={() => { void other.chat.open() }}
     onStartNewWorkFromArtifact={startNewWorkFromArtifact} onContinueArtifactWork={continueArtifactWork}
   /> : null

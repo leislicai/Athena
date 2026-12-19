@@ -72,8 +72,8 @@ function composer() {
     const [draft,setDraft]=useState('the second choice')
     const [draftFiles,setDraftFiles]=useState<readonly LibraryDraftResource[]>(initial)
     const props={t:(key:keyof typeof zh)=>(english?en:zh)[key],state:{...view,phase:'subscribed',draft,running,sending},
-      conversation:{send,setDraft},topicId:null,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
-      notice:null,memoryState:{},libraryState:{},library:{catalog},messageResources:{'3':links},
+      conversation:{send,setDraft,getSnapshot:()=>({...view,draft})},topicId:null,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
+      notice:null,memoryState:{},libraryState:{},library:{catalog,getSnapshot:()=>({draftResources:draftFiles})},messageResources:{'3':links},
       onAssistantChoice:vi.fn(),assistants:[],assistantChoice:null,openPicker:vi.fn()} as unknown as Inputs
     return <QuestionsContext.Provider value={queue}>{renderChatComposer(props)}</QuestionsContext.Provider>
   }

@@ -43,7 +43,9 @@ export function useWorkspacePanes({
       memory={memory}
       assistantChoice={assistantState.requestChoice}
       assistants={assistantState.assistants}
-      onAssistantChoice={choice => assistants.setRequestChoice(choice)}
+      onAssistantChoice={(choice, submitted) => {
+        if (!submitted || assistants.getSnapshot().requestChoice === submitted) assistants.setRequestChoice(choice)
+      }}
       focusTick={focusTick}
       onRetry={() => { void conversation.open() }}
       onStartNewWorkFromArtifact={startNewWorkFromArtifact}

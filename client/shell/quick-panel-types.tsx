@@ -38,7 +38,7 @@ export interface QuickPanelProps {
   readonly pending: PendingApproval | undefined
   readonly assistants: readonly AthenaAssistantSummary[]
   readonly drafts: Readonly<Partial<Record<string, QuickWorkDraft>>>
-  readonly onDraftChange: (taskId: string, patch: Partial<QuickWorkDraft>) => void
+  readonly onDraftChange: (taskId: string, patch: Partial<QuickWorkDraft> | ((current: QuickWorkDraft) => Partial<QuickWorkDraft>)) => void
   readonly library?: LibraryStore
   readonly onAddResources: (taskId: string) => void
   readonly onSupplement: (taskId: string) => Promise<boolean>

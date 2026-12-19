@@ -4,6 +4,12 @@ import { type LibraryDraftResource } from './contracts.ts'
 
 type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'remote' | 'stageCitation' | 'state'>
 
+/** New selections, including another passage of the same version, own new draft entries. */
+export function withoutSubmitted(current: readonly LibraryDraftResource[], submitted: readonly LibraryDraftResource[]) {
+  const sending = new Set(submitted)
+  return current.filter(entry => !sending.has(entry))
+}
+
 /** Update the unsent composer selection only; no reference is written yet. */
 export function setDraftResources(ctx: Access, draftResources: readonly LibraryDraftResource[]): void {
   ctx.patch({ draftResources: [...draftResources] })
