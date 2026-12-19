@@ -96,6 +96,7 @@ export function renderTurnRow({
           <article
             id={`${companion ? "alongside-" : ""}message-${message.id}`}
             className={message.role === 'user' ? css.userMessage : css.assistantMessage}
+            data-comparison-stats={metrics ? true : undefined}
           >
             {!showBody || message.supplemental ? null : <span className={css.role}>{message.role === 'user' ? t('role.user') : message.role === 'tool' ? t('memory.proposalTitle') : t('role.assistant')}</span>}
             {!showBody ? null : message.role === 'tool' && proposal !== undefined

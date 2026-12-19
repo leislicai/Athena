@@ -33,6 +33,9 @@
 :global([data-chat-page]) .record[data-output=false] { display: block; height: 0; }
 :global([data-chat-page]) .record[data-output=false] > .toggle { opacity: 0; }
 :global([data-chat-page]) article:is(:hover,:focus-within) .record[data-output=false] > .toggle { opacity: 1; }
+/* An interactive stats row follows the activity link in a comparison. */
+:global([data-chat-page]) [data-comparison-stats] > .record[data-output=false] { height: auto; }
+:global([data-chat-page]) [data-comparison-stats] > .record[data-output=false] > .toggle { opacity: 1; padding-inline: 0; }
 .recordBody {
   box-sizing: border-box;
   max-width: calc(100vw - 32px);

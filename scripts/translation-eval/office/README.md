@@ -19,6 +19,7 @@ python3 scripts/translation-eval/loop-v7/freeze.py before-recovery
 node scripts/translation-eval/office/history.mjs
 python3 scripts/translation-eval/loop-v7/freeze.py before-choices
 node scripts/translation-eval/office/choices.mjs
+node scripts/translation-eval/office/metrics.mjs
 ```
 
 - `native` 和 `v7` 分别使用固定提交 `f0153c5` 的原生模式和智能协作。首次冻结需要本地能读取该提交。主机文件装配在忽略目录，之后按文件校验。省略 `--arms` 只跑这两组。
@@ -33,6 +34,12 @@ node scripts/translation-eval/office/choices.mjs
 回放分别检查四次请求里的原话、选段、填空答复、工具实际返回的单选答复、摘要和更正。检查原始记录回放仍只有两条用户消息，两次回答可查。工作上下文快照不额外保存补答。当前装配仅在同一请求需要时补足被替换的原记录，不在新请求重发附件和恢复摘录。未被摘要替换的早期对话依然能出现在历史中。这一实验无法衡量真实摘要遗漏的概率，也不测模型能否遵守更正。
 
 [选项说明回放](choices.mjs)将 `dc7f475` 和当前装配分别用于完整或压缩的对话，每次选择 B 或手动填写同名的 B。8 个会话各检查 3 次序列化请求。模拟摘要故意删去原题。此时仅当用户确实点击 B，当前装配才在本题补回助手为 B 提供的说明。保留原题时，两种说明都仍在原工具调用里。另用当前聊天组件的数据投影回读两版事件，检查助手说明与用户回答分离。
+
+## 旁聊用量与补答次数
+
+[流式计量回放](metrics.mjs)通过真实 PiAi 适配器、执行循环和客户端统计，给出 6 种模拟回执。两步各报 70 时显示 140，其中一步全零或缺报时隐藏总量。缺报可能在适配器里被转成全零。每次仍检查时间可用、步数和有效补答次数。这里模拟的是用量上报情况，没有发起真实模型请求。
+
+已有办公实验的 JSONL 回执可在本地执行 `node scripts/translation-eval/office/meter-replay.mjs run.jsonl`，也可给出多个文件。只用有输出的步骤，重新组合计量字段和虚构事件，按单步、连续两步正数、正数配合全零三类分别检查。输出的 `previous` 和 `current` 是旧口径和当前口径下显示整轮总量的组数。2026 年 12 月 20 日离线复核的 139 条回执里有 138 条正常、1 条全零。137 组连续正数的合计均保持不变，用这条零值与 138 条正数分别前后搭配的 276 组均不显示整轮合计。组合数量不能当作真实异常数。历史回执不提交仓库。
 
 ## 题目和判分
 

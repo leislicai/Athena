@@ -61,6 +61,9 @@
       "@athena/platform/llm": [
         "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/index.d.ts"
       ],
+      "@athena/platform/llm/assistant-stream": [
+        "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/assistant-stream.d.ts"
+      ],
       "@athena/platform/llm/types": [
         "../.././vendor/deepseek-harness/packages/llm/llm/lib/types/types.d.ts"
       ],

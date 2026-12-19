@@ -16,6 +16,7 @@
   "@athena/platform/credentials": "@deepseek-ai/dsh-credentials",
   "@athena/platform/document-view": "../document-view.tsx",
   "@athena/platform/llm": "@deepseek-ai/dsh-llm",
+  "@athena/platform/llm/assistant-stream": "@deepseek-ai/dsh-llm/assistant-stream",
   "@athena/platform/llm/types": "@deepseek-ai/dsh-llm/types",
   "@athena/platform/office-types": "@deepseek-ai/dsh-office-to-pdf",
   "@athena/platform/preview/excel/excel.tsx": "../../../../packages/client/ui-sidebar-documentpreview/src/client/excel/excel.js",

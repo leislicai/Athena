@@ -17,7 +17,7 @@ export function ComparisonStats({ t, metrics }: {
   metrics: ComparisonMetrics | undefined
 }) {
   if (!metrics) return null
-  const { timing, usage } = metrics
+  const { timing, usage, activity, usageWarning } = metrics
   const unknown = t('metrics.unknown')
   const count = (n?: number) => n === undefined ? unknown : tokens.format(n)
   const duration = (ms: number) => ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' ' + t('metrics.seconds')
@@ -25,16 +25,27 @@ export function ComparisonStats({ t, metrics }: {
   const read = usage?.cacheReadTokens
   return <details className={css.stats}>
     <summary>
+      {activity?.completed === false && <span>{t('metrics.unfinished')}</span>}
       <span>{t('metrics.time')} {timing ? duration(timing.responseMs) : unknown}</span>
       <span>{t('metrics.tokens')} {count(usage?.totalTokens)}</span>
       <span>{t('metrics.cache')} {input && read !== undefined ? rate(read, input) : unknown}</span>
     </summary>
-    <div>
+    {activity && <div>
+      <span>{t('metrics.steps')} {count(activity.steps)}</span>
+      <span>{t('metrics.retries')} {count(activity.retries)}</span>
+      <span>{t('metrics.questions')} {count(activity.questions)}</span>
+      <span>{t('metrics.answers')} {count(activity.answers)}</span>
+    </div>}
+    {timing && timing.questionMs > 0 && <div>
+      <span>{t('metrics.elapsed')} {duration(timing.responseMs + timing.questionMs)}</span>
+      <span>{t('metrics.excluded')} {duration(timing.questionMs)}</span>
+    </div>}
+    {usageWarning ? <p>{t(usageWarning === 'zero' ? 'metrics.zero' : 'metrics.incomplete')}</p> : <div>
       <span>{t('metrics.input')} {count(input)}</span>
       <span>{t('metrics.output')} {count(usage?.outputTokens)}</span>
       <span>{t('metrics.read')} {count(read)}</span>
-      {timing && timing.questionMs > 0 && <span>{t('metrics.excluded')} {duration(timing.questionMs)}</span>}
-    </div>
+    </div>}
+    {!!activity?.questions && <p>{t('metrics.answerHint')}</p>}
     <p>{t('metrics.explanation')}</p>
   </details>
 }

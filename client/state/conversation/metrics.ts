@@ -1,10 +1,69 @@
 import type { SessionEvent } from '@athena/platform/session/types'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { deriveTurnTokenUsage, type TurnTokenUsage } from '@athena/platform/token-meter/client'
+import { assistantStreamHasVisibleText, lastAssistantStreamChunk } from '@athena/platform/llm/assistant-stream'
+import { singleQuestion, submittedDecision, type SingleChoice } from '../../../contracts/clarification.ts'
 
 export interface ComparisonMetrics {
   readonly timing?: { readonly responseMs: number; readonly questionMs: number }
   readonly usage?: TurnTokenUsage
+  readonly usageWarning?: 'zero' | 'incomplete'
+  readonly activity?: {
+    readonly steps: number
+    readonly retries: number
+    readonly questions: number
+    readonly answers: number
+    readonly completed?: boolean
+  }
+}
+
+// A missing provider receipt may already have been normalized to all zeroes.
+// Never let a second, metered step make that partial sum look complete.
+function zeroReceipt(event: SessionEvent) {
+  if (event.type !== 'assistant/message' && event.type !== 'assistant/attempt') return false
+  const usage = (event.type === 'assistant/message' ? event.data.usage : undefined)
+    ?? lastAssistantStreamChunk(event.data.stream ?? [], 'usage')?.usage
+  if (!usage) return false
+  if (usage.totalTokens === 0) return true
+  if (usage.outputTokens !== 0) return false
+  if (event.type === 'assistant/message' && event.data.message.content?.some(block =>
+    block.type === 'tool-call' || (block.type === 'text' && block.text.length > 0))) return true
+  return assistantStreamHasVisibleText(event.data.stream ?? [])
+}
+
+// Retry events are a Host extension of the durable log. The browser does not
+// load the retry plugin, and only needs its event name, not the payload.
+const retryStarted = (event: { readonly type: string }) => event.type === 'llm/retry-started'
+
+function activityOf(events: readonly SessionEvent[]) {
+  let steps = 0, retries = 0, questions = 0, answers = 0
+  const pending = new Map<string, { choice: SingleChoice; step: number }>()
+  for (const event of events) {
+    if (event.type === 'step/start') {
+      steps++
+      pending.clear()
+    }
+    if (retryStarted(event)) retries++
+    if (event.type === 'tool/call') {
+      const { callId, name, step } = event.data
+      pending.delete(callId)
+      if (name !== 'ask_user_question') continue
+      questions++
+      const choice = singleQuestion(event.data.arguments)
+      if (choice) pending.set(callId, { choice, step })
+    }
+    if (event.type === 'tool/result') {
+      const { message, step, error } = event.data
+      const ask = pending.get(message.toolCallId)
+      pending.delete(message.toolCallId)
+      if (!ask || ask.step !== step || error || message.isError !== false || !Array.isArray(message.content)) continue
+      const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+      if (submittedDecision(ask.choice, text)) answers++
+    }
+  }
+  const end = events.at(-1)
+  const reason = end?.type === 'turn/end' && end.data.reason?.kind
+  return { steps, retries, questions, answers, ...(reason && { completed: reason === 'completed' }) }
 }
 
 // Count the union of question-tool intervals. A partial log cannot prove the duration.
@@ -18,6 +77,7 @@ function timingOf(events: readonly SessionEvent[]): ComparisonMetrics['timing'] 
     if (!Number.isSafeInteger(event.time) || event.time < 0 || event.time < last) return
     last = event.time
     if (event.type === 'tool/call' && event.data.name === 'ask_user_question') {
+      if (open.has(event.data.callId)) return
       if (!open.size) waitingSince = last
       open.add(event.data.callId)
     }
@@ -42,13 +102,21 @@ export function comparisonMetricsOf(entries: readonly SessionEventLikeEntry[]): 
     const first = current[0]
     if (first?.type === 'turn/start' && first.data.turn === event.data.turn) {
       const timing = timingOf(current)
+      const activity = activityOf(current)
       let usage: TurnTokenUsage | undefined
+      let zero = false
       try {
-        usage = deriveTurnTokenUsage(current)
+        zero = current.some(zeroReceipt)
+        if (!zero) usage = deriveTurnTokenUsage(current)
       } catch {
         // Older sessions may lack provider metadata. Keep timing and the transcript available.
       }
-      rows.set(first.seq, { ...(timing && { timing }), ...(usage && usage.totalTokens > 0 && { usage }) })
+      rows.set(first.seq, {
+        activity,
+        ...(timing && { timing }),
+        ...(usage && usage.totalTokens > 0 ? { usage } :
+          activity.steps > 0 ? { usageWarning: zero ? 'zero' : 'incomplete' } : {}),
+      })
     }
     current = []
   }
