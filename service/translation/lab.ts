@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto'
 
 const modes = ['smart','native','custom'] as const
 const features = ['guide','audit'] as const
+const styles = ['fewer','balanced','more'] as const
+type ComparisonChoice = QuestionStyle | 'follow'
 type Mode = typeof modes[number]
 type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
@@ -51,9 +53,16 @@ export class TranslationLab {
   readonly preferences:QuestionPreferences
   constructor(db:DatabaseSync) { this.db=db; this.preferences=new QuestionPreferences(db) }
 
+  private style(choice:ComparisonChoice,daily?:QuestionStyle):QuestionStyle {
+    return choice==='follow' ? (daily ?? this.preferences.read().effective) : choice
+  }
+
   view() {
-    const {daily, comparison} = this.selections()
-    return {...daily, compareMode:comparison.mode, preference:this.preferences.read()}
+    const {daily, comparison, choice} = this.selections()
+    const preference=this.preferences.read()
+    const effective:QuestionStyle|'model'=comparison.guide ? this.style(choice,preference.effective) : 'model'
+    return {...daily, compareMode:comparison.mode, preference,
+      ...(daily.compare ? {compareQuestions:{choice,effective}} : {})}
   }
 
   willPin(session:string) {
@@ -80,28 +89,37 @@ export class TranslationLab {
       }
       return {mode, ...flags, compare}
     }
-    return {daily:resolve(current), comparison:resolve(pinnedMode), hasCustom:values.has('custom:guide')}
+    const choice:ComparisonChoice=styles.find(k=>values.get('comparison:ask:'+k)) ?? 'follow'
+    return {daily:resolve(current), comparison:resolve(pinnedMode), choice, hasCustom:values.has('custom:guide')}
   }
 
   read() { return this.selections().daily }
 
   /** The host wraps selection, first-time seeding and resets in one transaction. */
-  set(key:Mode | keyof Features | 'compare' | 'reset', enabled:boolean, scope?:'comparison') {
+  set(key:Mode | keyof Features | 'compare' | 'reset' | ComparisonChoice, enabled:boolean, scope?:'comparison') {
     const comparison = scope === 'comparison'
     const selectMode = modes.some(mode => mode === key)
     if (typeof key !== 'string' || typeof enabled !== 'boolean') throw new Error('无效的实验室设置。')
-    if (scope !== undefined && (!comparison || !selectMode)) throw new Error('无效的对照模式。')
-    const {daily, hasCustom} = this.selections()
+    const selectStyle=key==='follow' || styles.some(style=>style===key)
+    if (scope !== undefined && (!comparison || (!selectMode && !selectStyle))) throw new Error('无效的对照模式。')
+    const {daily, hasCustom, comparison:next} = this.selections()
     if (comparison && !daily.compare) throw new Error('请先开启旁聊对照。')
     const put = this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v4',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
     const saveCustom = (flags:Features) => {
       for (const name of features) put.run('custom:'+name, Number(flags[name]))
     }
-    if (key === 'compare') {
+    const saveStyle = (choice:string) => {
+      for (const style of styles) put.run('comparison:ask:'+style, Number(style===choice))
+    }
+    if (selectStyle) {
+      if (!comparison || !enabled || !next.guide) throw new Error('请在启用主动澄清的对照中选择提问偏好。')
+      saveStyle(key)
+    } else if (key === 'compare') {
       // Choosing another comparison never switches ongoing everyday conversations.
       if (enabled && !daily.compare) {
         for (const mode of modes) put.run('comparison:'+mode, Number(mode === daily.mode))
       }
+      if (!enabled || !daily.compare) saveStyle('follow')
       put.run('compare', Number(enabled))
     } else if (enabled && selectMode) {
       if (key === 'custom' && !hasCustom) saveCustom(daily)
@@ -116,8 +134,8 @@ export class TranslationLab {
     return this.read()
   }
 
-  private ordinary(selected=this.read()):LabConfig {
-    const style=selected.guide ? this.preferences.read().effective : 'balanced'
+  private ordinary(selected=this.read(),choice:ComparisonChoice='follow'):LabConfig {
+    const style=selected.guide ? this.style(choice) : 'balanced'
     return {...selected, compare:false, style}
   }
 
@@ -142,23 +160,25 @@ export class TranslationLab {
     return decode(row) ?? this.pinned(session) ?? this.ordinary()
   }
 
-  capture(session:string,request:string,_text:string,refs:readonly {fileId:string;versionId:string}[],expected?:Mode) {
+  capture(session:string,request:string,_text:string,refs:readonly {fileId:string;versionId:string}[],
+    expected?:Mode,expectedQuestions?:QuestionStyle|'model') {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
     // This precondition can only narrow admission. A stale draft must never turn
     // into a daily request if another window changes the settings first.
-    if (expected!==undefined) {
-      const {comparison}=this.selections()
-      if (!comparison.compare || comparison.mode!==expected || existing || this.pinned(session) || !this.emptySide(session))
-        throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
-    }
+    const prepared=expected!==undefined || expectedQuestions!==undefined
+    if (prepared && (!expected || existing)) throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
     if (existing) return existing
     let actual = this.pinned(session)
+    if (prepared && actual) throw new Error('目标对照已开始。请重新核对后发送。')
     if (!actual) {
-      const {daily, comparison} = this.selections()
+      const {daily, comparison, choice} = this.selections()
       const first = daily.compare && this.emptySide(session)
       actual = first
-        ? {...this.ordinary(comparison), compare:true, count:refs.length, isolation:2}
+        ? {...this.ordinary(comparison,choice), compare:true, count:refs.length, isolation:2}
         : this.ordinary(daily)
+      if (prepared && (!first || actual.mode!==expected ||
+        (expectedQuestions!==undefined && expectedQuestions!==(actual.guide ? actual.style : 'model'))))
+        throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
       if (first) {
         this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,pending)
       }

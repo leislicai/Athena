@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import type { AthenaQuestionUpdate, AthenaSideChat } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
-import { labInputLabel, labModeName, type LabStore } from '../state/lab.ts'
+import { labInputLabel, labModeName, questionPolicyName, type LabStore } from '../state/lab.ts'
 import css from './consultation.module.css'
 
 type Labels = {t:(key:AthenaKey)=>string}
@@ -25,7 +25,8 @@ export function ComparisonNote({t,chat,empty,prepared}:{chat:AthenaSideChat|unde
   return <p className={css.note}>{t('lab.isolated')}
     {chat?.labGroup ? <> · {labModeName(t,chat.labGroup)} · {labInputLabel(t,chat)} · {t('lab.files')} {chat.labCount}
       {chat.labStyle && <> · {t(styles[chat.labStyle])}</>}</> :
-      lab?.state.value && <> · {labModeName(t,lab.state.value.compareMode)}</>}
+      lab?.state.value && <> · {labModeName(t,lab.state.value.compareMode)}
+        {lab.state.value.compareQuestions && ' · '+questionPolicyName(t,lab.state.value.compareQuestions.effective)}</>}
     {empty && <><br/>{t(prepared?'pair.prepared':'lab.attach')}</>}
   </p>
 }

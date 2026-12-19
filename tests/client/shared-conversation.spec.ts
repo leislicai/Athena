@@ -91,7 +91,8 @@ describe('assistant selection on resource prompts', () => {
 })
 
 it('keeps the comparison requirement until acceptance and never downgrades during a settings change',async()=>{
-  const config={mode:'smart' as const,compareMode:'native' as const,compare:true,guide:true,audit:false}
+  const config={mode:'smart' as const,compareMode:'native' as const,compare:true,guide:true,audit:false,
+    compareQuestions:{choice:'follow' as const,effective:'model' as const}}
   const lab=new LabStore({get:async()=>({ok:true,value:{...config}}),set:vi.fn()})
   await lab.load()
   expect(lab.protectDraft('side')).toBe(true)
@@ -112,7 +113,7 @@ it('keeps the comparison requirement until acceptance and never downgrades durin
   await lab.load()
   config.compare=false
   expect(await conversation.send('prepared')).toBe(false)
-  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedComparison:'native',text:'prepared'}))
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedComparison:'native',expectedQuestions:'model',text:'prepared'}))
   expect(abandon).toHaveBeenCalledOnce()
   expect(conversation.getSnapshot().draft).toBe('prepared')
   expect(lab.requiredMode('side')).toBe(false)
@@ -121,8 +122,10 @@ it('keeps the comparison requirement until acceptance and never downgrades durin
   expect(await conversation.send('prepared')).toBe(true)
   expect(lab.requiredMode('side')).toBeUndefined()
   expect(send.mock.calls[1]![0].expectedComparison).toBe('native')
+  expect(send.mock.calls[1]![0].expectedQuestions).toBe('model')
   await conversation.send('later')
   expect(send.mock.calls[2]![0]).not.toHaveProperty('expectedComparison')
+  expect(send.mock.calls[2]![0]).not.toHaveProperty('expectedQuestions')
 })
 
 it('never stops the replacement session when a question control outlives its chat', async () => {

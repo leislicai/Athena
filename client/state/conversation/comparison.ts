@@ -107,6 +107,7 @@ export function firstInputOf({chats,leftId,rightId,left,right}: ComparisonPanes)
       String(Number(row.id))!==row.id || row.text!==row.text.trim()) return
   return {
     source:chat.sessionId, target:right.sideChatId, count, group:chat.labGroup, digest:key.digest,
+    questions:key.guide ? chat.labStyle : 'model' as const,
     prompt:{id:row.id,requestId:key.requestId,role:'user' as const,text:row.text},
   }
 }

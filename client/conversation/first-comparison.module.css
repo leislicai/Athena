@@ -27,7 +27,7 @@
   border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg);
 }
 .pair[open] strong::before, .prepare[aria-expanded=true] strong::before { transform: rotate(45deg); }
-.pair summary span[data-warn=true] { color: var(--athena-warning); }
+.pair span[data-warn=true] { color: var(--athena-warning); }
 .pair > div { padding: 2px 18px 10px; }
 .pair p { margin: 4px 0; }
 .pair:has(.prepare) > div:not([hidden]) {

@@ -270,6 +270,35 @@ it('distinguishes everyday protections from optional features and comparison lim
   expect(set).not.toHaveBeenCalled()
 })
 
+it('separates comparison-only preferences, confirms them on the host and hides inactive controls',async()=>{
+  const daily={mode:'auto' as const,effective:'fewer' as const,votes:[]}
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,compareMode:'smart',compare:true,
+    preference:daily,compareQuestions:{choice:'follow',effective:'fewer'}}
+  const preferences=vi.fn()
+  const set=vi.fn(async({key}:AthenaLabUpdate)=>{
+    if(key==='more')value={...value,compareQuestions:{choice:'more',effective:'more'}}
+    if(key==='custom')value={...value,compareMode:key,compareQuestions:{choice:'more',effective:'model'}}
+    return ok(value)
+  })
+  render(<LabPage store={new LabStore({get:async()=>ok(value),set,preferences})} t={t}/>)
+  await screen.findByRole('group',{name:t('lab.preference')})
+  fireEvent.click(screen.getByRole('button',{name:t('lab.comparison')}))
+  const group=within(screen.getByRole('group',{name:t('lab.comparePreference')}))
+  expect(group.getByRole('button',{name:t('lab.follow'),pressed:true})).toBeTruthy()
+  expect(screen.getByText('当前采用 · 少打断')).toBeTruthy()
+  fireEvent.click(group.getByRole('button',{name:t('lab.more')}))
+  await group.findByRole('button',{name:t('lab.more'),pressed:true})
+  expect(set).toHaveBeenCalledExactlyOnceWith({key:'more',scope:'comparison',enabled:true})
+  expect(screen.getByText('当前采用 · 多确认')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio',{name:t('lab.custom')}))
+  await screen.findByText(t('lab.compareUnguided'))
+  expect(screen.queryByRole('group',{name:t('lab.comparePreference')})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:t('lab.modes')}))
+  expect(screen.getByRole('button',{name:t('lab.auto'),pressed:true})).toBeTruthy()
+  expect(screen.getByText('当前采用 · 少打断')).toBeTruthy()
+  expect(preferences).not.toHaveBeenCalled()
+})
+
 it('keeps presets locked, explains every switch and scopes the next comparison separately',async()=>{
   vi.stubGlobal('ResizeObserver', class {
     constructor(readonly notify:ResizeObserverCallback){}

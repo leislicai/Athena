@@ -206,6 +206,7 @@ export class SharedConversation implements ConversationStore {
     const side = this.state.sideChatId
     const expectedComparison = this.services.lab?.requiredMode(side)
     if (expectedComparison === false) return false
+    const expectedQuestions = expectedComparison ? this.services.lab?.getSnapshot().value?.compareQuestions?.effective : undefined
     // An empty companion is local. Only the first real submission needs a host session.
     if (this.state.phase === 'draft') {
       this.patch({ sending: true, phase: 'connecting', error: null })
@@ -259,6 +260,7 @@ export class SharedConversation implements ConversationStore {
           text: trimmed,
           refs,
           ...(expectedComparison ? {expectedComparison} : {}),
+          ...(expectedQuestions ? {expectedQuestions} : {}),
           ...(discussionTaskId === undefined ? {} : { discussionTaskId }),
           elapsedMs: Math.ceil(performance.now()-submitted),
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

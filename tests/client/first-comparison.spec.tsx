@@ -14,7 +14,7 @@ import { useAlongside } from '../../client/state/alongside.ts'
 import type { Draft } from '../../client/state/topics.ts'
 import { lazyComparisonMetrics } from '../../client/state/conversation/metrics.ts'
 import { messagesOf } from '../../client/state/conversation/messages.ts'
-import type { AthenaSideChat } from '@athena/contracts'
+import type { AthenaSideChat, AthenaLabSettings } from '@athena/contracts'
 
 afterEach(cleanup)
 const t=(k:AthenaKey)=>zh[k]
@@ -82,7 +82,7 @@ function fresh():ComparisonPanes {
 it('projects only a completed, unambiguous first prompt into a new comparison destination',()=>{
   const input=fresh()
   expect(firstInputOf(input)).toEqual({
-    source:'session-a',target:'new',count:0,group:'smart',digest,
+    source:'session-a',target:'new',count:0,group:'smart',digest,questions:'balanced',
     prompt:{id:'7',role:'user',requestId:'request-a',text:'private prompt'},
   })
   for(const left of [pane('a',{running:true}),pane('a',{aborted:true}),pane('a',{empty:true}),
@@ -106,7 +106,8 @@ const second={...original,fileId:'other',fileName:'second.txt',versionId:'v2',ve
 const page={'7':[second,original]}
 const openDraft=async()=>fireEvent.click(await screen.findByRole('button',{name:/用左侧首轮做对照/}))
 function trial(count=2,enabled=true,withPage=false) {
-  const config={mode:'smart' as const,compareMode:'native' as const,guide:true,audit:false,compare:enabled}
+  const config:AthenaLabSettings & {compare:boolean}={mode:'smart',compareMode:'native',guide:true,audit:false,compare:enabled,
+    compareQuestions:{choice:'follow',effective:'model'}}
   const lab=new LabStore({get:async()=>({ok:true,value:{...config}}),set:vi.fn()})
   const lookup=vi.fn().mockResolvedValue(page)
   const library=new LibraryStore({} as never)
@@ -134,7 +135,8 @@ function trial(count=2,enabled=true,withPage=false) {
   }
   const shown=render(<Preview/>)
   act(()=>pane.choose('side:new',true))
-  return {config,lab,lookup,send,open,chat,drafts,shown,current:()=>pane}
+  return {config,lab,lookup,send,open,chat,drafts,shown,current:()=>pane,
+    change:(patch:Partial<AthenaLabSettings>)=>act(async()=>{Object.assign(config,patch);await lab.load()})}
 }
 
 it('does not start a session, reuse assistant answers or transfer model settings when preparing a trial',async()=>{
@@ -222,8 +224,22 @@ it('rejects missing links at preview and a withdrawn attachment at confirmation,
   expect(lab.requiredMode('new')).toBeUndefined()
 })
 
-it.each(['type','file','switch','mode','close','leave'])('ignores a late preparation after %s',async action=>{
-  const {lookup,current,lab,config,shown}=trial()
+it('compares the actual question policy in advance instead of relying on unrelated mode names',async()=>{
+  const {change}=trial()
+  const button=await screen.findByRole('button',{name:/用左侧首轮做对照/})
+  expect(button.textContent).toContain('左侧 · 智能协作 · 均衡')
+  expect(button.textContent).toContain('右侧 · 原生模式 · 模型自行判断')
+  expect(screen.queryByText(t('pair.samePolicy'))).toBeNull()
+  await change({compareMode:'custom',compareQuestions:{choice:'follow',effective:'balanced'}})
+  expect(screen.getByText(t('pair.samePolicy'))).toBeTruthy()
+  await change({compareMode:'smart',compareQuestions:{choice:'fewer',effective:'fewer'}})
+  expect(screen.queryByText(t('pair.samePolicy'))).toBeNull()
+  expect(screen.getByRole('button').textContent).toContain('右侧 · 智能协作 · 少打断')
+})
+
+it.each(['type','file','switch','mode','preference','close','leave'])('ignores a late preparation after %s',async action=>{
+  const {lookup,current,lab,config,shown,change}=trial()
+  if(action==='preference')await change({compareMode:'smart',compareQuestions:{choice:'follow',effective:'balanced'}})
   const wait=Promise.withResolvers<typeof page>()
   lookup.mockResolvedValueOnce(page).mockReturnValueOnce(wait.promise)
   await openDraft()
@@ -235,6 +251,7 @@ it.each(['type','file','switch','mode','close','leave'])('ignores a late prepara
   if(action==='file')act(()=>current().setFiles([replacement]))
   if(action==='switch')act(()=>current().choose('side:other',true))
   if(action==='mode'){config.compare=false; await act(async()=>lab.load())}
+  if(action==='preference')await change({compareQuestions:{choice:'more',effective:'more'}})
   if(action==='close')await openDraft()
   if(action==='leave')shown.unmount()
   await act(async()=>wait.resolve(page))

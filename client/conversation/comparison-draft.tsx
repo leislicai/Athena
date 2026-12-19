@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { AthenaLabMode } from '@athena/contracts'
+import type { AthenaLabMode, AthenaQuestionPolicy } from '@athena/contracts'
 import { isPassage } from '../../contracts/resource-reference.ts'
 import type { AthenaKey } from '../locales.ts'
 import type { useAlongside } from '../state/alongside.ts'
 import { firstInputOf, type ComparisonPanes, type FirstInput } from '../state/conversation/comparison.ts'
-import { labModeName, type LabStore } from '../state/lab.ts'
+import { labModeName, questionPolicyName, type LabStore } from '../state/lab.ts'
 import type { LibraryDraftResource, LibraryStore } from '../state/library.ts'
 import { useLab } from './consultation.tsx'
 import { fetchSubmission, confirmSubmission } from './use-message-resources.ts'
@@ -15,7 +15,7 @@ type Options = {
   library: Pick<LibraryStore,'messageResourcesBatch'>
   prepare: ReturnType<typeof useAlongside>['prepareComparison']
 }
-type Scope = Options & { store:LabStore; mode:AthenaLabMode; input:FirstInput }
+type Scope = Options & { store:LabStore; mode:AthenaLabMode; input:FirstInput; questions:AthenaQuestionPolicy|undefined }
 
 /** This only prepares text and versioned references. No access to send or select a model. */
 export function ComparisonDraft(props: Options & ComparisonPanes & { blank:boolean }) {
@@ -25,20 +25,23 @@ export function ComparisonDraft(props: Options & ComparisonPanes & { blank:boole
   if (!props.blank || !lab || !setting?.compare || lab.state.error || lab.state.saving) return null
   const input=firstInputOf(props)
   if (!input || lab.store.requiredMode(input.target)!==undefined) return null
-  return <Preview key={JSON.stringify([input.source,input.digest,input.target,input.prompt.id,input.prompt.requestId,input.count,setting.compareMode])}
-    id={panel} t={props.t} mode={setting.compareMode} input={input} prepare={props.prepare} library={props.library} store={lab.store}/>
+  const questions=setting.compareQuestions?.effective
+  return <Preview key={JSON.stringify([input.source,input.digest,input.target,input.prompt.id,input.prompt.requestId,input.count,setting.compareMode,questions])}
+    id={panel} t={props.t} mode={setting.compareMode} questions={questions}
+    input={input} prepare={props.prepare} library={props.library} store={lab.store}/>
 }
 
 function Preview({id,...scope}:Scope & {id:string}) {
-  const {t,input,mode}=scope
+  const {t,input,mode,questions}=scope
   const [open,setOpen]=useState(false)
   const [refresh,checkAgain]=useState(0)
   return <section className={css.pair}>
     <button type="button" className={css.prepare} aria-expanded={open} aria-controls={id} onClick={()=>setOpen(!open)}>
       <strong>{t('pair.prepare')}</strong>
-      <span>{t('pair.left')} · {labModeName(t,input.group)}</span>
-      <span>{t('pair.right')} · {labModeName(t,mode)}</span>
+      <span>{t('pair.left')} · {labModeName(t,input.group)}{input.questions && ' · '+questionPolicyName(t,input.questions)}</span>
+      <span>{t('pair.right')} · {labModeName(t,mode)}{questions && ' · '+questionPolicyName(t,questions)}</span>
       <span>{t('lab.files')} {input.count}</span>
+      {questions && input.questions===questions && <span data-warn="true">{t('pair.samePolicy')}</span>}
     </button>
     <div id={id} hidden={!open}>
       {open && <Contents key={refresh} {...scope} retry={()=>checkAgain(n=>n+1)}/>}
@@ -64,7 +67,7 @@ function Contents({input,library,...props}:Scope & {retry:()=>void}) {
   return <Confirm {...props} library={library} input={input} files={files}/>
 }
 
-function Confirm({t,input,mode,library,store,prepare,files,retry}:Scope & {
+function Confirm({t,input,mode,questions,library,store,prepare,files,retry}:Scope & {
   files:readonly LibraryDraftResource[]; retry:()=>void
 }) {
   const {source,target,prompt}=input
@@ -78,7 +81,10 @@ function Confirm({t,input,mode,library,store,prepare,files,retry}:Scope & {
     const refs=files.length ? await confirmSubmission(library,source,prompt,files) : []
     if (token!==attempt.current) return
     if (!refs) { update('missing'); return }
-    const protect=()=>store.getSnapshot().value?.compareMode===mode && store.protectDraft(target)
+    const protect=()=>{
+      const setting=store.getSnapshot().value
+      return setting?.compareMode===mode && setting.compareQuestions?.effective===questions && store.protectDraft(target)
+    }
     if (!prepare(target,{text:prompt.text,files:refs},protect)) update('changed')
   }
 
