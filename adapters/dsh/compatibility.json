@@ -279,6 +279,7 @@
     "packages/core/tools/src/index.ts": "7fb39858fe7556b27f8e49272822ab8f5d4f18cafe7e90ed26125452d1bf8f40",
     "packages/session/session-persistence/src/storage-contract.ts": "0e26d2da9f89daf6a8a49377fae5864ff499d92f262618743c7e50b9b1ad0e9d",
     "packages/session/session-persistence/tests/storage-contract.spec.ts": "63aa35ea578c0d771a23f3163adc2ac2d38634dd529a625d9d79bf6d24da67c3",
+    "packages/skill/skill-filesystem/src/index.ts": "3cbd022d67bc13a75241a61d755fc3204cdeebdf5c39b15697fda58cd51ad94a",
     "packages/skill/tool-workspace-dependencies/src/index.ts": "25a5dea29372b145ac130c7e1013fd16904168a38949d959ed1bc0d56ebc5ebb",
     "pnpm-lock.yaml": "479416f7b4b099836c1ad96b98c7a39ca3a46f0c165f2724aa9841d73dc9cd66",
     "scripts/build.ts": "d65acafde5e499389b961151bf07f0ad29cc4161b5c7dfe22ca24bc6f9541b21",
@@ -296,6 +297,6 @@
     "tsconfig.base.client.json": "fb64ac4bb2e616c1839c7c85934c6502874f2865ed9113f26e25675071e33c91",
     "vendor/cordis/package.json": "f2f434042ae760e4a19a792873a174c9c69b5a984d0a3a196a0b5cfc42e1f2f1"
   },
-  "patch": "73defe89999df8fbfa98367dda2af2dc9dfdf71f7dd52eac0e5cad99664cbb61",
+  "patch": "dac108a80d55e1ea7c84e72924e72a3a9234bfca390c8510fec51a6efdc90d31",
   "upstream": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159"
 }

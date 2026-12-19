@@ -1,10 +1,3 @@
 - insert:
     - id: athena-app-api
       name: '@deepseek-ai/dsh-athena-app-api'
-
-# Some macOS desktop executors reject recursive native watches with EMFILE
-# even when directory reads succeed. Keep live invalidation at a low frequency.
-- id: skill-filesystem
-  config:
-    watchUsePolling: true
-    watchPollIntervalMs: 2000

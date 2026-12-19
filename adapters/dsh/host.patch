@@ -22245,3 +22245,63 @@ index 00000000..87bc3c9b
 +    expect(orb.state.hide).not.toHaveBeenCalled()
 +  })
 +})
+diff --git a/packages/skill/skill-filesystem/src/index.ts b/packages/skill/skill-filesystem/src/index.ts
+--- a/packages/skill/skill-filesystem/src/index.ts
++++ b/packages/skill/skill-filesystem/src/index.ts
+@@ -449,5 +449,12 @@
+       const watcher = mode.kind === 'ancestor'
+         ? this.openAncestorWatcher(state, mode)
+-        : await this.openRootWatcher(state, mode)
++        : await this.openRootWatcher(state, mode).catch(error => {
++          const code = (error as NodeJS.ErrnoException | null)?.code
++          if (this.config.usePolling || (code !== 'EMFILE' && code !== 'ENFILE' && code !== 'ENOSPC')) throw error
++          this.lifecycle.signal.throwIfAborted()
++          // Retry only this root, once. Discovery and fallback failures must still propagate.
++          this.ctx.logger.warn(`skill-filesystem: native watcher unavailable (${code}), using polling for this root`)
++          return this.openRootWatcher(state, mode, true)
++        })
+       const current = await resolveRootWatchMode(state.root.path, this.config.followSymlinks)
+       /* v8 ignore else -- A host path transition between the two probes is timing-dependent. */
+@@ -495,5 +502,5 @@
+   }
+ 
+-  private async openRootWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'root' }>): Promise<WatchHandle> {
++  private async openRootWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'root' }>, fallback = false): Promise<WatchHandle> {
+     const watcher = chokidar.watch(mode.anchor, {
+       // Chokidar owns late native fs.watch errors only for persistent watchers;
+@@ -508,6 +515,6 @@
+         pollInterval: this.config.pollIntervalMs,
+       },
+-      usePolling: this.config.usePolling,
+-      interval: this.config.pollIntervalMs,
++      usePolling: fallback || this.config.usePolling,
++      interval: fallback ? Math.max(2000, this.config.pollIntervalMs) : this.config.pollIntervalMs,
+     })
+     let ready = false
+diff --git a/packages/skill/skill-filesystem/tests/skill-filesystem-watcher.spec.ts b/packages/skill/skill-filesystem/tests/skill-filesystem-watcher.spec.ts
+--- a/packages/skill/skill-filesystem/tests/skill-filesystem-watcher.spec.ts
++++ b/packages/skill/skill-filesystem/tests/skill-filesystem-watcher.spec.ts
+@@ -124,4 +124,23 @@
+ 
+ describe('skill-filesystem watcher failures', () => {
++  it('retries exhausted native watches with low-frequency polling, closing both handles', async () => {
++    const root = await tempDir('skill-watch-capacity')
++    await writeSkill(root, 'example')
++    watcherHarness.startupErrors.push(Object.assign(new Error('watch'), { code: 'EMFILE' }))
++    const ctx = new Context()
++    await ctx.plugin(SkillRegistry)
++    const fiber = await ctx.plugin(SkillFileSystem, { includeDefaultRoots: false, customSkillDirs: [root] })
++    try {
++      const snapshot = await ctx.skills.snapshot({})
++      expect(snapshot.complete).toBe(true)
++      expect(snapshot.skills.map(item => item.name)).toEqual(['example'])
++      expect(watcherHarness.watchers.map(w => w.options.usePolling)).toEqual([false, true])
++      expect(watcherHarness.watchers[1]?.options.interval).toBeGreaterThanOrEqual(2000)
++    } finally {
++      await fiber.dispose()
++    }
++    expect(watcherHarness.watchers.map(w => w.closeCalls)).toEqual([1, 1])
++  })
++
+   it('canonicalizes an existing root before opening its native watcher', async () => {
+     const target = await tempDir('skill-watch-canonical-target')
