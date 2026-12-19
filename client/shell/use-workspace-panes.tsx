@@ -66,7 +66,9 @@ export function useWorkspacePanes({
     t={t}
     state={shortcutState}
     conversation={shortcut.chat}
-    work={{ ...workState, index: shortcutRecords.index }}
+    records={shortcut.records}
+    work={{ ...workState, index: shortcutRecords.index, messageArtifacts: shortcutRecords.messageArtifacts,
+      messageArtifactsSessionId: shortcutRecords.messageArtifactsSessionId }}
     feed={{
       items: workState.activities ?? [], tasks: activityTasks, loading: workState.activityLoading,
       error: workState.activityError === 'latest' && workState.activities === null,

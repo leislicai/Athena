@@ -114,6 +114,32 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(await library.readAllText(updated.file.fileId, updated.version.versionId)).toBe('# updated content\n')
   })
 
+  it('pins each chat to its own revision even when one task delivers both versions at the same sequence', async () => {
+    work.addSideSession('root','review','second')
+    const {task_id:taskId}=work.createTask({title:'Notice',objective:'Prepare a notice',complex:false,sessionId:'root'})
+    const source=join(directory,'notice.md')
+    const versions=[]
+    for(const sessionId of ['root','second']){
+      const {execution_id:executionId}=work.startExecution({taskId,sessionId})
+      writeFileSync(source,'Notice for '+sessionId)
+      const {file:{fileId},version:{versionId}}=await library.importFile(source)
+      const artifactId=work.registerArtifact({taskId,kind:'deliverable',fileId,versionId,executionId,description:'Notice'})
+      versions.push({artifactId,versionId,executionId})
+      work.finalizeResult(executionId,{messageSeq:4,report:{status:'done',summary:'Notice',artifactVersions:[{artifactId,versionId}]}})
+      work.bindArtifactVersionsToMessage(executionId,4,[{artifactId,versionId}])
+      if(sessionId==='root')work.requestChanges(taskId,executionId,'Revise')
+    }
+    expect(versions[1]!.artifactId).toBe(versions[0]!.artifactId)
+    expect(versions[1]!.versionId).not.toBe(versions[0]!.versionId)
+    expect(work.taskArtifactRecords(taskId).rows).toMatchObject([{message_seq:4,version_number:2}])
+    for (const [index,session] of ['root','second'].entries()) {
+      const {versionId,executionId}=versions[index]!
+      expect(work.messageArtifactRecords(session,[4]).get(4)).toMatchObject([{
+        message_seq:4,version_number:index+1,version_id:versionId,execution_id:executionId,
+      }])
+    }
+  })
+
   it.each([false, true])('pins process and result artifacts to the delivering chat, cross-chat=%s', async crossChat => {
     const sessionId = 'session-artifact-cards'
     if (crossChat) work.addSideSession('root', 'side', sessionId)

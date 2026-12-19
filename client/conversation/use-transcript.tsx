@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo } from 'react'
-import { brandString } from '@athena/platform/brand'
-import type { SessionId } from '@athena/platform/session/types'
+import { useMessageArtifacts } from './use-message-artifacts.ts'
 import { finalReplyIds, requestByTurn } from './turn-presentation.ts'
 import { type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
@@ -40,13 +39,7 @@ export function useTranscript({
   const hasTranscript = state.messages.length > 0 || state.streaming.length > 0 || showWorking
   const count = state.messages.length + Number(showWorking)
 
-  useEffect(() => {
-    const sessionId = state.sessionId
-    const messageSeqs = state.messages.filter(message => message.role === 'assistant' && message.summaryFiles === undefined)
-      .map(message => Number(message.id)).filter(seq => Number.isSafeInteger(seq) && seq > 0)
-    if (sessionId === null || messageSeqs.length === 0) return
-    void records.loadMessageArtifacts({ sessionId: brandString<SessionId>(sessionId), messageSeqs })
-  }, [records, state.messages, state.sessionId, workState.artifactRevision])
+  useMessageArtifacts(records, state.sessionId, state.messages, workState.artifactRevision)
   useEffect(() => {
     const element = scroll.current
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight

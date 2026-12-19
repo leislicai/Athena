@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AthenaTaskSummary } from '@athena/contracts'
+import type { AthenaArtifactValue, AthenaTaskSummary } from '@athena/contracts'
 import { zh } from '../../client/locales.ts'
 import { QuestionsContext } from '../../client/conversation/question-panel.tsx'
 import { QuestionQueue } from '../../client/state/questions.ts'
@@ -145,6 +145,38 @@ it('recaps only verified answers for this work in the quick transcript without e
   await act(async()=>{fireEvent.click(view.getByRole('button',{name:'进入工作'}))})
   for(const text of ['给谁看？','A','店长'])expect(view.getByText(text)).toBeTruthy()
   expect(view.queryByText(/private|另一个工作|另一题/)).toBeNull()
+})
+
+it('opens only the version committed on this reply, while keeping the latest in the task overview', async () => {
+  const {props,onReadDetail}=fixture()
+  const detail=await onReadDetail()
+  const first:AthenaArtifactValue={
+    artifactId:'notice',taskId:running.taskId,kind:'deliverable',name:'通知.md',fileId:'file',
+    versionId:'first',versionNumber:1,messageSeq:4,mimeType:'text/markdown',sha256:'1',
+    executionId:'old',createdAt:running.updatedAt,description:'通知',
+  }
+  const latest={...first,versionId:'second',versionNumber:2,executionId:'new'}
+  const another={...first,artifactId:'other',taskId:pending.taskId,name:'别的工作.md'}
+  const records={loadMessageArtifacts:vi.fn(async()=>{})}
+  const read=async()=>({...detail,artifacts:[latest]})
+  const panel=(session:string)=> <QuickPanel {...props} onReadDetail={read} records={records}
+    work={{...props.work,messageArtifactsSessionId:session,messageArtifacts:{4:[first,another]}}}/>
+  const view=render(panel('session'))
+  fireEvent.click(view.getByRole('button',{name:/^试点汇报.*核对预算/}))
+  await view.findByText('准备试点汇报材料')
+  expect(view.getByRole('button',{name:/通知.md · v2/})).toBeTruthy()
+  expect(records.loadMessageArtifacts).not.toHaveBeenCalled()
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'进入工作'}))})
+  expect(view.queryByText(/通知.md · v2/)).toBeNull()
+  expect(view.queryByText(/别的工作/)).toBeNull()
+  fireEvent.click(view.getByRole('button',{name:/通知.md · v1/}))
+  expect(props.onOpenFile).toHaveBeenCalledExactlyOnceWith('file','first')
+  expect(records.loadMessageArtifacts).toHaveBeenCalledExactlyOnceWith({sessionId:'session',messageSeqs:[4]})
+  view.rerender(panel('other-session'))
+  expect(view.queryByText(/通知.md/)).toBeNull()
+  expect(records.loadMessageArtifacts).toHaveBeenCalledTimes(1)
+  fireEvent.click(view.getByRole('button',{name:zh['quick.backDetails']}))
+  expect(view.getByRole('button',{name:/通知.md · v2/})).toBeTruthy()
 })
 
 it('ignores global task and detail sequences when the same numbers exist in the open chat', async () => {

@@ -8,9 +8,36 @@ import { WorkReceipt } from '../../client/conversation/work-receipt.tsx'
 import { renderTurnRow } from '../../client/conversation/turn-row.tsx'
 import { ArtifactCard, type ArtifactCardProps } from '../../client/library/artifact-card.tsx'
 import { ChatActivity } from '../../client/shell/chat-activity.tsx'
+import { useMessageArtifacts } from '../../client/conversation/use-message-artifacts.ts'
 
 const t = (key: AthenaKey) => zh[key]
 afterEach(() => { cleanup(); localStorage.clear(); applyAppearance('light') })
+
+it('loads only durable assistant rows once per session, visible sequence change or artifact invalidation', () => {
+  const records={loadMessageArtifacts:vi.fn(async()=>{})}
+  function Pane({session,rev=0,added=false}:{session:string|null;rev?:number;added?:boolean}){
+    useMessageArtifacts(records,session,[
+      {id:'1',role:'user',text:'Start'},
+      {id:'2',role:'assistant',text:'draft'},
+      {id:'3',role:'tool',text:''},
+      {id:'4',role:'assistant',text:'summary',summaryFiles:[]},
+      {id:'06',role:'assistant',text:'not a sequence'},
+      {id:'7.2',role:'assistant',text:'not a sequence'},
+      ...(added?[{id:'8',role:'assistant' as const,text:'done'}]:[]),
+    ],rev)
+    return null
+  }
+  const view=render(<Pane session="A"/>)
+  view.rerender(<Pane session="A"/>)
+  view.rerender(<Pane session="A" added/>)
+  view.rerender(<Pane session="B" added/>)
+  view.rerender(<Pane session="B" rev={1} added/>)
+  view.rerender(<Pane session={null}/>)
+  expect(records.loadMessageArtifacts.mock.calls).toEqual([
+    [{sessionId:'A',messageSeqs:[2]}],[{sessionId:'A',messageSeqs:[2,8]}],
+    [{sessionId:'B',messageSeqs:[2,8]}],[{sessionId:'B',messageSeqs:[2,8]}],
+  ])
+})
 
 it('uses light on first visit and respects a saved dark choice', () => {
   expect(savedAppearance()).toBe('light')

@@ -93,6 +93,8 @@ export interface WorkState {
   readonly relationArtifacts: readonly AthenaArtifactValue[]
   readonly relationArtifactsLoading: boolean
   readonly artifactVersionsById: Readonly<Record<string, readonly AthenaArtifactVersionValue[]>>
+  /** Sequence numbers in messageArtifacts are local to this session. */
+  readonly messageArtifactsSessionId: string | null
   readonly messageArtifacts: Readonly<Record<string, readonly AthenaArtifactValue[]>>
   readonly projectExecutions: Readonly<Record<string, AthenaProjectExecutionValue | null>>
   readonly artifactRevision: number

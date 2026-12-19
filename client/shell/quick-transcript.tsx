@@ -56,7 +56,8 @@ export function renderQuickTranscript({
             })()}
           </> : <p className={css.text}>{message.text}</p>}
           {message.role !== 'assistant' ? null : (() => {
-            const outputs = currentDetail?.artifacts?.filter(file => file.messageSeq === Number(message.id)) ?? []
+            // Details contain the latest versions for the whole task, including other chats.
+            const outputs = work.messageArtifacts?.[message.id]?.filter(file => file.taskId === task?.taskId) ?? []
             return outputs.length === 0 ? null : <section className={css.detailCard}>
               <h3>{t('reply.outputs')}</h3>
               <ul className={css.files}>{outputs.map(file => <li key={`${file.artifactId}:${file.versionId}`}>

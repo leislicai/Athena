@@ -1,5 +1,7 @@
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import { usePendingQuestion } from '../conversation/question-panel.tsx'
+import { useMessageArtifacts } from '../conversation/use-message-artifacts.ts'
+import { recordsForConversation } from '../state/work-cards.ts'
 import { IconActivity, IconWorkList, IconLibrary } from './nav-icons.tsx'
 import { QuickGroups } from './quick-groups.tsx'
 import { PlanEditor } from '../conversation/plan-editor.tsx'
@@ -24,10 +26,11 @@ const filters = [
 /** In-app navigation for the floating work panel. */
 export function QuickPanel({
   onReturnToQuestion,
-  t, feed, state, conversation, work, pending, library, assistants, drafts, onDraftChange, onAddResources,
+  t, feed, state, conversation, work: snapshot, records, pending, library, assistants, drafts, onDraftChange, onAddResources,
   onSupplement, onResume, onReadPlan, onApprove, onRevise, onConfirmResult, onReadReceipt,
   onReadDetail, onEnterWork, onNewWork, onNewRequest, onRefresh, onOpenInWorkspace, onOpenFile
 }: QuickPanelProps) {
+  const work = { ...snapshot, ...recordsForConversation(snapshot, state.sessionId) }
   const {
     taskId, setLoadError, setDetail, detailRevision, leftOpenList, retry, route, task, currentDetail, setPlanError,
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,
@@ -37,6 +40,7 @@ export function QuickPanel({
     visibleReplies, plan, planError, setRetry, loadError, closed, above, selected, setFilter,
     enterError
   } = useQuickRoute({ work, state })
+  useMessageArtifacts(records, state.sessionId, messages, work.artifactRevision)
   const answering = !!usePendingQuestion(workingHere ? state.sessionId : null)
   const { rememberListPosition, showDetail, tail, pendingPlanVersion } = useQuickDetail({
     taskId, setLoadError, onReadDetail, setDetail, detailRevision, leftOpenList, work, retry, route, task,
