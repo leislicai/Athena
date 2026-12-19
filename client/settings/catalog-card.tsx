@@ -1,10 +1,11 @@
 /** Selectable directory card with editing actions kept beside its title. */
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { Menu, IconEllipsisOutlineRegular } from '@athena/platform/client-ui-primitives'
 import { createPortal } from 'react-dom'
 import type { ReactNode } from 'react'
 import type { AthenaKey } from '../locales.ts'
 import ui from '../theme/page.module.css'
+import { CatalogSelection } from './panes.tsx'
 import css from './catalog-card.module.css'
 
 /** @param props - card content and operations. @returns card with an overflow menu. */
@@ -19,12 +20,13 @@ export function CatalogCard({ t, title, selected, busy, children, onSelect, onEd
   readonly onDelete?: (() => Promise<boolean>) | undefined
   readonly onCopy?: (() => void) | undefined
 }) {
+  const showDetail = useContext(CatalogSelection)
   const [menu, setMenu] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (confirming) cancel.current?.focus() }, [confirming])
   return <div className={css.card}>
-    <button type="button" className={css.select} aria-current={selected ? 'true' : undefined} onClick={onSelect}>
+    <button type="button" className={css.select} aria-current={selected ? 'true' : undefined} onClick={() => { onSelect(); showDetail?.() }}>
       <strong>{title}</strong>{children}
     </button>
     {onCopy === undefined && onEdit === undefined && onDelete === undefined ? null : (

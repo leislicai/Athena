@@ -131,13 +131,13 @@
   .navigation .paneBody { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .group[open] button { padding-left: 18px; }
 }
-@container preferences (max-width: 720px) {
+@container preferences (max-width: 840px) {
   .content > :is(section, div) { padding-top: 16px; }
   .content > :is(section, div) > header { margin-bottom: 14px; padding-bottom: 14px; }
   .content > :is(section, div) > header h1 { font-size: 21px; line-height: 28px; }
   .content > :is(section, div) > header p { font-size: 13px; }
   .content > :is(section, div) > header button { min-height: 32px; padding-inline: 12px; }
-  .index .paneBody { max-height: clamp(160px, 32dvh, 260px); }
+  .index .paneBody { --stacked-list: 1; max-height: clamp(160px, 32dvh, 260px); }
   .index[data-open=false] .toggle { padding: 6px 10px; margin: 0; }
   .index[data-open=false] .toggle :is(span, small) { display: inline; }
   .index[data-open=false] .toggle svg { margin-left: auto; }

@@ -193,7 +193,7 @@
 .catalog > .detail > .tabs button:hover { color: var(--athena-marker); }
 .detail h2 { font-size: 18px; font-weight: 580; }
 .detail > p:only-child { color: var(--athena-text-secondary); font-size: 14px; padding-block: 8px; }
-@container preferences (max-width: 720px) {
+@container preferences (max-width: 840px) {
   .page:has(> .catalog) { display: block; }
   .page > .catalog, .catalog:has(> [data-open=false]) {
     grid-template: auto auto / minmax(0, 1fr);

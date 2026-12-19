@@ -164,10 +164,11 @@ export function HelpersPage({ t, store, state, models }: Props) {
   }
   const selectAssistant = (assistantId: string): void => {
     resetFilters()
+    const current = state.detail?.assistant.assistantId === assistantId ? state.detail.head : null
     setSelectedAssistantId(assistantId)
-    setViewedVersionId(null)
+    setViewedVersionId(current?.versionId ?? null)
     setNewConfig(null)
-    setConfig(null)
+    setConfig(current ? configFrom(current) : null)
     void store.loadDetail(assistantId)
   }
   const copyAssistant = async (assistantId: string): Promise<void> => {
