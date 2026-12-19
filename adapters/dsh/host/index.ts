@@ -1057,12 +1057,12 @@ export class AthenaAppApi extends TypertRemoteService {
     return this.libraryStore().links('message', `${request.sessionId}:${String(request.messageSeq)}`, request.cursor, request.limit)
   }
 
-  /** Read resource references for a page of persisted messages in one query. */
+  /** Read a page of references and verify the last submission, if requested. */
   @Remote('messageResourcesBatchGet')
   messageResourcesBatchGet(
     request: AthenaMessageResourcesBatchGetRequest,
   ): { byMessageSeq: Readonly<Record<string, readonly AthenaResourceLinkValue[]>> } {
-    return { byMessageSeq: this.libraryStore().messageLinksForSequences(request.sessionId, request.messageSeqs) }
+    return { byMessageSeq: this.libraryStore().messageLinksForSequences(request.sessionId, request.messageSeqs, request.lastRequestId) }
   }
 
   /** Replace the selected file versions for the next task execution. */

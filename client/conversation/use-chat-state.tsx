@@ -1,3 +1,4 @@
+import { useMessageResources } from './use-message-resources.ts'
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { AthenaPlanValue as PlanValue, AthenaTaskDetail as TaskDetail, AthenaResourceLinkValue } from '@athena/contracts'
 import { type LibraryDraftResource, type LibraryStore } from '../state/library.ts'
@@ -44,8 +45,7 @@ export function useChatState({ state, work, companion, goals, library, conversat
   const [pickerLinks, setPickerLinks] = useState<readonly AthenaResourceLinkValue[]>([])
   const [pickerLinksCursor, setPickerLinksCursor] = useState<string | undefined>()
   const [pickerSelection, setPickerSelection] = useState<readonly ResourcePickerSelection[]>([])
-  const [messageResources, setMessageResources] = useState<Readonly<Record<string, readonly AthenaResourceLinkValue[]>>>({})
-  const messageResourcesRequest = useRef(0)
+  const messageResources = useMessageResources(library,state)
   const handledDraftQuoteRevision = useRef(libraryState.draftQuoteRevision)
 
   const preview = useMemo(() => library.previewVersion?.bind(library), [library])
@@ -59,7 +59,7 @@ export function useChatState({ state, work, companion, goals, library, conversat
     } catch { return {} }
   })
   return {
-    workState, messageResourcesRequest, setMessageResources, records, tail, handledDraftQuoteRevision,
+    workState, records, tail, handledDraftQuoteRevision,
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,

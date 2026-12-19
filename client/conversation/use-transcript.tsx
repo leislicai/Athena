@@ -6,13 +6,13 @@ import { type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
 import type { useChatState } from './use-chat-state.tsx'
 
-type Inputs = Pick<ConversationPageProps, 'state' | 'library'>
+type Inputs = Pick<ConversationPageProps, 'state'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll' | 'stick'>
-  & Pick<ReturnType<typeof useChatState>, 'workState' | 'messageResourcesRequest' | 'setMessageResources' | 'records' | 'tail'>
+  & Pick<ReturnType<typeof useChatState>, 'workState' | 'records' | 'tail'>
 
 /** use transcript. */
 export function useTranscript({
-  state, workState, messageResourcesRequest, setMessageResources, library, records, scroll, stick,
+  state, workState, records, scroll, stick,
   tail
 }: Inputs) {
   const firstTime = state.messages.find(message => message.role === 'user' || message.summaryFiles !== undefined)?.id
@@ -40,22 +40,6 @@ export function useTranscript({
   const hasTranscript = state.messages.length > 0 || state.streaming.length > 0 || showWorking
   const count = state.messages.length + Number(showWorking)
 
-  useEffect(() => {
-    const sessionId = state.sessionId
-    const messageSeqs = state.messages.filter(message => message.role === 'user')
-      .map(message => Number(message.id)).filter(seq => Number.isSafeInteger(seq) && seq > 0)
-    const requestId = ++messageResourcesRequest.current
-    if (sessionId === null || messageSeqs.length === 0) {
-      setMessageResources({})
-      return
-    }
-    let cancelled = false
-    void library.messageResourcesBatch({ sessionId: brandString<SessionId>(sessionId), messageSeqs }).then((result) => {
-      if (cancelled || requestId !== messageResourcesRequest.current || result === null) return
-      setMessageResources(result)
-    })
-    return () => { cancelled = true }
-  }, [library, state.messages, state.sessionId])
   useEffect(() => {
     const sessionId = state.sessionId
     const messageSeqs = state.messages.filter(message => message.role === 'assistant' && message.summaryFiles === undefined)

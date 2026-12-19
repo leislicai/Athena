@@ -38,6 +38,26 @@ function remote(overrides: Partial<LibraryRemoteFace> = {}): LibraryRemoteFace {
 describe('Athena library client state', () => {
   afterEach(() => { vi.useRealTimers() })
 
+  it('bounds transcript lookups and discards links for another message or session',async()=>{
+    const link={fileId:'a',versionId:'v',purpose:'conversation-message',versionNumber:1,fileName:'test.txt',linkId:'l',
+      createdAt:'now',targetKind:'message' as const,targetId:'here:501',submittedRequestId:'mine'}
+    const requests:number[][]=[]
+    const store = new LibraryStore(remote({messageResourcesBatchGet:async request=>{
+      requests.push([...request.messageSeqs])
+      expect(request.messageSeqs.length).toBeLessThanOrEqual(500)
+      return ok({byMessageSeq:request.messageSeqs.includes(501)
+        ? {'501':[link,{...link,targetId:'other:501'},{...link,targetKind:'goal' as const}], '12345':[link]}
+        : {'1':[{...link,targetId:'here:2'}]}})
+    }}))
+    const value=await store.messageResourcesBatch({sessionId:'here' as never,
+      messageSeqs:[...Array.from({length:501},(_,i)=>i+1),501],lastRequestId:'mine'})
+    expect(requests).toHaveLength(2)
+    expect(requests.flat().sort((a,b)=>a-b)).toEqual(Array.from({length:501},(_,i)=>i+1))
+    expect(value?.['501']).toEqual([link])
+    expect(value?.['1']).toEqual([])
+    expect(value?.['12345']).toBeUndefined()
+  })
+
   it('rejects a stale preview and discards a completed read after cancellation', async () => {
     const load = vi.fn(async () => ok({ fileId: 'doc', versionId: 'v1', data: Uint8Array.of(1), missingFonts: [] }))
     const store = new LibraryStore(remote({ libraryPreviewRead: load }))

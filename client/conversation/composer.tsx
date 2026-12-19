@@ -1,8 +1,9 @@
 /** Composer: send a prompt and cancel the running turn. */
 
 import { QuestionPanel, usePendingQuestion } from './question-panel.tsx'
+import { isPassage } from '../../contracts/resource-reference.ts'
 import { assistantName } from '../state/assistants/presentation.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { AthenaKey } from '../locales.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
 import type { ConversationState, SharedConversation } from '../state/shared-conversation.ts'
@@ -15,12 +16,11 @@ import type { LibraryDraftResource, LibraryStore } from '../state/library.ts'
 import css from './conversation.module.css'
 
 /** Display-only information for a selected file version card. */
-export interface ComposerResourceView {
+export interface ComposerResourceView extends Pick<AthenaResourceRef,'excerpt'|'location'|'blockIds'> {
   readonly fileId: string
   readonly versionId: string
   readonly fileName: string
   readonly versionNumber: number
-  readonly excerpt?: string
 }
 
 /** Composer inputs. */
@@ -38,6 +38,8 @@ export interface ComposerProps {
   /** Prevent submitting to a different work while the shared conversation is busy. */
   readonly sendBlocked?: boolean
   readonly selectedResources?: readonly ComposerResourceView[]
+  /** Original versions and passages verified against this chat's last submitted message. */
+  readonly previousResources?: readonly LibraryDraftResource[]
   readonly resources?: readonly AthenaResourceRef[]
   readonly library?: Pick<LibraryStore,'catalog'|'importChatFile'>
   readonly onAttach?: (resource:LibraryDraftResource) => void
@@ -116,6 +118,14 @@ function MessageComposer(props: ComposerProps) {
   const fixed = useWorkAssistant(props.assistantTaskId ?? null)
   const workAssistant = assistants.find(a=>a.assistantId===fixed.assistantId)
   const toolButton = useRef<HTMLButtonElement>(null)
+  const firstPrevious = useRef<HTMLButtonElement>(null)
+  const previousTrigger = useRef<HTMLButtonElement | null>(null)
+  const fileMenuId = useId()
+  useEffect(() => {
+    if (!files.open || !previousTrigger.current) return
+    const target = firstPrevious.current ?? toolButton.current
+    target?.focus()
+  }, [files.open])
   const [dictation, setDictation] = useState<LocalDictation>()
   const [listening, setListening] = useState(false)
   const [voiceError, setVoiceError] = useState(false)
@@ -166,7 +176,36 @@ function MessageComposer(props: ComposerProps) {
       }, () => onAssistantChoice(null))
   }, [selectedAssistant, canSend, conversation, draft, onAssistantChoice, onClearResources, resources, updateDraft])
 
-  return (
+  const originals = props.previousResources ?? []
+  const previous = props.onAttach && !compact && state.phase==='subscribed' && !sendBlocked && !state.running && !state.sending && !files.busy
+    ? originals.filter(item => !resources.some(r=>r.fileId===item.ref.fileId)) : []
+  // The recent picker follows the current pointer. It must not present a
+  // different version or a whole file under the same name as a prior passage.
+  const recent = files.recent.filter(item=>!originals.some(prev=>prev.ref.fileId===item.ref.fileId))
+  const describe = (version:number, ref:Parameters<typeof isPassage>[0]) =>
+    `v${version} · ${t(isPassage(ref) ? 'composer.excerpt' : 'composer.whole')}`
+  const addFile = (item:LibraryDraftResource) => {
+    if (state.sending || files.busy || resources.some(ref=>ref.fileId===item.ref.fileId)) return
+    props.onAttach?.(item)
+    files.show(false)
+    input.current?.focus()
+  }
+  const single = previous.length===1 ? previous[0] : undefined
+  return (<>
+    {previous.length>0 && !resources.length && !mention.open && <div className={css.reuseBar}>
+      <button type="button" title={single ? t('composer.reuseHint') : undefined}
+        {...single ? {} : {'aria-expanded':files.open,'aria-controls':fileMenuId}}
+        onClick={event=>{
+          if (single) { addFile(single); return }
+          previousTrigger.current=event.currentTarget
+          files.show(true)
+        }}>
+        <ComposerIcon name={single?'plus':'attach'}/>
+        {single ? <>{t('composer.reuse')} <span>{single.fileName}</span>
+          <small>{describe(single.versionNumber,single.ref)}</small></>
+          : <><span>{t('composer.choosePrevious').replace('{n}',String(previous.length))}</span><ComposerIcon name="next"/></>}
+      </button>
+    </div>}
     <div className={css.composer} data-compact={compact}>
       {!assistantChoice && !fixed.assistantId && selectedResources.length === 0 ? null : (
         <div className={css.resourceDrafts}>
@@ -187,8 +226,9 @@ function MessageComposer(props: ComposerProps) {
           {selectedResources.map(resource => (
             <div key={`${resource.fileId}:${resource.versionId}`} className={css.resourceDraft}>
               <ComposerIcon name="file" />
-              <span><strong title={resource.fileName}>{resource.fileName}</strong><small>{t('library.version')} {resource.versionNumber}</small></span>
-              <button type="button" aria-label={`${t('library.pickerRemove')}: ${resource.fileName}`} title={t('library.pickerRemove')} onClick={() => onRemoveResource?.(resource.fileId)}>
+              <span><strong title={resource.fileName}>{resource.fileName}</strong>
+                <small title={resource.excerpt}>{describe(resource.versionNumber,resource)}</small></span>
+              <button type="button" disabled={state.sending} aria-label={`${t('library.pickerRemove')}: ${resource.fileName}`} title={t('library.pickerRemove')} onClick={() => onRemoveResource?.(resource.fileId)}>
                 <ComposerIcon name="close" />
               </button>
             </div>
@@ -244,24 +284,33 @@ function MessageComposer(props: ComposerProps) {
             event.preventDefault()
             event.stopPropagation()
             files.show(false)
-            toolButton.current?.focus()
+            const origin = previousTrigger.current
+            if (origin?.isConnected) origin.focus()
+            else toolButton.current?.focus()
           }
         }}>
           <button ref={toolButton} type="button" className={css.plus}
-            aria-label={t('chat.attach')} aria-expanded={files.open} disabled={files.busy || state.sending || !ready}
-            onClick={() => { mention.close(); files.clearError(); files.show(!files.open) }}><ComposerIcon name="plus" /></button>
-          <div className={css.pickMenu} hidden={!files.open}>
+            aria-label={t('chat.attach')} aria-expanded={files.open} aria-controls={fileMenuId} disabled={files.busy || state.sending || !ready}
+            onClick={() => { previousTrigger.current=null; mention.close(); files.clearError(); files.show(!files.open) }}><ComposerIcon name="plus" /></button>
+          <div className={css.pickMenu} id={fileMenuId} hidden={!files.open}>
             {props.onAttach && <button type="button" onClick={()=>void files.pick()}>
               <ComposerIcon name="attach"/><span>{t('composer.computer')}</span>
             </button>}
             {onAddResources && <button type="button" onClick={() => { files.show(false); onAddResources() }}>
               <ComposerIcon name="library"/><span>{t('composer.addResources')}</span><ComposerIcon name="next"/>
             </button>}
-            {files.recent.length>0 && <div className={css.recentTitle}>{t('composer.recent')}</div>}
-            {files.recent.map(item=><button type="button" key={item.ref.fileId}
-              disabled={resources.some(r=>r.fileId===item.ref.fileId)}
-              onClick={()=>{props.onAttach?.(item);files.show(false);input.current?.focus()}}>
-              <ComposerIcon name="file"/><span>{item.fileName}</span>
+            {previous.length>0 && <div role="group" aria-label={t('composer.previous')}>
+              <div className={css.recentTitle}>{t('composer.previous')}</div>
+              {previous.map((item,i)=><button type="button" key={item.ref.fileId+':'+item.ref.versionId}
+                ref={i===0 ? firstPrevious : undefined} title={item.ref.excerpt ?? item.fileName} onClick={()=>addFile(item)}>
+                <ComposerIcon name="file"/><span>{item.fileName}<small>{describe(item.versionNumber,item.ref)}</small></span>
+              </button>)}
+            </div>}
+            {recent.length>0 && <div className={css.recentTitle}>{t('composer.recent')}</div>}
+            {recent.map(item=><button type="button" key={item.ref.fileId}
+              disabled={state.sending || resources.some(r=>r.fileId===item.ref.fileId)}
+              onClick={()=>addFile(item)}>
+              <ComposerIcon name="file"/><span>{item.fileName}<small>{describe(item.versionNumber,item.ref)}</small></span>
             </button>)}
           </div>
         </div>
@@ -291,5 +340,5 @@ function MessageComposer(props: ComposerProps) {
         </div>
       </div>
     </div>
-  )
+  </>)
 }

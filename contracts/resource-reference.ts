@@ -2,6 +2,11 @@ import type { AthenaResourceRef } from './types.ts'
 
 type Citation = Omit<AthenaResourceRef, 'fileId' | 'versionId' | 'purpose'>
 
+/** An extraction alone pins a parser version. It does not imply a partial selection. */
+export function isPassage(source: Citation): boolean {
+  return source.excerpt !== undefined || source.blockIds !== undefined || source.location !== undefined
+}
+
 /** Copy just the scope if a new use supplies its own purpose and display labels. */
 export function citationFields(source: Citation): Citation {
   const {excerpt,sourceExtractionId,blockIds,location,excerptSha256} = source

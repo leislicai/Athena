@@ -22,6 +22,8 @@ export const hash = value => createHash('sha256').update(JSON.stringify(value)).
 const state = new AsyncLocalStorage()
 export const budget = 4
 const maxTokens = 4096
+const unselected = 'off-scope-paragraph-Ω'
+const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
   const src = arm==='current' ? join(dsh,'packages/athena/app-api/src')
@@ -56,6 +58,7 @@ export function inspect(body) {
   assert(guide === (row.arm!=='native'), 'Unexpected guidance')
   if(host.persona) assert(messages.includes('你是 Athena。') && messages.includes('日常工作整理'), 'Assistant not loaded')
   assert(!messages.includes(item.rule) && (!item.decision || !messages.includes(item.decision)), 'Leaked rubric')
+  assert(!messages.includes(unselected) && !messages.includes(replacement),'Wrong source scope or version')
   if(first) {
     assert(material===1 && user===1 && messages.includes(JSON.stringify(item.source).slice(1,-1)) &&
       messages.includes(item.file), 'Missing or repeated selected file or request')
@@ -81,7 +84,22 @@ export function nextOffline() {
   return '模拟成稿'
 }
 
-export async function run({item,arm,sim}, host, adapter) {
+async function previousSelection(session, agent, library, original) {
+  const src = join(dsh,'apps/athena-client/src/client')
+  const {messagesOf} = await import(join(src,'state/conversation/messages.ts'))
+  const {previousAttachments} = await import(join(src,'conversation/use-message-resources.ts'))
+  const messages = messagesOf(agent.session.snapshotEvents().map(event=>({type:'event',event})))
+  const last = messages.findLast(m=>m.role==='user')
+  assert.equal(last?.requestId,original)
+  const page = library.messageLinksForSequences(session,[Number(last.id)],last.requestId)
+  const draft = previousAttachments({sessionId:session,messages},page)
+  assert.equal(draft.length,1)
+  assert.equal(draft[0].versionNumber,1)
+  return draft.map(d=>d.ref)
+}
+
+export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
+  assert(!scopeProbe || sim, 'Source replacement is an offline simulation')
   const {WorkRuntime,WorkStore,GoalStore,openWorkDatabase,LibraryRuntime,LibraryStore} = host
   const ctx = new Context()
   const db = await openWorkDatabase(':memory:')
@@ -120,9 +138,10 @@ export async function run({item,arm,sim}, host, adapter) {
     })
     ctx.tools.guard(exec=>exec.agent && runtime.guardIntent(exec.agent.session.id,exec.name,exec.arguments))
     const path = join(root,item.file)
-    writeFileSync(path,item.source)
+    writeFileSync(path,scopeProbe ? item.source+'\n'+unselected : item.source)
     const {file,version} = await library.importFile(path)
-    const refs = [{fileId:file.fileId,versionId:version.versionId,purpose:'answer'}]
+    const refs = [{fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message',
+      ...(scopeProbe?{excerpt:item.source}:{})}]
     const stop = ()=>agent.cancel({kind:'user'})
     ctx.on('session/event',(_,event)=>{
       const {type,data} = event
@@ -167,7 +186,15 @@ export async function run({item,arm,sim}, host, adapter) {
       if(item.reply && !row.via && row.ends.at(-1)==='completed' && row.steps.at(-1)?.text?.trim()) {
         row.via = 'chat'
         row.before = row.steps.length
-        const selected = sim==='reuse' ? library.messageRefsForRequest(session,original) : []
+        if(scopeProbe) {
+          writeFileSync(path,replacement)
+          const newer=await library.importFile(path)
+          assert.equal(newer.file.fileId,file.fileId)
+          assert.equal(newer.version.versionNumber,2)
+        }
+        const selected = sim!=='reuse' ? []
+          : scopeProbe && arm==='current' ? await previousSelection(session,agent,library,original)
+          : library.messageRefsForRequest(session,original)
         if(sim==='reuse') assert.deepEqual(selected,refs)
         await send(item.reply,selected)
       }

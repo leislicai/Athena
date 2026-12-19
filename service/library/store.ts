@@ -6,7 +6,7 @@ import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, ren
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { resourceRef } from '../../contracts/resource-reference.ts'
+import { isPassage, resourceRef } from '../../contracts/resource-reference.ts'
 import { RemoteError } from '@athena/platform/typert-protocol'
 import type {
   AthenaExecutionFileInputValue, AthenaExecutionFileInputsValue, AthenaLibraryBrowseEntry, AthenaLibraryFileValue,
@@ -812,7 +812,7 @@ export class LibraryStore {
     const version = this.version(fileId, versionId)
     const file = this.file(fileId)
     if (input.sha256 !== version.sha256) throw new Error('athena-library: input manifest does not match version')
-    const partial = input.excerpt !== undefined || input.blockIds !== undefined || input.location !== undefined
+    const partial = isPassage(input)
     let bytes: Uint8Array
     if (partial) {
       const content = await this.readAllContent(fileId,versionId,input)
@@ -947,10 +947,11 @@ export class LibraryStore {
     return page(rows.map(linkValue), cursor, limit)
   }
 
-  /** Read refs for a bounded message-sequence set in one SQLite query. */
+  /** Read a bounded transcript page. Only the last requested send needs an identity lookup. */
   messageLinksForSequences(
     sessionId: string,
     messageSeqs: readonly number[],
+    lastRequestId?: string,
   ): Readonly<Record<string, readonly AthenaResourceLinkValue[]>> {
     const seqs = [...new Set(messageSeqs)].filter(seq => Number.isSafeInteger(seq) && seq > 0)
     if (seqs.length > 500) throw new Error('athena-library: too many message sequences')
@@ -962,7 +963,16 @@ export class LibraryStore {
       l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
       FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
       WHERE l.target_kind='message' AND l.target_id IN (${placeholders}) ORDER BY l.created_at,l.link_id`).all(...targetIds) as unknown as LinkRow[]
-    for (const row of rows) result[row.target_id.slice(sessionId.length + 1)]?.push(linkValue(row))
+    const submitted = lastRequestId && rows.some(row => row.source_request_id===lastRequestId)
+      ? this.boundSubmission(sessionId,lastRequestId) : undefined
+    for (const row of rows) {
+      const seq = row.target_id.slice(sessionId.length + 1)
+      const link = linkValue(row)
+      const verified = lastRequestId && submitted && row.source_request_id === lastRequestId &&
+        submitted.seq === Number(seq) && submitted.refs.some(ref => ref.fileId===link.fileId &&
+          ref.versionId===link.versionId && isDeepStrictEqual(ref,resourceRef(link)))
+      result[seq]?.push(verified ? {...link,submittedRequestId:lastRequestId} : link)
+    }
     return result
   }
 
@@ -998,16 +1008,22 @@ export class LibraryStore {
     return created
   }
 
-  /** Read durable message refs for the exact requestId that submitted the prompt. */
-  messageRefsForRequest(sessionId: string, requestId: string, expectedSeq?: number): readonly AthenaResourceRef[] {
+  private boundSubmission(sessionId:string, requestId:string) {
     const send = this.db.prepare("SELECT message_seq,refs_json FROM resource_sends WHERE request_id=? AND session_id=? AND status='bound'")
       .get(requestId, sessionId) as Pick<SendRow,'message_seq'|'refs_json'> | undefined
-    if (send === undefined || send.message_seq === null) return []
-    if (expectedSeq !== undefined && send.message_seq !== expectedSeq) throw new Error('athena-library: different request message')
+    if (send?.message_seq == null) return
+    return { seq:send.message_seq, refs:JSON.parse(send.refs_json) as AthenaResourceRef[] }
+  }
+
+  /** Read durable message refs for the exact requestId that submitted the prompt. */
+  messageRefsForRequest(sessionId: string, requestId: string, expectedSeq?: number): readonly AthenaResourceRef[] {
+    const send = this.boundSubmission(sessionId,requestId)
+    if (!send) return []
+    if (expectedSeq !== undefined && send.seq !== expectedSeq) throw new Error('athena-library: different request message')
     // Use the submitted order, not link timestamps. Editable links must never turn
     // a passage into a whole file or add a different source to this request.
-    const refs = JSON.parse(send.refs_json) as AthenaResourceRef[]
-    const links = this.messageLinksForSequences(sessionId,[send.message_seq])[String(send.message_seq)] ?? []
+    const {refs,seq} = send
+    const links = this.messageLinksForSequences(sessionId,[seq])[String(seq)] ?? []
     const linked = new Map(links.map(link => [JSON.stringify([link.fileId,link.versionId,link.purpose]),resourceRef(link)]))
     if (refs.some(ref => !isDeepStrictEqual(ref,linked.get(JSON.stringify([ref.fileId,ref.versionId,ref.purpose])))))
       throw new Error('athena-library: original message citation changed')
@@ -1246,7 +1262,7 @@ export class LibraryStore {
     const extraction = this.db.prepare('SELECT * FROM library_document_extractions WHERE extraction_id=? AND file_id=? AND version_id=?')
       .get(extractionId, ref.fileId, ref.versionId) as ExtractionRow | undefined
     if (extraction === undefined || !['ready', 'partial'].includes(extraction.state)) throw new Error('athena-library: citation extraction is not readable for this exact version')
-    if (!reading && ref.blockIds === undefined && ref.location === undefined && ref.excerpt === undefined)
+    if (!reading && !isPassage(ref))
       return { extraction, blocks:[] }
     const ids = ref.blockIds ?? []
     if (ref.blockIds !== undefined && !ids.length && ref.excerpt === undefined && ref.location === undefined)

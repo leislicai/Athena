@@ -34,7 +34,7 @@ if(!flags.run) {
       if(flags.continuation) {
         if(!item.reply) continue
         for(const sim of ['tool','chat','reuse']) {
-          const result = await run({...x,sim},hosts[arm],wire.adapter)
+          const result = await run({...x,sim,scopeProbe:true},hosts[arm],wire.adapter)
           assert.deepEqual(result.ends,sim==='tool'?['completed']:['completed','completed'])
           assert.equal(result.via,sim==='tool'?'tool':'chat')
           assert.equal(result.http.length,2)

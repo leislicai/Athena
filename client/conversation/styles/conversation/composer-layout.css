@@ -19,6 +19,39 @@
 .composer[data-compact=false] .composerSubmit { grid-column: 3; grid-row: 2; }
 .composer[data-compact=false] :is(.resourceDrafts,.resourceNext,small[role]) { grid-column: 1/-1; }
 .composer[data-compact=false] .resourceDrafts { grid-row: 1; }
+.reuseBar {
+  display: flex;
+  max-width: 752px;
+  margin: 0 auto 7px;
+}
+.reuseBar button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 30px;
+  gap: 7px;
+  padding: 4px 10px;
+  border: 1px solid var(--athena-chat-line);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--athena-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.reuseBar button:hover, .reuseBar button:focus-visible {
+  background: var(--athena-chat-hover);
+  color: var(--athena-text);
+}
+.reuseBar span {
+  color: var(--athena-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reuseBar small { font-size: inherit; }
+.reuseBar .composerIcon { width: 14px; height: 14px; }
 .composer[data-compact=false] { row-gap: 0; }
 .composer[data-compact=false] .send:not(:disabled), .composer[data-compact=false] .stop { background: var(--athena-outgoing); color: var(--athena-text); }
 .composer[data-compact=false] .composerIcon { width: 20px; height: 20px; stroke-width: 1.6; }

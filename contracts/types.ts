@@ -648,6 +648,8 @@ export type AthenaResourceTarget = 'goal' | 'task' | 'message'
 /** One logical reference, with display labels projected by the Host. */
 export interface AthenaResourceLinkValue {
   readonly linkId: string
+  /** Set on a transcript lookup only when the link exactly matches this submitted attachment. */
+  readonly submittedRequestId?: string
   readonly fileId: string
   readonly fileName: string
   readonly versionId: string
@@ -987,6 +989,8 @@ export interface AthenaMessageResourcesGetRequest extends AthenaLibraryLinksList
 export interface AthenaMessageResourcesBatchGetRequest {
   readonly sessionId: SessionId
   readonly messageSeqs: readonly number[]
+  /** Verify original attachments only for this view's last real user message. */
+  readonly lastRequestId?: string
 }
 /** Replace the file versions selected for the next execution of one task. */
 export interface AthenaTaskInputsSetRequest {

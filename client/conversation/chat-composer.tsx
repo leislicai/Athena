@@ -1,4 +1,6 @@
 import { Composer } from './composer.tsx'
+import { previousAttachments } from './use-message-resources.ts'
+import { citationFields } from '../../contracts/resource-reference.ts'
 import css from './conversation.module.css'
 import { type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
@@ -10,7 +12,7 @@ import type { useChatResources } from './use-chat-resources.tsx'
 type Inputs = { assistantTaskId: string | null; companion: ConversationPageProps['companion'] }
   & Pick<ConversationPageProps, 't' | 'library' | 'onRetry' | 'state' | 'conversation' | 'topicWorkId' | 'topicId' | 'onRequest' | 'focusTick' | 'blocked' | 'assistantChoice' | 'assistants' | 'onAssistantChoice'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'above' | 'stick' | 'setAbove' | 'scroll'>
-  & Pick<ReturnType<typeof useChatState>, 'memoryState' | 'libraryState' | 'setDraft' | 'draftFiles' | 'setDraftFiles'>
+  & Pick<ReturnType<typeof useChatState>, 'memoryState' | 'libraryState' | 'setDraft' | 'draftFiles' | 'setDraftFiles' | 'messageResources'>
   & Pick<ReturnType<typeof useTranscript>, 'hasTranscript' | 'quote'>
   & Pick<ReturnType<typeof useTurnCards>, 'failed' | 'failureText' | 'notice'>
   & Pick<ReturnType<typeof useChatResources>, 'openPicker'>
@@ -18,7 +20,7 @@ type Inputs = { assistantTaskId: string | null; companion: ConversationPageProps
 /** chat composer. */
 export function renderChatComposer({
   above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
-  assistantTaskId, library, memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
+  assistantTaskId, library, memoryState, libraryState, messageResources, quote, setDraft, companion, conversation, topicWorkId, topicId,
   onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
   onAssistantChoice
 }: Inputs) {
@@ -37,7 +39,7 @@ export function renderChatComposer({
       ) : state.phase === 'connecting' ? (
         <p className={css.connectionNotice} role="status">{t('conversation.connecting')}</p>
       ) : null}
-      {notice === null ? null : <p className={css.error}>{notice}</p>}
+      {notice === null ? null : <p className={css.error} role="alert">{notice}</p>}
       {memoryState.notice === 'automatic' ? <p className={css.activity} role="status">{t('memory.notice.automatic')}</p> : null}
       {libraryState.error === 'load' ? <p className={css.error}>{t('library.error')}</p> : null}
       {!quote ? null : <button type="button" className={css.cancelQuote} onClick={() => setDraft(state.draft.slice(quote.length))}>{t('topics.dismissQuote')} ×</button>}
@@ -52,11 +54,12 @@ export function renderChatComposer({
         state={state}
         focusTick={focusTick}
         sendBlocked={blocked}
+        previousResources={previousAttachments(state,messageResources)}
         resources={draftFiles.map(item => item.ref)}
         selectedResources={draftFiles.map(item => ({
           fileId: item.ref.fileId, versionId: item.ref.versionId,
           fileName: item.fileName, versionNumber: item.versionNumber,
-          ...(item.ref.excerpt === undefined ? {} : { excerpt: item.ref.excerpt }),
+          ...citationFields(item.ref),
         }))}
         assistantTaskId={assistantTaskId}
         library={library}

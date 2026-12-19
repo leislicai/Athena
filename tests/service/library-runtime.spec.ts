@@ -386,6 +386,29 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(readFileSync(source,'utf8')).toBe('unselected-original')
   })
 
+  it('marks only unmodified original attachments in the requested chat and request', async () => {
+    const path = join(directory, 'minutes.md')
+    writeFileSync(path,'share only this line\nprivate note')
+    const {file,version} = await library.importFile(path)
+    const ref = {fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message',excerpt:'share only this line'}
+    const requestId = 'sent-at-4'
+    const target = {targetKind:'message' as const,targetId:'side:4'}
+    library.stageSend({sessionId:'side',requestId,mode:'queue',refs:[ref]})
+    library.bindSendMessage(requestId,'side',4)
+    writeFileSync(path,'new revision')
+    const v2 = (await library.importFile(path)).version
+    library.link({...target,...ref,versionId:v2.versionId,excerpt:'new revision'})
+    library.link({...target,...ref,targetId:'main:4',sourceRequestId:requestId})
+    const offered = (session:string,request:string) =>
+      library.messageLinksForSequences(session,[4],request)['4']!.filter(link => link.submittedRequestId)
+    expect(offered('main',requestId)).toEqual([])
+    expect(offered('side','other')).toEqual([])
+    expect(offered('side',requestId)).toMatchObject([{...ref,submittedRequestId:requestId,versionNumber:1}])
+    library.link({...target,fileId:ref.fileId,versionId:ref.versionId,purpose:ref.purpose,sourceRequestId:requestId})
+    expect(offered('side',requestId)).toEqual([])
+    expect(library.messageLinksForSequences('side',[4])['4']).toHaveLength(2)
+  })
+
   it('reads pinned passages across pages without invoking the current Office runtime', async () => {
     const path = join(directory,'long.docx')
     writeFileSync(path,'long binary')

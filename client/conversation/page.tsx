@@ -26,7 +26,7 @@ export function ConversationPage({
 }: ConversationPageProps) {
   const { scroll, stick, above, setAbove } = useTranscriptScroll({ state, positions, topicId })
   const {
-    workState, messageResourcesRequest, setMessageResources, records, tail, handledDraftQuoteRevision,
+    workState, records, tail, handledDraftQuoteRevision,
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
@@ -38,7 +38,7 @@ export function ConversationPage({
     attachmentOwners, finalReplies, requestIds, indexedTurns, finalTurns, shownOutputs, hasTranscript,
     quote, startedAt, showWorking, activeTurn, currentWork
   } = useTranscript({
-    state, workState, messageResourcesRequest, setMessageResources, library, records, scroll, stick,
+    state, workState, records, scroll, stick,
     tail
   })
   const { resultsFor, failed, failureText, notice } = useTurnCards({
@@ -106,7 +106,7 @@ export function ConversationPage({
         assistantTaskId: topicId === null && !companion
           ? workState.focus?.selectedTaskId ?? (workState.index?.discussionTaskIds?.length === 1 ? workState.index.discussionTaskIds[0] ?? null : null)
           : topicWorkId ?? null,
-        library, memoryState, libraryState, quote, setDraft, companion, conversation, topicWorkId, topicId,
+        library, memoryState, libraryState, messageResources, quote, setDraft, companion, conversation, topicWorkId, topicId,
         onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
         onAssistantChoice
       })}

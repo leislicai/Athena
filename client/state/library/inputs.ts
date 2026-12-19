@@ -59,16 +59,25 @@ export async function messageResources(ctx: Access, request: AthenaMessageResour
   return result.value.items
 }
 
-/** Read refs for a loaded transcript window in one bounded service request. */
+/** Keep each lookup within the Host's 500-message bound and scope results to this view. */
 export async function messageResourcesBatch(ctx: Access,
   request: AthenaMessageResourcesBatchGetRequest,
 ): Promise<Readonly<Record<string, readonly AthenaResourceLinkValue[]>> | null> {
-  const result = await ctx.remote.messageResourcesBatchGet(request)
-  if (!result.ok) {
-    ctx.fail('load', result.error.code)
-    return null
+  const seqs = [...new Set(request.messageSeqs)].filter(seq => Number.isSafeInteger(seq) && seq>0)
+  const byMessage: Record<string,readonly AthenaResourceLinkValue[]> = {}
+  for (let end = seqs.length; end>0; end-=500) {
+    const messageSeqs = seqs.slice(Math.max(0,end-500),end)
+    const result = await ctx.remote.messageResourcesBatchGet({...request,messageSeqs})
+    if (!result.ok) {
+      ctx.fail('load', result.error.code)
+      return null
+    }
+    for (const seq of messageSeqs) {
+      const links = result.value.byMessageSeq[String(seq)] ?? []
+      byMessage[seq] = links.filter(link => link.targetKind==='message' && link.targetId===request.sessionId+':'+String(seq))
+    }
   }
-  return result.value.byMessageSeq
+  return byMessage
 }
 
 /** Add an explicit goal/task reference; picker confirmation alone never calls this. */
