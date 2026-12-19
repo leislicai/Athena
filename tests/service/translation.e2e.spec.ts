@@ -211,6 +211,13 @@ it('rejects a click if cancelled while waiting for the main chat and preserves t
   expect(main.inbox.nextStep).toHaveLength(0)
 })
 
+it('refuses attachment access for a preview without a human request', async () => {
+  const { store, sideId, mainId, rpc, main } = await reviewSetup([])
+  store.translation.reviews.preview(sideId, mainId, 'unbound', 'X', 'summary')
+  await expect(rpc({ action: 'read' })).rejects.toThrow('原请求无效')
+  expect(main.inbox.nextStep).toHaveLength(0)
+})
+
 it.each([true, false])('pins a registered deliverable and checks access again before posting, revoked=%s', async revoked => {
   const { db, store, root, sideId, mainId, rpc, main } = await reviewSetup([])
   const task = store.createTask({title:'X',objective:'X',sessionId:sideId,complex:false})
@@ -225,6 +232,7 @@ it.each([true, false])('pins a registered deliverable and checks access again be
   store.bindArtifactVersionsToMessage(exec.execution_id,1,[{artifactId,versionId}])
   store.setExecution(exec.execution_id,{status:'paused'})
   store.updateTask(task.task_id,{status:'paused'})
+  store.upsertBinding({requestId:'preview',sessionId:sideId,origin:'human'})
   store.translation.reviews.preview(sideId,mainId,'preview','X','summary')
   const first = (await rpc({action:'read'}))!
   expect(first.files.map(f => f.id)).toContain(versionId)
