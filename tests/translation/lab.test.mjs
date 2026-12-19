@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { TranslationLab } from '../../service/translation/lab.ts'
 
-const off = {mode:'native',audit:false,guide:false,compare:false}
+const off = {mode:'native',audit:false,guide:false,agents:false,compare:false}
 const standard={...off,mode:'smart',guide:true}
 
 test('Lab overrides persist per data set and support independent switches', async t => {
@@ -20,10 +20,13 @@ test('Lab overrides persist per data set and support independent switches', asyn
   db.prepare("INSERT INTO athena_capability_state VALUES('lab-v3','compare',1),('lab-v3','parse',1),('lab-v3','audit',1)").run()
   assert.deepEqual(a.read(),standard)
   assert.throws(()=>a.set('audit',true))
+  assert.throws(()=>a.set('agents',true))
   assert.deepEqual(a.set('native',true),off)
   assert.throws(()=>a.set('guide',true))
+  assert.throws(()=>a.set('agents',true))
   assert.deepEqual(a.set('custom',true),{...off,mode:'custom'})
   a.set('audit',true)
+  a.set('agents',true)
   assert.throws(()=>a.set('continuity',true))
   assert.throws(()=>a.set('personalize',true))
   db.prepare("INSERT INTO athena_capability_state VALUES('lab-v4','custom:continuity',1)").run()
@@ -32,9 +35,37 @@ test('Lab overrides persist per data set and support independent switches', asyn
   db=await openWorkDatabase(file)
   const next=new TranslationLab(db)
   assert.deepEqual(next.read(),standard)
-  assert.deepEqual(next.set('custom',true),{...off,mode:'custom',audit:true})
+  assert.deepEqual(next.set('custom',true),{...off,mode:'custom',audit:true,agents:true})
   assert.deepEqual(new TranslationLab(other).read(),standard)
   assert.deepEqual(next.set('reset',true),{...standard,mode:'custom'})
+})
+
+test('delegation belongs to the captured custom request, never a comparison or a legacy flag',async t=>{
+  const db=await openWorkDatabase(':memory:')
+  t.after(()=>db.close())
+  const lab=new TranslationLab(db)
+  lab.set('custom',true)
+  lab.capture('m','before','A',[])
+  lab.set('agents',true)
+  lab.capture('m','during','B',[])
+  assert.equal(lab.canDelegate('m','before'),false)
+  assert.equal(lab.canDelegate('m','missing'),false)
+  assert.equal(lab.claimDelegation('m','during'),false) // not admitted
+  db.prepare("INSERT INTO athena_side_chats(chat_id,main_session,session_id,title,updated_at) VALUES('f','m','s','','0')").run()
+  lab.set('compare',true)
+  assert.equal(lab.capture('s','compare','B',[]).agents,false)
+  assert.equal(lab.canDelegate('s','compare'),false)
+  lab.set('agents',false)
+  lab.set('native',true)
+  assert.equal(lab.canDelegate('m','during'),true)
+  const insert=db.prepare('INSERT INTO tr_run(session,request,config) VALUES(?,?,?)')
+  for (const [i, config] of [
+    {mode:'custom',audit:false,guide:false,compare:false},
+    {...standard,agents:true}, {...off,agents:true}, {...off,mode:'custom',agents:'true'},
+  ].entries()) {
+    insert.run('old',String(i),JSON.stringify(config))
+    assert.equal(lab.canDelegate('old',String(i)),false)
+  }
 })
 
 test('Lab only writes valid boolean experiments, and never alters a tool or its permissions',async t=>{

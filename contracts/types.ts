@@ -33,6 +33,7 @@ export type AthenaLabMode = 'smart' | 'native' | 'custom'
 export interface AthenaLabFeatures {
   readonly guide: boolean
   readonly audit: boolean
+  readonly agents: boolean
 }
 export interface AthenaLabSettings extends AthenaLabFeatures {
   readonly mode: AthenaLabMode

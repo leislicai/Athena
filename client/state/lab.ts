@@ -57,7 +57,7 @@ export class LabStore {
 
   change(key: AthenaLabUpdate['key'], scope?:AthenaLabUpdate['scope']) {
     return this.save(key,value=>{
-      const enabled=key==='compare' || key==='guide' || key==='audit'
+      const enabled=key==='compare' || key==='guide' || key==='audit' || key==='agents'
         ? !value[key] : true
       return this.remote.set({key,enabled,...(scope ? {scope} : {})})
     })

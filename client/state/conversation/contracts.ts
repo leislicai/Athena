@@ -1,4 +1,5 @@
 import type { ComparisonMetrics } from './metrics.ts'
+import type { AgentBatch } from '../../../contracts/delegation.ts'
 import { type TurnWork } from '../turn-work.ts'
 import type { ISessions } from '@athena/platform/api-session-controller/client'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
@@ -62,6 +63,7 @@ export interface ConversationMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'reply-failed'
   readonly text: string
   readonly toolCallId?: string
+  readonly delegation?: AgentBatch | 'pending' | 'cancelled' | 'unconfirmed'
   readonly decision?: {question:string;answer:string}
   readonly labPlan?: {action:'direct'|'assume'|'ask';detail?:string}
   readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'

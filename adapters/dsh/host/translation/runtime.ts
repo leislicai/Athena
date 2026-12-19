@@ -4,6 +4,7 @@ import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
+import { delegationGuidance } from '../../../../service/delegation/assignments.ts'
 import { workMessage } from '../work/message.ts'
 import { canDraft, draftAnswer, singleQuestion, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
@@ -48,7 +49,13 @@ export class TranslationRuntime {
     const lab=this.store.translation.lab
     const pinned=lab.pinned(session)
     const config=request ? lab.get(session,request) : pinned
-    return [pinned?isolation:'',config?.guide?guidance:''].filter(Boolean).join('\n')
+    return [pinned?isolation:'',config?.guide?guidance:'',request && !pinned && config?.agents ? delegationGuidance : ''].filter(Boolean).join('\n')
+  }
+
+  /** The prompt is staged before tool resolution and cleared on turn end. */
+  agentRequest(session:string) {
+    const request = this.prompts.get(session)
+    return request && this.store.translation.lab.get(session,request).agents ? request : undefined
   }
 
   prepare(binding:BindingRow,step:PreStepDecision,route:Readonly<ModelSelection>):PreStepDecision {

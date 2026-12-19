@@ -3,12 +3,12 @@ import { QuestionPreferences, type QuestionStyle } from './preference.ts'
 import { createHash } from 'node:crypto'
 
 const modes = ['smart','native','custom'] as const
-const features = ['guide','audit'] as const
+const features = ['guide','audit','agents'] as const
 type Mode = typeof modes[number]
 type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
-const smart: Features = {guide:true, audit:false}
-const native: Features = {guide:false, audit:false}
+const smart: Features = {guide:true, audit:false, agents:false}
+const native: Features = {guide:false, audit:false, agents:false}
 // Open factual questions and guided resumption change the treatment from v6.
 const comparisonVersion='agent-loop-v7'
 export type LabConfig = Selection & {
@@ -26,6 +26,8 @@ function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
     if (data.personalize === false && data.guide) delete data.style
     delete data.personalize
     delete data.continuity
+    // Missing flags, old presets and comparisons can never authorize delegation.
+    data.agents = data.mode === 'custom' && !data.compare && data.agents === true
     return data
   }
   // Historic transcripts keep their original label and isolation. A former text review
@@ -33,7 +35,7 @@ function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
   const bits=['guide','continuity','parse','audit'].map(k=>Number(!!data[k])).join('')
   const names:Record<string,string>={'0000':'A','1000':'B','1100':'C','1110':'D','1101':'E'}
   return {mode:'custom',guide:data.guide,compare:data.compare,
-    audit:false,style:data.personalize || !data.compare ? data.style : undefined,
+    audit:false,agents:false,style:data.personalize || !data.compare ? data.style : undefined,
     count:data.count,isolation:data.isolation,legacyGroup:data.delivery?'F':names[bits]??bits}
 }
 
@@ -129,6 +131,24 @@ export class TranslationLab {
     return decode(row) ?? this.pinned(session) ?? this.ordinary()
   }
 
+  /** Never fall back to today's switches when the original request cannot be found. */
+  canDelegate(session:string, request:string):boolean {
+    const row = this.db.prepare(`SELECT config FROM tr_run r WHERE session=? AND request=?
+      AND NOT EXISTS (SELECT 1 FROM tr_experiment WHERE session=r.session)
+      AND NOT EXISTS (SELECT 1 FROM tr_agent_batch WHERE session=r.session AND request=r.request)`)
+      .get(session,request)
+    return decode(row)?.agents === true
+  }
+
+  /** Claim before the first asynchronous start. A crash or retry cannot restart a batch. */
+  claimDelegation(session:string, request:string):boolean {
+    if (!this.canDelegate(session,request)) return false
+    return this.db.prepare(`INSERT INTO tr_agent_batch(session,request)
+      SELECT source,request FROM tr_input WHERE source=? AND request=? AND origin='chat'
+      AND status IN ('applied','unchanged') ON CONFLICT(session,request) DO NOTHING`)
+      .run(session,request).changes === 1
+  }
+
   capture(session:string,request:string,text:string,refs:readonly {fileId:string;versionId:string;purpose?:string;excerpt?:string;sourceExtractionId?:string;blockIds?:readonly string[];excerptSha256?:string}[]) {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
     if (existing) return existing
@@ -137,7 +157,7 @@ export class TranslationLab {
       const {daily, comparison} = this.selections()
       const first = daily.compare && this.emptySide(session)
       actual = first
-        ? {...this.ordinary(comparison), compare:true, count:refs.length, isolation:2}
+        ? {...this.ordinary(comparison), compare:true, agents:false, count:refs.length, isolation:2}
         : this.ordinary(daily)
       if (first) {
         const digest=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')

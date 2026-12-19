@@ -115,7 +115,7 @@ def compile_tree():
                 # Runtime helpers are built under both TS roots. Client type imports
                 # must point at the public API, never a file in the host source tree.
                 if layer == "client" and resolved in {Path("contracts/visibility.ts"), Path("contracts/clarification.ts"),
-                                                       Path("contracts/resource-reference.ts")}:
+                                                       Path("contracts/resource-reference.ts"), Path("contracts/delegation.ts")}:
                     shared = CLIENT / "src" / resolved
                     content = (ROOT / resolved).read_text()
                     output[str(shared)] = IMPORT.sub(

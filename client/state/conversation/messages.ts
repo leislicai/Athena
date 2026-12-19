@@ -1,5 +1,6 @@
 import { singleQuestion, submittedAnswer, type SingleChoice } from '../../../contracts/clarification.ts'
 import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './delivery.ts'
+import { DelegationRows } from './delegation.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { type ConversationMessage, type StreamingText } from './contracts.ts'
@@ -42,6 +43,7 @@ function workDecision(meta: unknown): ConversationMessage['decision'] {
  */
 export function messagesOf(entries: readonly SessionEventLikeEntry[]): ConversationMessage[] {
   const messages: ConversationMessage[] = []
+  const delegation = new DelegationRows(messages)
   const scheduleCalls = new Set<string>()
   const workCalls = new Set<string>()
   const questions=new Map<string,SingleChoice>()
@@ -67,6 +69,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     if (entry.type !== 'event') continue
     const event = entry.event
     if (event.type === 'turn/start') {
+      delegation.start(event.data.turn)
       receipt = new SummaryPresentation()
       draft = new DraftPresentation()
       audit = new DeliveryCheck()
@@ -87,6 +90,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     const turn = turnSeq === undefined ? {} : { turnSeq }
     if (event.type === 'turn/end') {
       const reason = event.data.reason.kind
+      delegation.finish(reason === 'aborted')
       const status = receipt.final() ?? (audit.text !== shownCheck ? audit.text : undefined)
       if (status) {
         messages.push({ id: String(event.seq), role: 'assistant', text: status, settled: true, ...turn })
@@ -99,6 +103,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       receipt = new SummaryPresentation()
     }
     if (event.type === 'tool/call') {
+      if (hasUserMessage && turnSeq !== undefined) delegation.call(event.seq, turnSeq, event.data)
       workCalls.delete(event.data.callId)
       if (event.data.name === 'athena_conversation_work') {
         try {
@@ -113,6 +118,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       const result = event.data.message
       audit.result(result.toolCallId, result.isError === false && !event.data.error, event.data.meta)
       receipt.result(result.toolCallId, result.isError === false && !event.data.error)
+      if (delegation.result(event.data)) continue
       if (scheduleCalls.delete(result.toolCallId) && !result.isError && !event.data.error) {
         try {
           const value = JSON.parse(textOf(result.content))

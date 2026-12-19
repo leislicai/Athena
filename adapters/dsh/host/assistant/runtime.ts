@@ -11,6 +11,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
+import { delegationTool } from '../../../../contracts/delegation.ts'
 import { isModelInvocable } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type { AthenaAssistantConfig, AthenaAssistantOptionsValue,
@@ -86,7 +87,8 @@ export class AssistantRuntime {
   async toolsCatalog(sessionId?: SessionId): Promise<AthenaToolsValue> {
     const view = await this.directoryView(sessionId)
     try {
-      const active = this.ctx.tools.definitions(view.scope).map(tool => ({
+      // Lab owns this conditional entry. It cannot be enabled as a custom assistant capability.
+      const active = this.ctx.tools.definitions(view.scope).filter(tool => tool.name !== delegationTool).map(tool => ({
         name: tool.name, description: tool.description,
         inputSchema: JSON.stringify(tool.parameters, null, 2), outputSchema: JSON.stringify(tool.output.schema, null, 2),
         enabled: this.isSystemTool(tool.name) || (this.capabilities?.enabled('tool', tool.name) ?? true),

@@ -1,0 +1,27 @@
+.card, .note {
+  align-self: center;
+  box-sizing: border-box;
+  width: min(100%, 720px);
+  margin: 6px auto;
+  padding: 0 14px;
+  color: var(--athena-text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.card {
+  background: var(--athena-panel);
+  border: 1px solid var(--athena-chat-line);
+  border-radius: 14px;
+}
+.card summary { cursor: pointer; padding: 10px 0; }
+.card summary:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: 2px; }
+.card summary:hover, .card strong { color: var(--athena-text); }
+.card strong { font-weight: 560; }
+.card summary > * { display: inline-block; margin-inline-end: 10px; }
+.card p, .card ol { margin: 0; padding: 0; }
+.card ol { list-style: none; padding-top: 8px; }
+.card li { border-top: 1px solid var(--athena-chat-line); padding: 10px 0; }
+.card li div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+.card li p { margin-top: 5px; white-space: pre-wrap; color: var(--athena-text); font-size: 14px; }

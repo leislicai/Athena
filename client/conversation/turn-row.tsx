@@ -1,6 +1,7 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
 import type { comparisonRows } from './turn-presentation.ts'
 import { ComparisonStats } from './comparison-metrics.tsx'
+import { DelegationCard } from './delegation-card.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
 import { ClarificationOptions } from './clarification-options.tsx'
@@ -53,6 +54,9 @@ export function renderTurnRow({
         )}
         {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
+      }
+      if (message.role === 'tool' && message.delegation) {
+        return <DelegationCard key={message.id} t={t} report={message.delegation} />
       }
       if(message.role==='tool' && message.decision)return (
         <aside key={message.id} className={questionCss.recap}>

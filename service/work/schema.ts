@@ -3,11 +3,14 @@
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Bumped only with a backward-compatible migration step. */
-export const SCHEMA_VERSION = 32
+export const SCHEMA_VERSION = 33
 
 const DDL: readonly string[] = [
   'CREATE TABLE IF NOT EXISTS tr_experiment (session TEXT PRIMARY KEY, config TEXT NOT NULL, first_request TEXT NOT NULL, input_digest TEXT NOT NULL)',
   'CREATE TABLE IF NOT EXISTS tr_run (session TEXT NOT NULL, request TEXT NOT NULL, config TEXT NOT NULL, reader TEXT, reviewer TEXT, PRIMARY KEY(session,request))',
+  `CREATE TABLE IF NOT EXISTS tr_agent_batch (
+    session TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(session,request),
+    FOREIGN KEY(session,request) REFERENCES tr_run(session,request) ON DELETE CASCADE)`,
   "CREATE TABLE IF NOT EXISTS tr_preference (id INTEGER PRIMARY KEY CHECK (id=1),mode TEXT NOT NULL CHECK(mode IN ('auto','balanced','fewer','more')))",
   `CREATE TABLE IF NOT EXISTS tr_feedback (
     seq INTEGER PRIMARY KEY, session TEXT NOT NULL, request TEXT NOT NULL,
@@ -470,6 +473,9 @@ function migrate(db:DatabaseSync):void {
   } else if (meta.version === 20) {
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === 21 || meta.version === 22 || meta.version === 23 || meta.version === 24 || meta.version === 25 || meta.version === 26 || meta.version === 27 || meta.version === 28 || meta.version === 29 || meta.version === 30 || meta.version === 31) {
+    db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
+  } else if (meta.version === 32) {
+    // tr_agent_batch is additive. Earlier requests have no delegation grant.
     db.prepare('UPDATE schema_meta SET version = ?').run(SCHEMA_VERSION)
   } else if (meta.version === SCHEMA_VERSION) {
     // Current schema is ready.
