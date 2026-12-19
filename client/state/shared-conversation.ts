@@ -99,10 +99,10 @@ export class SharedConversation implements ConversationStore {
   }
 
   /** Select a companion's session without touching the workspace or its draft. */
-  useSession(id: string | null): void {
+  useSession(id: string | null, newDraft = false): void {
     if (this.disposed || this.state.sending) return
-    if ((this.state.sideChatId ?? null) !== id) this.selectSideChat(id)
-    else if (this.state.sessionId === null || this.state.phase === 'failed') void this.open()
+    if ((this.state.sideChatId ?? null) !== id) this.selectSideChat(id, newDraft)
+    else if (this.state.phase !== 'draft' && (this.state.sessionId === null || this.state.phase === 'failed')) void this.open()
   }
 
   /** Change the retained DSH session without replacing the main session pointer. */

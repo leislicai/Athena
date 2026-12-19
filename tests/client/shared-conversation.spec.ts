@@ -254,7 +254,8 @@ it('keeps empty companion drafts local and subscribes once on the first real sen
     sessions: { retain: () => ({ ready: Promise.resolve(binding), release: vi.fn() }), refresh: async () => undefined } as never,
     athena: { currentConversation, librarySendWithResources } as never, remoteSession: {} as never,
   })
-  for (const id of ['a', 'b', 'c']) store.selectSideChat(id, true)
+  for (const id of ['a', 'b', 'c']) store.useSession(id, true)
+  store.useSession('c')
   store.setDraft('draft')
   expect(await store.send(' ')).toBe(false)
   expect(store.getSnapshot()).toMatchObject({ phase: 'draft', sessionId: null, draft: 'draft' })
