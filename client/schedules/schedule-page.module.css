@@ -1,5 +1,5 @@
 .layout {display:grid;grid-template-columns:minmax(320px, 42%) minmax(0, 1fr);height:100%;min-height:0;color:var(--athena-text);font-size:15px}
-.list,.detail {min-width:0;overflow:auto;overscroll-behavior:contain;padding:22px clamp(20px,3vw,56px) 50px}
+.list,.detail {min-width:0;overflow:auto;overscroll-behavior:contain;padding:22px clamp(20px,3cqi,56px) 50px}
 .detail {border-inline-start:1px solid var(--athena-border)}
 .layout header,.row,.layout footer,.item {display:flex;align-items:center;gap:12px}
 .layout header,.item {justify-content:space-between}
@@ -35,7 +35,8 @@
 .card p {margin:0;font-size:14px}
 .card button {width:100%;background:var(--athena-panel)}
 .card svg {flex-shrink:0}
-@media(max-width:900px) {
+@container (max-width:900px) {
   .layout {grid-template-columns:minmax(0,1fr)}
+  .detail {border-inline-start:0}
   .layout[data-detail=true] .list,.layout[data-detail=false] .detail {display:none}
 }
