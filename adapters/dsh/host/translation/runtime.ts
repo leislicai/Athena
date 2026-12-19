@@ -70,7 +70,7 @@ export class TranslationRuntime {
     // Keep the shared policy stable. Mutable context belongs beside this request, before the original text.
     const body=[
       config.compare?'以本对话和随消息选择的资料为依据。':'',
-      config.guide && config.personalize ? styleHint(config.style) : '',
+      config.guide && config.style ? styleHint(config.style) : '',
     ].filter(Boolean).join('\n')
     if(!body)return step
     const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),

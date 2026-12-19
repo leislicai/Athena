@@ -3,13 +3,14 @@ import { QuestionPreferences, type QuestionStyle } from './preference.ts'
 import { createHash } from 'node:crypto'
 
 const modes = ['smart','native','custom'] as const
-const features = ['guide','personalize','audit'] as const
+const features = ['guide','audit'] as const
 type Mode = typeof modes[number]
 type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
-const smart: Features = {guide:true, personalize:true, audit:false}
-const native: Features = {guide:false, personalize:false, audit:false}
-const comparisonVersion='agent-loop-v5'
+const smart: Features = {guide:true, audit:false}
+const native: Features = {guide:false, audit:false}
+// A v5 custom arm could omit the style even with clarification on. Do not pair it with new trials.
+const comparisonVersion='agent-loop-v6'
 export type LabConfig = Selection & {
   style?:QuestionStyle; count?:number; isolation?:2; legacyGroup?:string
 }
@@ -19,8 +20,11 @@ function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
   const data=JSON.parse(row.config)
   if (!data || !['guide','compare','audit'].every(k=>typeof data[k]==='boolean'))
     throw new Error('无法读取本次实验室设置。')
-  if (modes.some(mode=>mode===data.mode) && typeof data.personalize==='boolean') {
-    // Keep other pinned settings, but never copy the retired v4 field into a new request.
+  if (modes.some(mode=>mode===data.mode)) {
+    // Existing comparisons with personalization off never received a style hint.
+    // Keep that behavior without copying retired switches to new requests.
+    if (data.personalize === false && data.guide) delete data.style
+    delete data.personalize
     delete data.continuity
     return data
   }
@@ -29,8 +33,8 @@ function decode(row: {config?:unknown}|undefined):LabConfig|undefined {
   const bits=['guide','continuity','parse','audit'].map(k=>Number(!!data[k])).join('')
   const names:Record<string,string>={'0000':'A','1000':'B','1100':'C','1110':'D','1101':'E'}
   return {mode:'custom',guide:data.guide,compare:data.compare,
-    personalize:!!data.personalize || !data.compare, audit:false,
-    style:data.style,count:data.count,isolation:data.isolation,legacyGroup:data.delivery?'F':names[bits]??bits}
+    audit:false,style:data.personalize || !data.compare ? data.style : undefined,
+    count:data.count,isolation:data.isolation,legacyGroup:data.delivery?'F':names[bits]??bits}
 }
 
 /** A switch in another pane cannot change a running turn or a pinned comparison. */
@@ -105,14 +109,14 @@ export class TranslationLab {
   }
 
   private ordinary(selected=this.read()):LabConfig {
-    const style=selected.guide && selected.personalize ? this.preferences.read().effective : 'balanced'
+    const style=selected.guide ? this.preferences.read().effective : 'balanced'
     return {...selected, compare:false, style}
   }
 
   describe(config:string) {
     const snapshot=decode({config})!
     const details=snapshot.isolation===2
-      ? {labCount:snapshot.count??0,...(snapshot.guide && snapshot.personalize ? {labStyle:snapshot.style??'balanced' as const} : {})} : {labLegacy:true}
+      ? {labCount:snapshot.count??0,...(snapshot.guide && snapshot.style ? {labStyle:snapshot.style} : {})} : {labLegacy:true}
     return {labGroup:snapshot.legacyGroup ?? snapshot.mode,...details}
   }
 

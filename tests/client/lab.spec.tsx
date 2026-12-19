@@ -1,20 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { AthenaLabSettings, AthenaLabUpdate } from '@athena/contracts'
+import type { AthenaLabSettings, AthenaLabUpdate, AthenaQuestionUpdate } from '@athena/contracts'
 import { zh, type AthenaKey } from '../../client/locales.ts'
 import { LabStore } from '../../client/state/lab.ts'
-import { LabProvider, QuestionFeedback, QuestionPreferencePanel } from '../../client/conversation/consultation.tsx'
+import { LabProvider, QuestionFeedback } from '../../client/conversation/consultation.tsx'
 import { QuestionPanel } from '../../client/conversation/question-panel.tsx'
 import { QuestionQueue } from '../../client/state/questions.ts'
 import { LabPage } from '../../client/settings/lab-page.tsx'
 
 const t=(key:AthenaKey)=>zh[key]
-const off = {mode:'custom' as const,compareMode:'native' as const,compare:false,personalize:false,audit:false,guide:false}
+const off = {mode:'custom' as const,compareMode:'native' as const,compare:false,audit:false,guide:false}
 const ok=(value:AthenaLabSettings)=>({ok:true as const,value})
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 
-it('writes the correct field for all three switches and reads the host again on return',async()=>{
+it('writes the correct field for both feature switches and reads the host again on return',async()=>{
   let value = {...off,compare:true}
   const get=vi.fn(async()=>ok(value))
   const set=vi.fn(async({key,enabled}:AthenaLabUpdate)=>{
@@ -23,18 +23,18 @@ it('writes the correct field for all three switches and reads the host again on 
   })
   const store=new LabStore({get,set})
   const view=render(<LabPage t={t} store={store}/>)
-  expect(await screen.findAllByRole('switch')).toHaveLength(3)
-  for(const key of ['personalize','audit','guide'] as const) {
+  expect(await screen.findAllByRole('switch')).toHaveLength(2)
+  for(const key of ['audit','guide'] as const) {
     const field=screen.getByRole('switch',{name:t(`lab.${key}`)})
     expect(field.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(field)
     await waitFor(()=>expect(field.getAttribute('aria-checked')).toBe('true'))
     expect(set).toHaveBeenLastCalledWith({key,enabled:true})
   }
-  expect(set).toHaveBeenCalledTimes(3)
+  expect(set).toHaveBeenCalledTimes(2)
   view.unmount()
   render(<LabPage store={new LabStore({get,set})} t={t}/>)
-  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(3)
+  expect(await screen.findAllByRole('switch',{checked:true})).toHaveLength(2)
   expect(get).toHaveBeenCalledTimes(2)
 })
 
@@ -105,13 +105,12 @@ it('submits a single explicit answer, never a stale choice or empty custom value
 })
 
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
-  const base={...off,personalize:true,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
+  const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{
     ...base,preference:{...base.preference,votes:[{sessionId:'s',requestId:'r',value:'missed'}]}}:base))
   const other={...base,preference:{...base.preference,votes:[{sessionId:'other',requestId:'r',value:'right' as const}]}}
   const store=new LabStore({get:async()=>ok(other),set:async()=>ok(base),preferences})
-  render(<LabProvider store={store}><QuestionFeedback t={t} requestId="r" sessionId="s"/>
-    <QuestionPreferencePanel t={t}/></LabProvider>)
+  render(<LabProvider store={store}><QuestionFeedback t={t} requestId="r" sessionId="s"/></LabProvider>)
   const select=await screen.findByRole('combobox') as HTMLSelectElement
   expect(select.value).toBe('')
   fireEvent.change(select,{target:{value:'missed'}})
@@ -119,6 +118,44 @@ it('sends only the explicit rating and its identifiers and lets the user undo it
   expect(preferences).toHaveBeenCalledExactlyOnceWith({action:'rate',sessionId:'s',requestId:'r',value:'missed'})
   fireEvent.change(select,{target:{value:'undo'}})
   await waitFor(()=>expect(screen.queryByText(t('lab.undo'))).toBeNull())
+})
+
+it('nests the shared preference under clarification without unlocking presets or discarding votes',async()=>{
+  const initial={mode:'auto' as const,effective:'balanced' as const,votes:[{sessionId:'s',requestId:'r',value:'right' as const}]}
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,preference:initial}
+  const preferences=vi.fn(async(request:AthenaQuestionUpdate)=>{
+    if(request.action==='set' && request.mode && request.mode!=='auto') {
+      value={...value,preference:{...initial,mode:request.mode,effective:request.mode}}
+    }
+    if(request.action==='forget')value={...value,preference:{...initial,votes:[]}}
+    return ok(value)
+  })
+  const set=vi.fn(async({key,enabled}:AthenaLabUpdate)=>{
+    if(key==='custom')value={...value,mode:'custom'}
+    if(key==='guide')value={...value,guide:enabled}
+    return ok(value)
+  })
+  render(<LabPage store={new LabStore({get:async()=>ok(value),set,preferences})} t={t}/>)
+  const guide=await screen.findByRole('switch',{name:t('lab.guide')})
+  expect(guide).toHaveProperty('disabled',true)
+  const fewer=()=>screen.getByRole('button',{name:t('lab.fewer')})
+  fireEvent.click(fewer())
+  await waitFor(()=>expect(fewer().getAttribute('aria-pressed')).toBe('true'))
+  expect(preferences).toHaveBeenCalledExactlyOnceWith({action:'set',mode:'fewer'})
+  expect(set).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('radio',{name:t('lab.custom')}))
+  await waitFor(()=>expect(guide).toHaveProperty('disabled',false))
+  fireEvent.click(guide)
+  await waitFor(()=>expect(screen.queryByRole('group',{name:t('lab.preference')})).toBeNull())
+  fireEvent.click(guide)
+  await waitFor(()=>expect(fewer().getAttribute('aria-pressed')).toBe('true'))
+  expect(value.preference?.votes).toEqual(initial.votes)
+  fireEvent.click(screen.getByRole('button',{name:t('lab.reset')}))
+  expect(preferences).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button',{name:t('lab.confirmReset')}))
+  await waitFor(()=>expect(screen.queryByText(t('lab.reset'))).toBeNull())
+  expect(preferences).toHaveBeenLastCalledWith({action:'forget'})
+  expect(value.mode).toBe('custom')
 })
 
 it('keeps presets locked, explains every switch and scopes the next comparison separately',async()=>{
@@ -131,7 +168,7 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
     }
     disconnect(){}
   })
-  let value:AthenaLabSettings={...off,mode:'smart',guide:true,personalize:true}
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true}
   const set=vi.fn(async({key,enabled,scope}:AthenaLabUpdate)=>{
     if(key==='native'||key==='smart'||key==='custom'){
       value=scope?{...value,compareMode:key}:{...value,mode:key}
@@ -143,7 +180,7 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
   expect(screen.getAllByRole('radio')).toHaveLength(3)
   for(const sw of screen.getAllByRole('switch'))expect(sw).toHaveProperty('disabled',true)
   const details=screen.getAllByRole('button',{name:/查看说明/})
-  expect(details).toHaveLength(3)
+  expect(details).toHaveLength(2)
   fireEvent.focus(screen.getByRole('button',{name:t('lab.audit')+' · '+t('lab.help')}))
   expect((await screen.findByRole('tooltip')).textContent).toBe(t('lab.auditHint'))
   fireEvent.keyDown(document,{key:'Escape'})

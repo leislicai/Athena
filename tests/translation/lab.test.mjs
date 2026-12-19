@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,8 +7,8 @@ import { join } from 'node:path'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { TranslationLab } from '../../service/translation/lab.ts'
 
-const off = {mode:'native',audit:false,guide:false,compare:false,personalize:false}
-const standard={...off,mode:'smart',guide:true,personalize:true}
+const off = {mode:'native',audit:false,guide:false,compare:false}
+const standard={...off,mode:'smart',guide:true}
 
 test('Lab overrides persist per data set and support independent switches', async t => {
   const directory=mkdtempSync(join(tmpdir(),'athena-lab-'))
@@ -24,6 +25,7 @@ test('Lab overrides persist per data set and support independent switches', asyn
   assert.deepEqual(a.set('custom',true),{...off,mode:'custom'})
   a.set('audit',true)
   assert.throws(()=>a.set('continuity',true))
+  assert.throws(()=>a.set('personalize',true))
   db.prepare("INSERT INTO athena_capability_state VALUES('lab-v4','custom:continuity',1)").run()
   a.set('smart',true)
   db.close()
@@ -57,6 +59,9 @@ test('independent comparisons keep their first settings without altering normal 
   lab.set('native',true,'comparison')
   assert.equal(lab.view().compareMode,'native')
   assert.deepEqual(lab.capture('s','a','α',[]),{...off,compare:true,style:'balanced',isolation:2,count:0})
+  lab.seal('s','a','α','',[],['test','test'])
+  const oldDigest=createHash('sha256').update(JSON.stringify(['agent-loop-v5','α',[],'',['test','test']])).digest('hex')
+  assert.notEqual(db.prepare("SELECT input_digest FROM tr_experiment WHERE session='s'").get().input_digest,oldDigest)
   assert.equal(lab.capture('m','b','α',[]).mode,'smart')
   lab.set('smart',true,'comparison')
   lab.set('compare',false)
@@ -71,9 +76,31 @@ test('independent comparisons keep their first settings without altering normal 
   assert.equal(lab.get('old').audit,false)
   assert.equal('continuity' in lab.get('old'),false)
   const pinned={...standard,compare:true,style:'more',count:1,isolation:2}
-  const v4=JSON.stringify({...pinned,continuity:true})
+  const v4=JSON.stringify({...pinned,personalize:true,continuity:true})
   db.prepare("INSERT INTO tr_experiment VALUES(?,?,?,?)").run('v4',v4,'old','hash')
   assert.deepEqual(lab.capture('v4','next','δ',[]),pinned)
   assert.deepEqual(JSON.parse(db.prepare("SELECT config FROM tr_run WHERE session='v4'").get().config),pinned)
   assert.equal(db.prepare("SELECT config FROM tr_experiment WHERE session='v4'").get().config,v4)
+})
+
+test('clarification uses the saved preference while pinned sessions keep their old style policy',async t=>{
+  const db=await openWorkDatabase(':memory:')
+  t.after(()=>db.close())
+  const lab=new TranslationLab(db)
+  lab.preferences.update({action:'set',mode:'more'})
+  db.prepare("INSERT INTO athena_capability_state VALUES('lab-v4','custom:personalize',0)").run()
+  lab.set('custom',true)
+  assert.equal(lab.capture('m','first','α',[]).style,'more')
+  lab.set('guide',false)
+  assert.equal(lab.capture('m','second','β',[]).style,'balanced')
+  assert.equal(lab.view().preference.mode,'more')
+  lab.set('guide',true)
+  assert.equal(lab.capture('m','third','γ',[]).style,'more')
+  const prior=JSON.stringify({...standard,mode:'custom',compare:true,personalize:false,style:'balanced',isolation:2})
+  db.prepare("INSERT INTO tr_experiment VALUES(?,?,?,?)").run('prior',prior,'p','hash')
+  assert.equal(lab.describe(prior).labStyle,undefined)
+  const captured=lab.capture('prior','next','δ',[])
+  assert.equal(captured.style,undefined)
+  assert.equal('personalize' in captured,false)
+  assert.equal(lab.get('prior','next').style,undefined)
 })

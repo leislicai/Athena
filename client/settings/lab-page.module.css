@@ -63,7 +63,41 @@
 .toolbar button { color: var(--athena-marker); padding: 5px 10px; background: transparent; }
 .list { border: 1px solid var(--athena-chat-line); border-radius: 18px; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 16px 20px; }
-.row + .row { border-top: 1px solid var(--athena-chat-line); }
+.list > * + * { border-top: 1px solid var(--athena-chat-line); }
+.preference {
+  margin: 0 20px 18px;
+  padding: 1px 0 1px 16px;
+  border-inline-start: 2px solid var(--athena-chat-line);
+  color: var(--athena-text-secondary);
+  font-size: 13px;
+}
+.prefTitle, .choices, .prefActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.prefTitle strong { font-size: 14px; color: var(--athena-text); font-weight: 550; }
+.choices { margin-top: 9px; gap: 4px; }
+.preference button {
+  padding: 6px 12px;
+  color: inherit;
+  font-size: 13px;
+  border-radius: 9px;
+  background: transparent;
+}
+.preference button:hover { background: var(--athena-hover); }
+.choices button[aria-pressed=true] {
+  color: var(--athena-marker);
+  background: color-mix(in srgb, var(--athena-marker) 11%, transparent);
+  font-weight: 600;
+}
+.preference button:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: 2px; }
+.preference .detail { margin: 8px 0 0; }
+.prefActions { margin-top: 6px; font-size: 12px; }
+.prefActions div { margin-inline-start: auto; }
+.prefActions button { color: var(--athena-marker); padding: 4px 8px; }
+
 .title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 15px; font-weight: 550; }
 .detail, .steps { font-size: 13px; color: var(--athena-text-secondary); line-height: 1.6; }
 .row .detail { margin: 4px 0 0; }
@@ -103,9 +137,12 @@
   .modes { grid-template-columns: 1fr; gap: 8px; }
   .mode { padding: 12px 16px; gap: 4px 10px; }
   .row { padding: 14px 16px; }
+  .preference { margin: 0 16px 14px; padding-inline-start: 12px; }
+  .choices button { padding-inline: 8px; }
   .title { font-size: 14px; }
 }
 @media (forced-colors: active) {
+  .choices button[aria-pressed=true] { outline: 1px solid Highlight; }
   .switch { outline: 1px solid ButtonText; }
   .switch::after { background: ButtonText; }
 }

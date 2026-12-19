@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
-import type { AthenaLabMode } from '@athena/contracts'
+import type { AthenaLabMode, AthenaLabFeatures, AthenaQuestionPreference, AthenaQuestionUpdate } from '@athena/contracts'
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import type { AthenaKey } from '../locales.ts'
 import { labModeName, type LabStore } from '../state/lab.ts'
@@ -7,7 +7,6 @@ import ui from '../theme/page.module.css'
 import css from './lab-page.module.css'
 
 type Labels = { t: (key: AthenaKey) => string }
-const features = ['guide', 'personalize', 'audit'] as const
 const modes = ['smart', 'native', 'custom'] as const
 const sections = ['modes', 'comparison'] as const
 
@@ -32,7 +31,7 @@ function ModeChoices({t, selected, title, saving, choose}: Labels & {
 }
 
 function FeatureSwitch({t, feature, checked, disabled, change}: Labels & {
-  feature: typeof features[number] | 'compare'
+  feature: keyof AthenaLabFeatures | 'compare'
   checked: boolean
   disabled: boolean
   change: () => void
@@ -61,6 +60,41 @@ function FeatureSwitch({t, feature, checked, disabled, change}: Labels & {
       </Tooltip>
     </div>
   </div>
+}
+
+function QuestionPreference({t, preference, saving, update}: Labels & {
+  preference: AthenaQuestionPreference
+  saving: boolean
+  update: (request: AthenaQuestionUpdate) => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const {mode, effective, votes} = preference
+  return <section className={css.preference} aria-label={t('lab.preference')}>
+    <div className={css.prefTitle}>
+      <strong>{t('lab.preference')}</strong>
+      {mode === 'auto' && <span>{t('lab.effective')} · {t(`lab.${effective}`)}</span>}
+    </div>
+    <div className={css.choices} role="group" aria-label={t('lab.preference')}>
+      {(['auto', 'fewer', 'balanced', 'more'] as const).map(choice =>
+        <button key={choice} type="button" disabled={saving} aria-pressed={mode === choice}
+          onClick={() => {
+            setConfirm(false)
+            if (choice !== mode) update({action:'set', mode:choice})
+          }}>{t(`lab.${choice}`)}</button>)}
+    </div>
+    <p className={css.detail}>{t(mode === 'auto' ? 'lab.how' : 'lab.manual')}</p>
+    {(votes.length > 0 || mode !== 'auto') && <div className={css.prefActions}>
+      {votes.length > 0 && <span>{(['missed', 'right', 'excess'] as const).map(key =>
+        t(`lab.${key}`) + ' ' + votes.filter(v => v.value === key).length).join(' · ')}</span>}
+      <div>
+        {confirm && <button type="button" onClick={() => setConfirm(false)}>{t('lab.cancel')}</button>}
+        <button type="button" disabled={saving} onClick={() => {
+          if (confirm) update({action:'forget'})
+          setConfirm(!confirm)
+        }}>{t(confirm ? 'lab.confirmReset' : 'lab.reset')}</button>
+      </div>
+    </div>}
+  </section>
 }
 
 export function LabPage({t, store}: Labels & { store: LabStore }) {
@@ -100,8 +134,14 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
               : <span className={css.detail}>{t('lab.locked')}</span>}
           </div>
           <div className={css.list}>
-            {features.map(key => <FeatureSwitch key={key} t={t} feature={key} checked={value[key]}
-              disabled={!!saving || value.mode !== 'custom'} change={() => void store.change(key)} />)}
+            <div>
+              <FeatureSwitch t={t} feature="guide" checked={value.guide}
+                disabled={!!saving || value.mode !== 'custom'} change={() => void store.change('guide')} />
+              {value.guide && value.preference && <QuestionPreference t={t} preference={value.preference}
+                saving={!!saving} update={request => void store.updatePreference(request)} />}
+            </div>
+            <FeatureSwitch t={t} feature="audit" checked={value.audit}
+              disabled={!!saving || value.mode !== 'custom'} change={() => void store.change('audit')} />
           </div>
           <p className={css.note}>{t('lab.note')}</p>
         </> : <>

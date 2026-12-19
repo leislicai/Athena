@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import type { AthenaQuestionUpdate, AthenaSideChat } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import { labModeName, type LabStore } from '../state/lab.ts'
@@ -32,7 +32,7 @@ export function ComparisonNote({t,chat,empty}:{chat:AthenaSideChat|undefined;emp
 export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:string;requestId:string}){
   const lab=useContext(LabContext)
   const pref=lab?.state.value?.preference
-  if(!lab?.state.value?.personalize || !pref)return null
+  if(!lab?.state.value?.guide || !pref)return null
   const vote=pref.votes.find(v=>v.sessionId===sessionId && v.requestId===requestId)?.value
   return <select className={css.rate} disabled={!!lab.state.saving} aria-label={t('lab.feedback')} title={t('lab.feedback')}
     value={vote??''} onChange={event=>{
@@ -43,32 +43,4 @@ export function QuestionFeedback({t,sessionId,requestId}:Labels & {sessionId:str
     {options.map(k=><option key={k} value={k}>{t(ratings[k])}</option>)}
     {vote && <option value="undo">{t('lab.undo')}</option>}
   </select>
-}
-
-export function QuestionPreferencePanel({t}:Labels) {
-  const lab=useContext(LabContext)
-  const [confirm,setConfirm]=useState(false)
-  const pref=lab?.state.value?.preference
-  if(!lab?.state.value?.personalize || !pref)return null
-  const {store,state}=lab
-  return <section className={css.panel} aria-label={t('lab.preference')} aria-busy={!!state.saving}>
-    <header><strong>{t('lab.preference')}</strong><span>{t('lab.effective')} · {t(styles[pref.effective])}</span></header>
-    <div role="group" aria-label={t('lab.preference')}>
-      {(['auto','fewer','balanced','more'] as const).map(mode=>
-        <button key={mode} type="button" disabled={!!state.saving} aria-pressed={pref.mode===mode}
-          onClick={()=>{setConfirm(false);void store.updatePreference({action:'set',mode})}}>{t(styles[mode])}</button>)}
-    </div>
-    <p>{t('lab.how')}</p>
-    <footer>
-      <span>{options.map(k=>t(ratings[k])+' '+String(pref.votes.filter(v=>v.value===k).length)).join(' · ')}</span>
-      {(pref.votes.length>0 || pref.mode!=='auto') && <div>
-        {confirm && <button type="button" onClick={()=>setConfirm(false)}>{t('lab.cancel')}</button>}
-        <button type="button" disabled={!!state.saving} onClick={()=>{
-          if(confirm)void store.updatePreference({action:'forget'})
-          setConfirm(!confirm)
-        }}>{t(confirm?'lab.confirmReset':'lab.reset')}</button>
-      </div>}
-    </footer>
-    {state.error && <p role="alert">{t(state.error==='read'?'lab.readError':'lab.writeError')}</p>}
-  </section>
 }

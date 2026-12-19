@@ -131,7 +131,7 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
   expect(second.filter(m=>m.role==='user' && JSON.stringify(m).includes('first-only-ξ'))).toHaveLength(1)
   expect(JSON.stringify(second.find(m=>m.role==='system'))).not.toContain(styleHint('fewer'))
   expect(JSON.stringify(second.filter(m=>m.role==='user'))).toContain(styleHint('fewer'))
-  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,personalize:true,audit:false})
+  expect(lab.capture(mainId,'m','μ',[])).toMatchObject({compare:false,guide:true,style:'fewer',audit:false})
   lab.set('native',true,'comparison')
   await send('z','Z')
   expect(adapter.requests).toHaveLength(3)
@@ -141,7 +141,7 @@ it('keeps ordinary chat on the everyday policy when another pane starts or stops
     .toEqual(Array.from({length:3},()=>({reader:null,reviewer:null})))
   lab.set('compare',false)
   store.addSideSession(mainId,'new','new')
-  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,personalize:true,audit:false})
+  expect(lab.capture('new','n','ν',[])).toMatchObject({compare:false,guide:true,style:'fewer',audit:false})
 })
 
 it('isolates sources and leaves the decision to the loop without any auxiliary call',async()=>{

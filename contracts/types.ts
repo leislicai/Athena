@@ -32,7 +32,6 @@ export interface AthenaQuestionUpdate {
 export type AthenaLabMode = 'smart' | 'native' | 'custom'
 export interface AthenaLabFeatures {
   readonly guide: boolean
-  readonly personalize: boolean
   readonly audit: boolean
 }
 export interface AthenaLabSettings extends AthenaLabFeatures {
