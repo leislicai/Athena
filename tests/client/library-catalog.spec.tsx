@@ -105,3 +105,24 @@ it('keeps unsupported files out of the draft while allowing preview',async()=>{
   expect(screen.getByText(zh['library.unsupportedRef'])).toBeTruthy()
   expect(onJoin).not.toHaveBeenCalled()
 })
+
+it('explains missing pickers independently and opens each supported picker after confirmation',()=>{
+  const {p}=props()
+  const onPickFile=vi.fn(),onPickRoot=vi.fn()
+  const labels={...p.labels,attachFolder:'Connect',importFile:'Import'}
+  const page={...p,labels,onPickFile,onPickRoot,mode:'folders' as const,relativePath:'',selectedRootId:'r',
+    roots:[{rootId:'r',kind:'managed' as const,name:'Local',status:'online' as const,displayPath:'/test'}]}
+  const view=render(<LibraryPage {...page} canImportFile={false} canAttachFolder/>)
+  expect(screen.getByText(zh['library.importHere'])).toHaveProperty('disabled',true)
+  expect(screen.getByText(zh['library.notAvailable'])).toBeTruthy()
+  expect(screen.queryByText(zh['library.folderUnavailable'])).toBeNull()
+  fireEvent.click(screen.getByLabelText('Connect'))
+  fireEvent.click(screen.getByText(zh['library.choose']))
+  expect(onPickRoot).toHaveBeenCalledOnce()
+  view.rerender(<LibraryPage {...page} canImportFile canAttachFolder={false}/>)
+  expect(screen.getByText(zh['library.folderUnavailable'])).toBeTruthy()
+  expect(screen.queryByText(zh['library.notAvailable'])).toBeNull()
+  fireEvent.click(screen.getByText(zh['library.importHere']))
+  fireEvent.click(screen.getByText('Import'))
+  expect(onPickFile).toHaveBeenCalledWith('')
+})

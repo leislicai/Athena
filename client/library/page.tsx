@@ -154,6 +154,7 @@ export function LibraryPage(props:LibraryPageProps) {
         <div className={css.group}>{t('library.related')}</div>
         {item('work')}{item('goal')}
         <div className={css.group}>{l.folders}<button aria-label={l.attachFolder} disabled={!p.canAttachFolder} onClick={()=>set({kind:'attach'})}><IconPlusOutlineRegular size={16}/></button></div>
+        {!p.canAttachFolder&&<small className={css.pickerHint}>{t('library.folderUnavailable')}</small>}
         {roots.filter(r=>!r.sidebarHidden).map(r=><div key={r.rootId} className={css.rootRow}
           onContextMenu={e=>{if(!pending){e.preventDefault();set({kind:'folderMenu',root:r})}}}>
           <button title={r.displayPath} aria-current={folder&&r.rootId===p.selectedRootId?'page':undefined}
@@ -173,6 +174,7 @@ export function LibraryPage(props:LibraryPageProps) {
         {notice&&<p role="status" className={ui.error}>{notice}</p>}
         {(failed||p.error||isCatalog&&catalog.error)&&<p role="alert" className={ui.error}>{l.error}</p>}
         {mode==='manage'?<div className={css.manage}>
+          {!p.canAttachFolder&&<p className={css.pickerHint}>{t('library.folderUnavailable')}</p>}
           <h2>{t('library.storage')}</h2>
           <div className={css.storage}><div className={css.heading}><strong>{local?.name}</strong>
               {local&&<><button onClick={()=>openRoot(local.rootId)}>{l.artifactOpen}</button>
@@ -205,6 +207,7 @@ export function LibraryPage(props:LibraryPageProps) {
             {p.relativePath?.split('/').filter(Boolean).map((part,i,parts)=><button key={i} onClick={()=>p.onOpenDirectory(parts.slice(0,i+1).join('/'))}> / {part}</button>)}
             {root?.kind==='external'&&<small>{root.unavailableReason==='permission'?t('library.permission'):root.status==='offline'?l.missing:t('library.readOnly')}</small>}
           </div>}
+          {canOrganize&&!selection&&!p.canImportFile&&<p className={css.pickerHint}>{t('library.notAvailable')}</p>}
           {localFolder&&!canOrganize&&<p>{t('library.workFolderHint')}</p>}
           <div className={css.bar} data-selecting={!!selection}>
             {selection?<><strong>{selection.length} {t('library.selectFiles')}</strong><span/>

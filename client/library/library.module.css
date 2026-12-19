@@ -10,6 +10,8 @@ section.page {container-name:library; padding:0;overflow:hidden;--rule:1px solid
 .nav button[aria-current],.relations button[aria-current],.record[data-picked=true] {background:var(--athena-choice);color:var(--athena-choice-ink);font-weight:550}
 .group {margin:10px 9px 0;display:flex;align-items:center;justify-content:space-between;border-top:var(--rule);padding-top:14px;color:var(--athena-muted);font-size:13px}
 .group button {width:27px;min-height:27px;padding:5px}
+.pickerHint {color:var(--muted);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.nav .pickerHint {margin:0 9px 4px;font-size:12px}
 .bottom {margin-top:auto;padding-top:20px}
 .search {display:flex;align-items:center;background:var(--soft);border-radius:14px;flex:none;padding:0 12px;gap:9px;margin:11px 0 16px;color:var(--muted)}
 .nav .search input[type=search] {flex:1;background:none;border:0;border-radius:0;padding:8px 0;font-size:14px}

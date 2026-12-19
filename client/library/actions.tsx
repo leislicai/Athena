@@ -70,9 +70,8 @@ export function Actions({p,t,action,set,run,join,organize}:{
       {(['askDoc','askSheet','askSlides'] as const).map((key,i)=><button key={key} onClick={()=>{close();join(action.files,t(`library.${key}`))}}>
         {i===0?t('library.document'):i===1?t('library.sheet'):t('library.slides')}</button>)}</>)
     case 'add':return dialog(t('library.add'),<>
-      {!p.canImportFile&&!p.canAttachFolder&&<p>{t('library.notAvailable')}</p>}
-      <button disabled={!p.canImportFile} onClick={()=>set({kind:'copy'})}>{target===undefined?l.importFile:t('library.importHere')}<small>{t(target===undefined?'library.copyHint':'library.importHint')}</small></button>
-      <button disabled={!p.canAttachFolder} onClick={()=>set({kind:'attach'})}>{l.attachFolder}<small>{t('library.attachHint')}</small></button></>)
+      <button disabled={!p.canImportFile} onClick={()=>set({kind:'copy'})}>{target===undefined?l.importFile:t('library.importHere')}<small>{t(!p.canImportFile?'library.notAvailable':target===undefined?'library.copyHint':'library.importHint')}</small></button>
+      <button disabled={!p.canAttachFolder} onClick={()=>set({kind:'attach'})}>{l.attachFolder}<small>{t(p.canAttachFolder?'library.attachHint':'library.folderUnavailable')}</small></button></>)
     case 'attach':return confirm(l.attachFolder,t('library.attachHint'),t('library.choose'),p.onPickRoot)
     case 'copy':return confirm(target===undefined?l.importFile:t('library.importHere'),
       target===undefined?t('library.copyHint'):[local?.name,target].filter(Boolean).join(' / ')+' · '+t('library.importHint'),l.importFile,()=>p.onPickFile(target))
@@ -112,6 +111,7 @@ export function Actions({p,t,action,set,run,join,organize}:{
         <button onClick={()=>set({kind:'renameFolder',root})}>{t('library.renameFolder')}</button>
         <button onClick={()=>set({kind:'editFolder',root})}>{t('library.editFolder')}</button>
         {root.status==='offline'&&<button disabled={!p.canAttachFolder} onClick={()=>set({kind:'reconnect',root})}>{t('library.reattach')}</button>}
+        {root.status==='offline'&&!p.canAttachFolder&&<p>{t('library.folderUnavailable')}</p>}
         <button className={css.warning} onClick={()=>set({kind:'detach',root})}>{t('library.removeFolder')}</button>
       </>)
     }
@@ -192,7 +192,7 @@ function FolderEditor({p,t,root,edit,close}:{
           <button type="button" disabled={pending||!p.canAttachFolder||!p.pickRootPath} onClick={()=>void pick()}>{t('library.changeLocation')}</button>
         </div>
         <strong>{path}</strong>
-        <p>{t('library.locationHint')}</p>
+        <p>{t(p.canAttachFolder&&p.pickRootPath?'library.locationHint':'library.folderUnavailable')}</p>
       </>}
       {error&&<p role="alert" className={css.warning}>{error}</p>}
       <div className={ui.actions}>
