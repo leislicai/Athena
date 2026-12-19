@@ -11,7 +11,8 @@
 .layout .primary {background:var(--athena-outgoing);color:var(--athena-text)}
 .layout .danger,.layout [role=alert] {color:#d75658}
 .layout .danger {margin-inline-start:auto}
-.tabs {display:flex;width:fit-content;max-width:100%;background:var(--athena-chat-hover);padding:4px;border-radius:25px}
+.tabs {box-sizing:border-box;display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;background:var(--athena-chat-hover);padding:4px;border-radius:25px}
+.list header {flex-wrap:wrap}
 .list .tabs {margin:26px 0 16px}
 .tabs button {padding:7px 12px;font-size:14px;background:transparent;color:var(--athena-muted)}
 .tabs button[aria-pressed=true] {box-shadow:0 1px 6px #0001;color:var(--athena-text);background:var(--athena-panel)}
