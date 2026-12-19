@@ -1,4 +1,5 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import { QuestionRecap } from '../conversation/question-panel.tsx'
 import { Fragment } from 'react'
 import { WorkActionCard } from '../conversation/work-action-card.tsx'
 import { ConversationProgress, WorkReceipt } from '../conversation/work-receipt.tsx'
@@ -29,7 +30,9 @@ export function renderQuickTranscript({
         <p className={css.secondary}>{task.nextText}</p>
       </section>}
       {messages.length === 0 && !workingHere ? <p className={css.empty}>{t(isNew ? 'quick.newWorkPrompt' : 'quick.noMessages')}</p> : null}
-      {messages.map(message => message.role === 'reply-failed'
+      {messages.map(message => message.role === 'tool'
+        ? message.decision && <QuestionRecap key={message.id} decision={message.decision} t={t} compact/>
+        : message.role === 'reply-failed'
         ? <article key={message.id} className={css.reply}>
           {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
           <p className={css.notice}><ReplyFailure t={t} latest={message === messages.at(-1)} stopped={message.stopped} /></p>

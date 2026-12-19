@@ -6,7 +6,7 @@ import { guidance, isolation, styleHint } from '../../../../service/translation/
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
 import { ClarificationRecovery } from './recovery.ts'
-import { canDraft, draftAnswer, singleQuestion, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
+import { canDraft, draftAnswer, singleQuestion, submittedDecision, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
   if (message.source.kind !== 'user') return undefined
@@ -15,19 +15,34 @@ export function humanText(message: UserMessage): string | undefined {
 
 // Do not merge unrelated facts when a model reuses a generic id. A stable decision id
 // plus the same choice set survives rewording and reordering.
-function keys(question: SingleChoice) {
-  const labels = [...question.labels].sort()
+function identityOf(question: SingleChoice) {
+  const options = [...question.labels].sort().map(label => [label, questionKey(question.descriptions.get(label) ?? '')])
   const text = questionKey(question.question).replace(/[\s?？。]+$/u, '')
-  return [JSON.stringify(['text', text, labels]),
-    ...(labels.length ? [JSON.stringify(['choice', question.id, labels])] : [])]
+  return {
+    exact: JSON.stringify(['text', text, options]),
+    alias: options.length ? JSON.stringify(['choice', question.id, options]) : undefined,
+  }
 }
 
 type Turn = {
   resolved:Set<string>
+  /** Failed or missing answers survive subsequent, unrelated tool calls. */
+  unanswered:Set<string>
   recovery?:ClarificationRecovery
   drafts:number; effects:AbortController; resume?:boolean
   request:string; config:Pick<LabConfig,'guide'|'compare'>; stale?:boolean
   waiting?:{callId:string; choice:SingleChoice|undefined; multiple:boolean; resolved:boolean}
+}
+
+function deferredLimit(turn: Turn, choice: SingleChoice) {
+  return turn.config.guide && turn.drafts >= 2 && choice.id.startsWith('draft-') && canDraft(choice.id,choice.labels.size)
+}
+
+function repeatOf(turn: Turn, key: ReturnType<typeof identityOf>) {
+  // An ID reused by another question cannot suppress the retry of a missing answer.
+  if (!(turn.config.guide || turn.config.compare) || turn.unanswered.has(key.exact)) return
+  if (turn.resolved.has(key.exact)) return 'exact'
+  if (key.alias !== undefined && turn.resolved.has(key.alias)) return 'alias'
 }
 
 export class TranslationRuntime {
@@ -77,7 +92,7 @@ export class TranslationRuntime {
       lab.seal(session,request,text,material,refs,[route.provider,route.model,
         ...(method && assistant?.kind==='plugin:athena-assistant'?[assistant.assistantId,assistant.assistantVersionId,sourceText(method)]:[])])
     }
-    const turn={request,config,basis,drafts:0,effects:new AbortController(),resolved:new Set<string>()}
+    const turn={request,config,basis,drafts:0,effects:new AbortController(),resolved:new Set<string>(),unanswered:new Set<string>()}
     this.prepared.set(JSON.stringify([session,request]),turn)
     // Keep the shared policy stable. Mutable context belongs beside this request, before the original text.
     const body=[
@@ -99,7 +114,9 @@ export class TranslationRuntime {
     delete turn.resume
     const text=turn.effects.signal.aborted
       ? '用户只要聊天草稿。未知处留空，不代选、不再追问、不执行操作。'
-      : '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
+      : turn.unanswered.size
+        ? '刚才的回答只适用于对应问题。此前仍有提问未收到有效回答。如需继续，请单独重试原题并保留原选项，或给出已知部分并说明缺口。'
+        : '刚才的问题已有回答。结合工具返回的实际回答完成原任务，遵守原输出格式，不要重复提问。'
     const note=workMessage({form:'snapshot',requestId:turn.request,
       sections:[{name:'澄清后继续',text}]},text)
     return {...step,messages:[...step.messages,note]}
@@ -156,16 +173,21 @@ export class TranslationRuntime {
       // response must fence effects too, without admitting a synthetic user message.
       if(!turn || binding.request_id!==turn.request){
         turn={request:binding.request_id,config:{guide:false,compare:false},drafts:0,
-          effects:new AbortController(),resolved:new Set()}
+          effects:new AbortController(),resolved:new Set(),unanswered:new Set()}
         this.active.set(binding.session_id,turn)
       }
       const choice=singleQuestion(ask.arguments)
-      const answered=turn.resolved
+      const multiple=calls.some(other=>other!==ask && other.name===ask.name)
+      const identity=choice && identityOf(choice)
+      const repeated=!!identity && !!repeatOf(turn,identity)
+      // Only actual single questions can require a later answer. An unsupported
+      // batch, a suppressed repeat, or a capped draft never reaches the panel.
+      if(choice && identity && !multiple && !repeated && !deferredLimit(turn,choice))
+        turn.unanswered.add(identity.exact)
       turn.waiting={
-        callId:ask.id, choice,
-        multiple:calls.some(other=>other!==ask && other.name===ask.name),
+        callId:ask.id, choice, multiple,
         // A repeated question is rejected by guard, but still fences sibling writes until the next step.
-        resolved:!!choice && (turn.config.guide || turn.config.compare) && keys(choice).some(k=>answered.has(k)),
+        resolved:repeated,
       }
     }
   }
@@ -179,10 +201,14 @@ export class TranslationRuntime {
     const msg=result?.message
     if(!turn || !wait?.choice || wait.multiple || wait.resolved || binding.request_id!==turn.request ||
        !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
-    const text=submittedAnswer(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
-    if(!text)return
-    turn.recovery?.answer(seq,wait.choice.question,text)
-    for(const key of keys(wait.choice))turn.resolved.add(key)
+    const decision=submittedDecision(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
+    if(!decision)return
+    const {answer:text,optionDescription}=decision
+    turn.recovery?.answer(seq,wait.choice.question,text,optionDescription)
+    const identity=identityOf(wait.choice)
+    turn.unanswered.delete(identity.exact)
+    turn.resolved.add(identity.exact)
+    if(identity.alias)turn.resolved.add(identity.alias)
     if(canDraft(wait.choice.id,wait.choice.labels.size)) {
       if(wait.choice.id.startsWith('draft-'))turn.drafts++
       if(text===draftAnswer.zh || text===draftAnswer.en)turn.effects.abort()
@@ -200,12 +226,13 @@ export class TranslationRuntime {
     if(current?.effects.signal.aborted)return '用户只要聊天草稿，不再提问或执行工具。请直接给出已知部分。'
     if(name==='ask_user_question'){
       const choice=singleQuestion(args)
-      const single=current?.config.guide || current?.config.compare
       if(current?.waiting?.multiple)return '请单独提出一个问题，并等待回答。'
-      if(single && choice && keys(choice).some(k=>current.resolved.has(k)))return '这个问题已有回答，请根据实际回答继续。'
-      if(current?.config.guide && current.drafts>=2 && choice?.id.startsWith('draft-') && canDraft(choice.id,choice.labels.size))
+      if(!choice)return '每次只问一件事。填写事实请省略 options，单选请给 2 至 4 个互斥选项，界面自带其他输入。'
+      const repeat=current && repeatOf(current,identityOf(choice))
+      if(repeat==='exact')return '这个问题已有回答，请根据实际回答继续。'
+      if(repeat==='alias')return '该编号和选项已用过，但题面不同。若是另一件事，请换用新编号单独提问，不能套用先前的回答。若只是改写，请沿用原答。'
+      if(current && deferredLimit(current,choice))
         return '可推迟的选择已问过两次。请给出能确定的部分，未知处留空。'
-      if(single && !choice)return '每次只问一件事。填写事实请省略 options，单选请给 2 至 4 个互斥选项，界面自带其他输入。'
       return
     }
     const operation=(args as {action?:unknown})?.action
@@ -213,6 +240,7 @@ export class TranslationRuntime {
     if(['read','ls','glob','grep','read_image','web_fetch','web_search'].includes(name) ||
       (name==='athena_conversation_work' && ['history','summary'].includes(String(operation))))return
     if(current?.waiting)return '尚未收到本次提问的有效回答，不能代替用户决定。请单独发起一个问题或停止本轮。'
+    if(current?.unanswered.size)return '此前仍有提问未收到有效回答，其他问题的回答不能代替。请单独重试原题并保留原选项，或给出已知部分并说明缺口。'
     if(current?.stale)return '用户要求发生变化，尚未执行此次操作。'
     const owner=this.store.instructionSession(session,task)
     const tx=this.store.translation

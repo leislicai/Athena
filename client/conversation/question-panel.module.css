@@ -45,7 +45,8 @@
 }
 @media(max-height:520px){.panel{max-height:58vh}.body{padding:10px}.panel footer{padding:6px 12px}}
 
-.recap {align-self:center; width:min(92%, 620px); padding:12px 18px; margin:8px auto; border-left:2px solid var(--athena-marker); font-size:14px; line-height:1.6; overflow-wrap:anywhere; color:var(--athena-text)}
+.recap {box-sizing:border-box; align-self:center; width:min(92%, 620px); padding:12px 18px; margin:8px auto; border-left:2px solid var(--athena-marker); font-size:14px; line-height:1.6; overflow-wrap:anywhere; color:var(--athena-text)}
+.recap[data-compact=true] {font-size:13px; width:100%; padding:6px 10px}
 .recap span {color:var(--athena-text-secondary)}
 .recap div {margin-top:5px; white-space:pre-wrap}
 .recap small {margin-right:10px; color:var(--athena-muted)}

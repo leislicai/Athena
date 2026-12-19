@@ -1,4 +1,4 @@
-import { singleQuestion, submittedAnswer, type SingleChoice } from '../../../contracts/clarification.ts'
+import { singleQuestion, submittedDecision, type SingleChoice } from '../../../contracts/clarification.ts'
 import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './delivery.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
@@ -86,6 +86,8 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
     }
     const turn = turnSeq === undefined ? {} : { turnSeq }
     if (event.type === 'turn/end') {
+      questions.clear()
+      workCalls.clear()
       const reason = event.data.reason.kind
       const status = receipt.final() ?? (audit.text !== shownCheck ? audit.text : undefined)
       if (status) {
@@ -106,6 +108,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
         } catch { /* Never display an answer for a malformed call. */ }
       }
       if(event.data.name==='ask_user_question')rememberQuestion(event.data.callId,event.data.arguments)
+      else questions.delete(event.data.callId)
       receipt.call(event.data.callId, event.data.name)
       audit.call(event.data.callId, event.data.name)
     }
@@ -129,8 +132,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       if (workCalls.delete(result.toolCallId) && result.isError === false && !event.data.error) {
         decision = workDecision(event.data.meta)
       } else if(question && result.isError===false && !event.data.error){
-        const answer=submittedAnswer(question,textOf(result.content))
-        if(answer)decision={question:question.question,answer}
+        decision=submittedDecision(question,textOf(result.content))
       }
       messages.push({ id: String(event.seq), role: 'tool', text: '', ...turn, toolCallId:result.toolCallId,...(decision?{decision}:{}) })
       continue
@@ -193,7 +195,9 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       partial = ''
       for (const block of event.data.message.content) {
         if (block.type !== 'tool-call') continue
+        workCalls.delete(block.id)
         if(block.name==='ask_user_question')rememberQuestion(block.id,block.arguments)
+        else questions.delete(block.id)
         receipt.call(block.id, block.name)
         audit.call(block.id, block.name)
         if (block.name === 'athena_schedule') scheduleCalls.add(block.id)

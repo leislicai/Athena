@@ -1,4 +1,5 @@
 import type { ComparisonMetrics } from './metrics.ts'
+import type { QuestionDecision } from '../../../contracts/clarification.ts'
 import { type TurnWork } from '../turn-work.ts'
 import type { ISessions } from '@athena/platform/api-session-controller/client'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
@@ -62,7 +63,7 @@ export interface ConversationMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'reply-failed'
   readonly text: string
   readonly toolCallId?: string
-  readonly decision?: {question:string;answer:string}
+  readonly decision?: QuestionDecision
   readonly labPlan?: {action:'direct'|'assume'|'ask';detail?:string}
   readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
   readonly labReview?: {outcome:string;detail?:string}

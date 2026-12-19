@@ -58,6 +58,20 @@ const editor = () => screen.getByRole<HTMLTextAreaElement>('textbox')
 const edit = (value: string) => fireEvent.change(editor(), { target: { value } })
 const close = () => fireEvent.click(button('关闭'))
 
+it('shows the option context apart from the selected answer without adding it to the copied text', async () => {
+  const { view } = conversation()
+  const selected = { ...decision,decision:{question:'哪个渠道？',answer:'B',optionDescription:'发到门店内网'} }
+  render(view('chat',[user,selected,reply]))
+  expect(screen.getByText('发到门店内网')).toBeTruthy()
+  open()
+  const dialog=within(screen.getByRole('dialog'))
+  expect(dialog.getByText('B')).toBeTruthy()
+  expect(dialog.getByText('发到门店内网')).toBeTruthy()
+  expect(editor().value).toBe(raw)
+  fireEvent.click(dialog.getByRole('button',{name:zh['reply.copyAll']}))
+  await waitFor(()=>expect(writeText).toHaveBeenCalledExactlyOnceWith(raw))
+})
+
 it('retains exact one-click copying and does not prefetch files', async () => {
   const { view, query } = conversation()
   render(view())

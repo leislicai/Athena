@@ -3,6 +3,7 @@ import type { comparisonRows } from './turn-presentation.ts'
 import { ComparisonStats } from './comparison-metrics.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
+import { QuestionRecap } from './question-panel.tsx'
 import { ClarificationOptions } from './clarification-options.tsx'
 import { ScheduleCard } from '../schedules/context.tsx'
 import { Fragment } from 'react'
@@ -60,12 +61,7 @@ export function renderTurnRow({
         {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
       }
-      if(message.role==='tool' && message.decision)return (
-        <aside key={message.id} className={questionCss.recap}>
-          <span>{message.decision.question}</span>
-          <div><small>{t('question.result')}</small>{message.decision.answer}</div>
-        </aside>
-      )
+      if(message.role==='tool' && message.decision)return <QuestionRecap key={message.id} decision={message.decision} t={t}/>
       const proposal = message.role === 'tool' && message.toolCallId !== undefined
         ? memory.proposalForToolCall(message.toolCallId)
         : undefined

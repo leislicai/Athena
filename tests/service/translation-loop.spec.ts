@@ -17,7 +17,7 @@ import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import Tools from '@deepseek-ai/dsh-tools'
+import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { LibraryRuntime } from '../../adapters/dsh/host/library/runtime.ts'
 import { LibraryStore } from '../../service/library/store.ts'
@@ -404,6 +404,239 @@ it.each(['wrong-id','empty','invented'] as const)('does not release writes on a 
     ? {id:'fact',selected:['12']} : {id:kind==='wrong-id'?'x':'fact',selected:[],custom:kind==='empty'?' ':'12'}]}))
   await send('open','数量')
   expect(guards).toEqual([expect.any(String)])
+})
+
+it.each(['smart','native'] as const)('only a matching answer can settle a missing fact in %s after a second question',async mode=>{
+  const seen:string[]=[]
+  const guards:(string|undefined)[]=[]
+  const {ctx,store,runtime,sideId,send}=await setup([
+    ask('one','audience','通知谁？',['甲','乙']),
+    ask('bad','when','会议时间？'),
+    ask('again','audience','通知谁？',['乙','甲']),
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return ask('other','when','会议地点？')
+    },
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'athena_send_to_main',{}))
+      return ask('retry','time','会议时间?')
+    },
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return textResponse('完成')
+    },
+  ])
+  store.translation.lab.set(mode,true)
+  ctx.on('user-questions/request',async request=>{
+    const q=request.questions[0]!
+    seen.push(q.question)
+    const id=q.question==='会议时间？'?'different':q.id
+    return {answers:[{id,selected:[],custom:q.question==='会议地点？'?'馆内':'已确认'}]}
+  })
+  await send('request','准备通知')
+  expect(seen.filter(title=>title==='通知谁？')).toHaveLength(mode==='smart'?1:2)
+  expect(guards).toEqual([expect.any(String),expect.any(String),undefined])
+})
+
+it.each(['smart','native'] as const)('keeps two unanswered facts independent after a missing UI and an empty response in %s',async mode=>{
+  const guards:(string|undefined)[]=[]
+  const {ctx,store,runtime,sideId,send}=await setup([
+    ask('missing','a','日期？'),
+    ask('empty','b','人数？'),
+    ask('retry-b','b','人数？'),
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'athena_work_start',{}))
+      return ask('retry-a','a','日期？')
+    },
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'athena_work_start',{}))
+      return textResponse('完成')
+    },
+  ])
+  store.translation.lab.set(mode,true)
+  let requests=0
+  ctx.on('user-questions/request',async (request,next)=>{
+    requests++
+    if(requests===1)return next()
+    return {answers:[{id:request.questions[0]!.id,selected:[],custom:requests===2?'':'确定'}]}
+  })
+  await send('request','准备')
+  expect(requests).toBe(4)
+  expect(guards).toEqual([expect.any(String),undefined])
+})
+
+it.each(['smart','native'] as const)('keeps unsupported shapes out of the single-question UI in %s and lets a corrected call proceed',async mode=>{
+  const seen:string[]=[]
+  const guards:(string|undefined)[]=[]
+  const base={id:'a',question:'选哪个？'}
+  const options=[{label:'甲'},{label:'乙'}]
+  const invalid=[
+    [base,{id:'b',question:'几点？'}],[{...base,options,multi_select:true}],
+    [{...base,options:[options[0]]}],[{...base,options:[...options,{label:'其他'}]}],
+    [{...base,options:[{label:'甲'},{label:'甲 '}]}],[{...base,question:' '}],
+  ]
+  const {ctx,store,runtime,sideId,send,adapter}=await setup([
+    ...invalid.map((questions,i)=>toolCallResponse('bad-'+i,'ask_user_question',{questions})),
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return ask('fixed','a','选哪个？',['甲','乙'])
+    },
+    ()=>{
+      guards.push(runtime.guardIntent(sideId,'write',{}))
+      return textResponse('完成')
+    },
+  ])
+  store.translation.lab.set(mode,true)
+  ctx.on('user-questions/request',async (request,next)=>{
+    const [q]=request.questions
+    if(request.questions.length!==1 || q!.multiSelect)return next()
+    seen.push(q!.question)
+    return {answers:[{id:q!.id,selected:['甲']}]}
+  })
+  await send('request','确认')
+  expect(guards).toEqual([expect.any(String),undefined])
+  expect(seen).toEqual(['选哪个？'])
+  const body=JSON.stringify(adapter.requests.at(-1)?.messages)
+  expect(body).not.toMatch(/NO_PROVIDER|no user-questions answerer/)
+  expect(body).toContain('每次只问一件事')
+})
+
+it.each(['smart','native'] as const)('counts actual dispatches before and after a failed question in %s',async mode=>{
+  const write=(id:string)=>toolCallResponse(id,'write_test',{id})
+  const read=(id:string)=>toolCallResponse(id,'read',{id})
+  const {ctx,send,store,sideId,side}=await setup([
+    ask('bad','amount','数量？'),ask('valid','date','日期？'),
+    write('unrelated'),read('lookup'),ask('fixed','other-id','数量?'),write('confirmed'),textResponse('完成'),
+    ask('no-ui','a','另一个问题？'),write('failed'),textResponse('缺少信息'),
+    write('fresh'),textResponse('另一条请求'),
+  ])
+  store.translation.lab.set(mode,true)
+  const dispatched:string[]=[]
+  for(const name of ['write_test','read'])ctx.tools.register(defineTool({
+    name,description:'Test only.',parameters:{id:{type:'string',required:true}},
+    output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+    execute:async args=>{dispatched.push(args.id);return 'recorded'},
+  }))
+  ctx.on('user-questions/request',async ({questions:[q]},next)=>{
+    if(q!.id==='a')return next()
+    return {answers:[{id:q!.id,selected:[],custom:q!.id==='amount'?'':'0'}]}
+  })
+  await send('one','第一项')
+  expect(dispatched).toEqual(['lookup','confirmed'])
+  await send('two','第二项')
+  expect(dispatched).toEqual(['lookup','confirmed'])
+  await send('three','第三项')
+  expect(dispatched).toEqual(['lookup','confirmed','fresh'])
+  const results=side.session.snapshotEvents().flatMap(event=>event.type==='tool/result' && event.data.message.isError
+    ? [String(event.data.message.toolCallId)] : [])
+  expect(results).toEqual(['unrelated','no-ui','failed'])
+  expect(store.translation.lab.get(sideId).guide).toBe(mode==='smart')
+})
+
+it.each(['smart','native'] as const)('distinguishes changes to the meaning of A and B from reordered options in %s',async mode=>{
+  const options=[{label:'A',description:'门店顾客'},{label:'B',description:'销售代表'}]
+  const askScope=(call:string,choices:typeof options)=>toolCallResponse(call,'ask_user_question',{
+    questions:[{id:'scope',question:'选哪个？',options:choices}],
+  })
+  const seen:string[]=[]
+  const writes:(string|undefined)[]=[]
+  const {ctx,runtime,store,sideId,send}=await setup([
+    askScope('a',options),
+    askScope('b',[{label:'A',description:'海报'},{label:'B',description:'门店传单'}]),
+    ()=>{
+      writes.push(runtime.guardIntent(sideId,'write',{}))
+      return askScope('c',[...options].reverse())
+    },
+    ()=>{
+      writes.push(runtime.guardIntent(sideId,'write',{}))
+      return askScope('d',options)
+    },
+    textResponse('完成'),
+  ])
+  store.translation.lab.set(mode,true)
+  ctx.on('user-questions/request',async ({questions:[q]})=>{
+    seen.push(q!.options![0]!.description!)
+    return {answers:[{id:q!.id,selected:seen.length===1?[]:['A']}]}
+  })
+  await send('request','确认')
+  expect(writes).toEqual([expect.any(String),undefined])
+  expect(seen).toEqual(['门店顾客','海报','销售代表',...(mode==='smart'?[]:['门店顾客'])])
+})
+
+it('does not suppress an exact retry after a different choice reused the same ID and labels',async()=>{
+  const observed:string[]=[]
+  const writes:(string|undefined)[]=[]
+  const {ctx,runtime,sideId,send}=await setup([
+    ask('a','confirmation','是否需要译文？',['是','否']),
+    ask('b','confirmation','是否保留表格？',['是','否']),
+    ()=>{
+      writes.push(runtime.guardIntent(sideId,'write',{}))
+      return ask('c','confirmation','是否需要译文？',['否','是'])
+    },
+    ()=>{
+      writes.push(runtime.guardIntent(sideId,'write',{}))
+      return textResponse('完成')
+    },
+  ])
+  ctx.on('user-questions/request',async ({questions:[q]})=>{
+    observed.push(q!.question)
+    return {answers:[{id:q!.id,selected:observed.length===1?[]:['是']}]}
+  })
+  await send('request','制作文档')
+  expect(observed).toEqual(['是否需要译文？','是否保留表格？','是否需要译文？'])
+  expect(writes).toEqual([expect.any(String),undefined])
+})
+
+it.each(['choice','custom'] as const)('recovers only the selected option description after compaction, response = %s',async kind=>{
+  const options=[{label:'A',description:'只发门店-π'},{label:'B',description:'只发售后-φ'}]
+  const {ctx,adapter,send}=await setup([
+    toolCallResponse('ask','ask_user_question',{questions:[{id:'scope',question:'给谁看？',options}]}),
+    textResponse('完成'),
+  ])
+  let answered=false
+  ctx.on('user-questions/request',async ()=>{
+    answered=true
+    return {answers:[{id:'scope',selected:kind==='choice'?['B']:[],...(kind==='custom'?{custom:'B'}:{})}]}
+  })
+  ctx.on('agent/pre-step',async ({agent},next)=>{
+    if(answered){
+      const {session}=agent
+      const start=session.surface.nodes.find(seq=>session.eventAt(seq)?.type!=='system/message')!
+      const end=session.surface.nodes.find(seq=>session.eventAt(seq)?.type==='tool/result')!
+      await compactSurfaceRegion({
+        meter:ctx.tokenMeter,recover:()=>false,
+        summarize:async()=>({summary:[{type:'text',text:'略'}],provider:'mock',model:'mock'}),
+      },session,start,end,agent,{owner:'current-turn',stability:'whole-surface'})
+    }
+    return next()
+  })
+  await send('request','起草通知')
+  const text=adapter.requests.at(-1)!.messages.flatMap(m=>m.content.flatMap(c=>c.type==='text'?[c.text]:[])).join('\n')
+  expect(text).toContain('"用户回答":"B"')
+  expect(text).not.toContain('只发门店-π')
+  expect(text.includes('"助手提供的选项说明":"只发售后-φ"')).toBe(kind==='choice')
+  expect(text.includes('只发售后-φ')).toBe(kind==='choice')
+})
+
+it('distinguishes an ID collision from an answered question and allows a new decision ID',async()=>{
+  const seen:string[]=[]
+  const {ctx,send,adapter}=await setup([
+    ask('a','confirm','是否需要译文？',['是','否']),
+    ask('b','confirm','是否保留表格？',['否','是']),
+    ask('c','tables','是否保留表格？',['是','否']),
+    ask('d','other','是否保留表格?',['否','是']),
+    textResponse('完成'),
+  ])
+  ctx.on('user-questions/request',async ({questions:[q]})=>{
+    seen.push(q!.id)
+    return {answers:[{id:q!.id,selected:[q!.id==='tables'?'否':'是']}]}
+  })
+  await send('request','整理文档')
+  const afterCollision=JSON.stringify(adapter.requests[2]?.messages)
+  expect(afterCollision).toContain('换用新编号')
+  expect(afterCollision).not.toContain('这个问题已有回答')
+  expect(seen).toEqual(['confirm','tables'])
+  expect(JSON.stringify(adapter.requests[4]?.messages)).toContain('这个问题已有回答')
 })
 
 it('rejects reworded choices without losing an independent follow-up or a later request',async()=>{

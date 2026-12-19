@@ -150,6 +150,28 @@ it('keeps a successful file check separate from the final model reply',()=>{
     .toMatchObject({text:'Ω',labReview:{outcome:'file',detail:'Δ'}})
 })
 
+it('retains an explicit choice explanation without inferring one from custom text or a reused call ID',()=>{
+  const replay=(answer:object,interruption?:[string,object])=>{
+    const args={questions:[{id:'q',question:'渠道？',options:[
+      {label:'A',description:'微信'},{label:'B',description:'  邮件  '},
+    ]}]}
+    const rows=[
+      ['turn/start',{turn:1}],
+      ['tool/call',{callId:'q',name:'ask_user_question',arguments:JSON.stringify(args)}],
+      ...(interruption?[interruption]:[]),
+      ['tool/result',{message:{toolCallId:'q',isError:false,content:[{type:'text',text:JSON.stringify({answers:[{id:'q',...answer}]})}]}}],
+    ]
+    return messagesOf(rows.map(([type,data],seq)=>({type:'event',event:{type,data,seq}})) as never).at(-1)?.decision
+  }
+  const reply={selected:['B']}
+  expect(replay(reply)).toEqual({question:'渠道？',answer:'B',optionDescription:'邮件'})
+  expect(replay({selected:[],custom:'B'})).toEqual({question:'渠道？',answer:'B'})
+  expect(replay({selected:['B'],custom:'A'})).toBeUndefined()
+  expect(replay(reply,['tool/call',{callId:'q',name:'read',arguments:'{}'}])).toBeUndefined()
+  expect(replay(reply,['assistant/message',{message:{content:[{type:'tool-call',id:'q',name:'read',arguments:'{}'}]}}])).toBeUndefined()
+  expect(replay(reply,['turn/end',{reason:{kind:'completed'}}])).toBeUndefined()
+})
+
 it('replays a single open answer only on the matching successful call',()=>{
   const replay=(id='value',custom=' 0 ',isError=false,selected:string[]=[])=>{
     const events=[

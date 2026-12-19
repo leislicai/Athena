@@ -27,8 +27,9 @@ const unselected = 'off-scope-paragraph-Ω'
 const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
+  const frozen = ['before-recovery','before-choices'].includes(arm) ? arm : 'v7'
   const src = arm==='current' || arm==='compose' ? join(dsh,'packages/athena/app-api/src')
-    : join(repo,'.tooling/translation-eval',arm==='before-recovery'?'loop-before-recovery-frozen':'loop-v7-frozen','src')
+    : join(repo,'.tooling/translation-eval','loop-'+frozen+'-frozen','src')
   const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
     'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
   if(profile) files.push('assistant/store','assistant/runtime','assistant/message','assistant/identity',

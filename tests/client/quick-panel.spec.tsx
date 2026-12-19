@@ -132,6 +132,21 @@ it('only offers the quick question inside the bound work and forwards its sessio
   expect(stop).toHaveBeenCalledExactlyOnceWith('session')
 })
 
+it('recaps only verified answers for this work in the quick transcript without exposing raw tool rows', async () => {
+  const {props}=fixture()
+  const rows=[
+    {id:'3',turnSeq:1,role:'tool' as const,text:'private tool text',decision:{question:'给谁看？',answer:'A',optionDescription:'店长'}},
+    {id:'5',turnSeq:1,role:'tool' as const,text:'private payload'},
+    {id:'9',turnSeq:7,role:'tool' as const,text:'',decision:{question:'另一题',answer:'另一个工作'}},
+  ]
+  const view=render(<QuickPanel {...props} state={{...props.state,messages:[...props.state.messages,...rows]}}/>)
+  fireEvent.click(view.getByRole('button',{name:/^试点汇报.*核对预算/}))
+  await view.findByText('准备试点汇报材料')
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'进入工作'}))})
+  for(const text of ['给谁看？','A','店长'])expect(view.getByText(text)).toBeTruthy()
+  expect(view.queryByText(/private|另一个工作|另一题/)).toBeNull()
+})
+
 it('ignores global task and detail sequences when the same numbers exist in the open chat', async () => {
   const { props, onReadDetail } = fixture()
   const queue = new QuestionQueue()

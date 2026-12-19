@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, useRef, useSyncExternalStore } from 'react'
-import { canDraft } from '../../contracts/clarification.ts'
+import { canDraft, type QuestionDecision } from '../../contracts/clarification.ts'
 import type { AthenaKey } from '../locales.ts'
 import { answerLimit, answerTooLong, QuestionQueue, type PendingQuestion } from '../state/questions.ts'
 import css from './question-panel.module.css'
@@ -11,6 +11,16 @@ export function usePendingQuestion(session:string|null|undefined){
 }
 
 type QuestionPanelProps = {item:PendingQuestion;t:(key:AthenaKey)=>string;stop:()=>Promise<boolean>}
+
+export function QuestionRecap({decision,t,compact=false}:{
+  decision:QuestionDecision; t:QuestionPanelProps['t']; compact?:boolean
+}){
+  return <aside className={css.recap} data-compact={compact}>
+    <span>{decision.question}</span>
+    <div><small>{t('question.result')}</small>{decision.answer}</div>
+    {decision.optionDescription && <div><small>{t('question.explanation')}</small>{decision.optionDescription}</div>}
+  </aside>
+}
 
 export function QuestionPanel(props:QuestionPanelProps){
   // A model may reuse a question ID. Each queued request needs its own input.

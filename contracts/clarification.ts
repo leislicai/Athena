@@ -3,6 +3,14 @@ export interface SingleChoice {
   readonly id: string
   readonly question: string
   readonly labels: ReadonlySet<string>
+  readonly descriptions: ReadonlyMap<string, string>
+}
+
+export interface QuestionDecision {
+  readonly question: string
+  readonly answer: string
+  /** Text supplied by the assistant for the explicitly selected option only. */
+  readonly optionDescription?: string
 }
 
 export function questionKey(text: string) {
@@ -28,13 +36,16 @@ export function singleQuestion(value: unknown): SingleChoice | undefined {
       (item.options !== undefined && (!Array.isArray(item.options) || item.options.length === 1 || item.options.length > 4))) return
 
   const labels = new Set<string>()
+  const descriptions = new Map<string, string>()
   for (const option of item.options ?? []) {
-    if (typeof option?.label !== 'string') return
+    if (typeof option?.label !== 'string' || (option.description !== undefined && typeof option.description !== 'string')) return
     const label = questionKey(option.label)
     if (!label || labels.has(label) || ['其他', '其它', 'other'].includes(label.toLowerCase())) return
     labels.add(label)
+    const text = option.description?.trim()
+    if (text) descriptions.set(label, text)
   }
-  return { id: item.id, question: item.question.trim(), labels }
+  return { id: item.id, question: item.question.trim(), labels, descriptions }
 }
 
 export function singleChoice(value: unknown) {
@@ -52,16 +63,23 @@ export const draftAnswer = {
 } as const
 
 /** Match a single successful tool result to its exact question. A skip is never a decision. */
-export function submittedAnswer(choice: SingleChoice, value: unknown): string | undefined {
+export function submittedDecision(choice: SingleChoice, value: unknown): QuestionDecision | undefined {
   const answers = objectOf(value)?.answers
   if (!Array.isArray(answers) || answers.length !== 1) return
   const answer = answers[0]
   if (!answer || answer.id !== choice.id || !Array.isArray(answer.selected)) return
   if (answer.selected.length === 0) {
-    if (typeof answer.custom === 'string' && answer.custom.trim()) return answer.custom.trim()
+    if (typeof answer.custom === 'string' && answer.custom.trim())
+      return { question: choice.question, answer: answer.custom.trim() }
     return
   }
   if (answer.selected.length !== 1 || (answer.custom !== undefined && answer.custom !== '')) return
   const label = answer.selected[0]
-  if (typeof label === 'string' && choice.labels.has(questionKey(label))) return label.trim()
+  if (typeof label !== 'string' || !choice.labels.has(questionKey(label))) return
+  const optionDescription = choice.descriptions.get(questionKey(label))
+  return { question: choice.question, answer: label.trim(), ...(optionDescription ? { optionDescription } : {}) }
+}
+
+export function submittedAnswer(choice: SingleChoice, value: unknown): string | undefined {
+  return submittedDecision(choice, value)?.answer
 }

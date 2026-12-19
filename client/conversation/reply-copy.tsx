@@ -117,6 +117,9 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
           {row.requestId && <References {...props} message={row} />}
         </div> : <div key={row.id}>
           <small>{row.decision?.question}</small><p>{row.decision?.answer}</p>
+          {row.decision?.optionDescription && <>
+            <small>{t('question.explanation')}</small><p>{row.decision.optionDescription}</p>
+          </>}
         </div>)}
       </aside>}
       <section>
