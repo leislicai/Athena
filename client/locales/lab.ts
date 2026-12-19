@@ -61,7 +61,7 @@ export const zh = {
   'lab.instructions':'如何对照',
   'lab.stepOne':'开启对照并选好模式，新建旁聊并发送问题。需要资料时用「＋」添加。',
   'lab.stepTwo':'在这里换一个模式，再开一条旁聊。保持助手、模型、推理强度、原话、资料版本和选取范围一致，按相同顺序添加资料。',
-  'lab.stepThree':'核对两边的八位编号。它只帮助核对首轮输入，后续回答和缓存状态可能不同。',
+  'lab.stepThree':'并排打开两条对照旁聊，展开「核对首轮」，查看首轮输入、提问设置和结构化问答是否相同。八位编号仅供辨认。',
   'lab.stepFour':'用同一个目标回答追问，比较哪边先给出可用结果、哪边需要你反复解释。',
   'lab.loading':'正在读取实验室设置…','lab.saving':'正在保存…','lab.readError':'无法读取实验室设置。','lab.writeError':'保存未确认，已重新读取当前设置。','lab.retry':'重新读取',
 }
@@ -128,7 +128,7 @@ export const en:Record<keyof typeof zh,string> = {
   'lab.instructions':'How to compare',
   'lab.stepOne':'Turn comparisons on and select a mode. Start a new side chat and send a question. Add sources with + if needed.',
   'lab.stepTwo':'Choose another mode and start another chat. Match the assistant, model, reasoning effort and prompt. Add the same source versions and selections in the same order.',
-  'lab.stepThree':'Compare the eight-character codes. They help check the first input only. Later answers and cache state may differ.',
+  'lab.stepThree':'Open both comparison chats side by side. Expand “Check first turn” to compare inputs, settings and structured exchanges. Short IDs are for reference only.',
   'lab.stepFour':'Answer questions with the same goal in mind. Compare how soon you get a useful result and how often you have to explain again.',
   'lab.loading':'Loading settings…','lab.saving':'Saving…','lab.readError':'Could not read settings.','lab.writeError':'Save unconfirmed. Reloaded current settings.','lab.retry':'Reload',
 }

@@ -9,6 +9,7 @@ import { signalWorkspaceReady } from '../state/panel-mode.ts'
 import { IdentityProvider } from './identity.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
 import { LabProvider } from '../conversation/consultation.tsx'
+import { FirstTurnComparison } from '../conversation/first-comparison.tsx'
 import { QuestionsContext } from '../conversation/question-panel.tsx'
 import { ApprovalCard, ApprovalNotice } from './approval-card.tsx'
 import { QuickBar } from './quick-bar.tsx'
@@ -205,6 +206,9 @@ export function AthenaRoot({
         </div> : null}
         {pending !== undefined ? <ApprovalCard t={t} pending={pending} /> : state.approvalIssue !== undefined
           ? <ApprovalNotice t={t} issue={state.approvalIssue} stop={() => { void conversation.stop() }} /> : null}
+        {mode === 'workspace' && split && parallel && workState.sideChats &&
+          <FirstTurnComparison t={t} chats={workState.sideChats}
+            leftId={topic} rightId={rightId} left={state} right={other.state}/>}
         {mode === 'workspace' ? (
           <div className={css.panes} data-split={split}>
           {renderWorkspaceContent({

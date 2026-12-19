@@ -2,12 +2,15 @@ import type { SessionEvent } from '@athena/platform/session/types'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
 import { deriveTurnTokenUsage, type TurnTokenUsage } from '@athena/platform/token-meter/client'
 import { assistantStreamHasVisibleText, lastAssistantStreamChunk } from '@athena/platform/llm/assistant-stream'
-import { singleQuestion, submittedDecision, type SingleChoice } from '../../../contracts/clarification.ts'
+import { questionKey, singleQuestion, submittedResponse, type SingleChoice } from '../../../contracts/clarification.ts'
 
 export interface ComparisonMetrics {
   readonly timing?: { readonly responseMs: number; readonly questionMs: number }
   readonly usage?: TurnTokenUsage
   readonly usageWarning?: 'zero' | 'incomplete'
+  /** Local comparison only. Never serialize questions or answers as metric fields. */
+  readonly answerRecords?: () => readonly string[]
+  readonly headerChanged?: true
   readonly activity?: {
     readonly steps: number
     readonly retries: number
@@ -36,7 +39,8 @@ function zeroReceipt(event: SessionEvent) {
 const retryStarted = (event: { readonly type: string }) => event.type === 'llm/retry-started'
 
 function activityOf(events: readonly SessionEvent[]) {
-  let steps = 0, retries = 0, questions = 0, answers = 0
+  let steps = 0, retries = 0, questions = 0
+  const records: string[] = []
   const pending = new Map<string, { choice: SingleChoice; step: number }>()
   for (const event of events) {
     if (event.type === 'step/start') {
@@ -58,12 +62,18 @@ function activityOf(events: readonly SessionEvent[]) {
       pending.delete(message.toolCallId)
       if (!ask || ask.step !== step || error || message.isError !== false || !Array.isArray(message.content)) continue
       const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
-      if (submittedDecision(ask.choice, text)) answers++
+      const response = submittedResponse(ask.choice, text)
+      if (response) {
+        const { choice } = ask
+        const options = [...choice.labels].map(label => [label, questionKey(choice.descriptions.get(label) ?? '')])
+        records.push(JSON.stringify([questionKey(choice.question), options, response.form, questionKey(response.decision.answer)]))
+      }
     }
   }
   const end = events.at(-1)
   const reason = end?.type === 'turn/end' && end.data.reason?.kind
-  return { steps, retries, questions, answers, ...(reason && { completed: reason === 'completed' }) }
+  const activity = { steps, retries, questions, answers: records.length, ...(reason && { completed: reason === 'completed' }) }
+  return { activity, ...(records.length && { answerRecords: () => records }) }
 }
 
 // Count the union of question-tool intervals. A partial log cannot prove the duration.
@@ -102,7 +112,7 @@ export function comparisonMetricsOf(entries: readonly SessionEventLikeEntry[]): 
     const first = current[0]
     if (first?.type === 'turn/start' && first.data.turn === event.data.turn) {
       const timing = timingOf(current)
-      const activity = activityOf(current)
+      const details = activityOf(current)
       let usage: TurnTokenUsage | undefined
       let zero = false
       try {
@@ -112,10 +122,11 @@ export function comparisonMetricsOf(entries: readonly SessionEventLikeEntry[]): 
         // Older sessions may lack provider metadata. Keep timing and the transcript available.
       }
       rows.set(first.seq, {
-        activity,
+        ...details,
+        ...(current.some(e => e.type === 'request/header' && e.data.reason === 'change') && { headerChanged: true as const }),
         ...(timing && { timing }),
         ...(usage && usage.totalTokens > 0 ? { usage } :
-          activity.steps > 0 ? { usageWarning: zero ? 'zero' : 'incomplete' } : {}),
+          details.activity.steps > 0 ? { usageWarning: zero ? 'zero' : 'incomplete' } : {}),
       })
     }
     current = []

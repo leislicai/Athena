@@ -11,6 +11,15 @@ function rate(read: number, input: number) {
   return Number(percent.toFixed(1)) + '%'
 }
 
+export function metricFormat(t:(key: AthenaKey) => string) {
+  const unknown = t('metrics.unknown')
+  return {
+    count: (n?: number) => n === undefined ? unknown : tokens.format(n),
+    duration: (ms?: number) => ms === undefined ? unknown : ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' ' + t('metrics.seconds'),
+    cache: (read?: number,input?: number) => input && read !== undefined ? rate(read, input) : unknown,
+  }
+}
+
 /** Separate from reply text so copy, quotation and the next prompt stay unchanged. */
 export function ComparisonStats({ t, metrics }: {
   t: (key: AthenaKey) => string
@@ -18,17 +27,15 @@ export function ComparisonStats({ t, metrics }: {
 }) {
   if (!metrics) return null
   const { timing, usage, activity, usageWarning } = metrics
-  const unknown = t('metrics.unknown')
-  const count = (n?: number) => n === undefined ? unknown : tokens.format(n)
-  const duration = (ms: number) => ms < 1000 ? ms + ' ms' : Number((ms / 1000).toFixed(2)) + ' ' + t('metrics.seconds')
+  const { duration, count, cache } = metricFormat(t)
   const input = usage && usage.totalTokens - usage.outputTokens
   const read = usage?.cacheReadTokens
   return <details className={css.stats}>
     <summary>
       {activity?.completed === false && <span>{t('metrics.unfinished')}</span>}
-      <span>{t('metrics.time')} {timing ? duration(timing.responseMs) : unknown}</span>
+      <span>{t('metrics.time')} {duration(timing?.responseMs)}</span>
       <span>{t('metrics.tokens')} {count(usage?.totalTokens)}</span>
-      <span>{t('metrics.cache')} {input && read !== undefined ? rate(read, input) : unknown}</span>
+      <span>{t('metrics.cache')} {cache(read, input)}</span>
     </summary>
     {activity && <div>
       <span>{t('metrics.steps')} {count(activity.steps)}</span>

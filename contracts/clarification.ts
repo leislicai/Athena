@@ -63,21 +63,25 @@ export const draftAnswer = {
 } as const
 
 /** Match a single successful tool result to its exact question. A skip is never a decision. */
-export function submittedDecision(choice: SingleChoice, value: unknown): QuestionDecision | undefined {
+export function submittedResponse(choice: SingleChoice, value: unknown): { form:'custom'|'choice'; decision:QuestionDecision } | undefined {
   const answers = objectOf(value)?.answers
   if (!Array.isArray(answers) || answers.length !== 1) return
   const answer = answers[0]
   if (!answer || answer.id !== choice.id || !Array.isArray(answer.selected)) return
   if (answer.selected.length === 0) {
     if (typeof answer.custom === 'string' && answer.custom.trim())
-      return { question: choice.question, answer: answer.custom.trim() }
+      return { form:'custom', decision:{ question: choice.question, answer: answer.custom.trim() } }
     return
   }
   if (answer.selected.length !== 1 || (answer.custom !== undefined && answer.custom !== '')) return
   const label = answer.selected[0]
   if (typeof label !== 'string' || !choice.labels.has(questionKey(label))) return
   const optionDescription = choice.descriptions.get(questionKey(label))
-  return { question: choice.question, answer: label.trim(), ...(optionDescription ? { optionDescription } : {}) }
+  return { form:'choice', decision:{ question: choice.question, answer: label.trim(), ...(optionDescription ? { optionDescription } : {}) } }
+}
+
+export function submittedDecision(choice: SingleChoice, value: unknown): QuestionDecision | undefined {
+  return submittedResponse(choice,value)?.decision
 }
 
 export function submittedAnswer(choice: SingleChoice, value: unknown): string | undefined {

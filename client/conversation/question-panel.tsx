@@ -53,7 +53,7 @@ function QuestionForm({item,t,stop}:QuestionPanelProps){
       event.preventDefault()
       if(!event.repeat && valid)event.currentTarget.form?.requestSubmit()
     }}/>
-  return <form className={css.panel} aria-labelledby={id} onSubmit={e=>{
+  return <form className={css.panel} data-question-panel="" aria-labelledby={id} onSubmit={e=>{
     e.preventDefault()
     if(valid)item.submit(choice ? {choice:choice.label} : {custom:typed})
   }}>

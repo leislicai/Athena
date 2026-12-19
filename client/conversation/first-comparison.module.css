@@ -1,0 +1,46 @@
+.pair {
+  box-sizing: border-box;
+  flex: none;
+  min-width: 0;
+  max-height: min(340px, 39dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--athena-border);
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--athena-text-secondary);
+  overflow-wrap: anywhere;
+}
+.pair summary {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 18px;
+  padding: 8px 18px; list-style: none; background: var(--athena-chat-ground); cursor: pointer;
+}
+.pair summary::-webkit-details-marker { display: none; }
+.pair summary:hover { background: var(--athena-chat-hover); }
+.pair summary:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: -2px; }
+.pair strong { font-weight: 550; color: var(--athena-text); }
+.pair strong::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px 1px;
+  border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg);
+}
+.pair[open] strong::before { transform: rotate(45deg); }
+.pair summary span[data-warn=true] { color: var(--athena-warning); }
+.pair > div { padding: 2px 18px 10px; }
+.pair p { margin: 4px 0; }
+.pair table { width: 100%; border-collapse: collapse; margin-block: 7px; }
+.pair th, .pair td { text-align: end; font-weight: 400; padding: 4px 6px; border-bottom: 1px solid var(--athena-border); }
+.pair th:first-child { text-align: start; padding-left: 0; }
+.pair tbody { color: var(--athena-text); }
+.pair th span { display: block; color: var(--athena-text-secondary); }
+.pair td span[title] { cursor: help; color: var(--athena-text-secondary); }
+@media (max-height: 620px) {
+  .pair { max-height: min(165px, 30dvh); }
+  .pair th, .pair td { padding: 2px 4px; }
+  .pair summary { padding-block: 6px; }
+}
+@container (max-width: 740px) {
+  /* The left pane is hidden at this breakpoint. */
+  .pair { display: none; }
+}

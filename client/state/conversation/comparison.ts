@@ -1,0 +1,90 @@
+import type { AthenaSideChat } from '@athena/contracts'
+import type { ConversationState } from './contracts.ts'
+import type { ComparisonMetrics } from './metrics.ts'
+
+type Pane = Pick<ConversationState, 'phase' | 'sideChatId' | 'sessionId' | 'mainSessionId' | 'messages' | 'activeTurnSeq' | 'comparisonMetrics'>
+export interface ComparisonPanes {
+  chats: readonly AthenaSideChat[]
+  leftId: string | null
+  rightId: string | null
+  left: Pane
+  right: Pane
+}
+type Status = 'missing' | 'running' | 'incomplete' | 'ended' | 'empty'
+type Input = 'unverified' | 'previous' | 'different' | 'matched'
+type Questions = 'unknown' | 'partial' | 'none' | 'different' | 'matched'
+
+function visible(chats: readonly AthenaSideChat[], id: string | null, pane: Pane) {
+  if (pane.phase !== 'subscribed' || !pane.sideChatId || !pane.sessionId || id !== 'side:' + pane.sideChatId) return
+  const matches = chats.filter(chat => chat.id === pane.sideChatId || chat.sessionId === pane.sessionId)
+  const chat = matches[0]
+  if (matches.length !== 1 || !chat?.labGroup || chat.archived || chat.id !== pane.sideChatId || chat.sessionId !== pane.sessionId) return
+  return chat
+}
+
+function checked(chat: AthenaSideChat) {
+  const key = chat.labCheck
+  if (!key?.requestId || chat.labLegacy || !/^[a-f0-9]{64}$/.test(key.digest)
+    || chat.labInput !== key.digest.slice(0, 8) || typeof key.guide !== 'boolean') return
+  return key
+}
+
+// Never use the oldest row in a partial window or collapse a free-text follow-up into the first turn.
+function first(pane: Pane, requestId: string): { status: Status; later?: boolean; metrics?: ComparisonMetrics } {
+  const users = pane.messages.filter(row => row.role === 'user')
+  const candidate = users[0]
+  const seq = candidate?.turnSeq
+  if (candidate?.requestId !== requestId || seq === undefined
+    || users.slice(1).some(row => row.requestId === requestId || row.turnSeq === seq)) return { status: 'missing' }
+  if (pane.activeTurnSeq === seq) return { status: 'running' }
+  const metrics = pane.comparisonMetrics?.(seq)
+  if (!metrics || metrics.activity?.completed === undefined) return { status: 'missing' }
+  const reply = pane.messages.some(row => row.turnSeq === seq && row.role === 'assistant'
+    && !row.supplemental && !row.intermediate && row.text.trim())
+  return { status: !metrics.activity.completed ? 'incomplete' : reply ? 'ended' : 'empty', metrics, later: users.length > 1 }
+}
+
+function questions(a?: ComparisonMetrics, b?: ComparisonMetrics): Questions {
+  if (!a?.activity?.completed || !b?.activity?.completed) return 'unknown'
+  if (a.activity.questions !== a.activity.answers || b.activity.questions !== b.activity.answers) return 'partial'
+  if (!a.activity.answers && !b.activity.answers) return 'none'
+  const x = a.answerRecords?.() ?? [], y = b.answerRecords?.() ?? []
+  if (x.length !== a.activity.answers || y.length !== b.activity.answers) return 'unknown'
+  return x.length === y.length && x.every((v, i) => v === y[i]) ? 'matched' : 'different'
+}
+
+function summary(chat: AthenaSideChat, record: ReturnType<typeof first>) {
+  const { metrics, status } = record
+  return {
+    group: chat.labGroup!, style: chat.labStyle, guide: chat.labCheck?.guide, status,
+    calls: metrics?.activity?.questions, replies: metrics?.activity?.answers,
+    retries: metrics?.activity?.retries, responseMs: metrics?.timing?.responseMs,
+    total: metrics?.usage?.totalTokens,
+    input: metrics?.usage && metrics.usage.totalTokens - metrics.usage.outputTokens,
+    read: metrics?.usage?.cacheReadTokens,
+  }
+}
+
+/** Only the two visible, bound side chats participate. Return no raw prompts, answers or identifiers. */
+export function comparisonOf({ chats, leftId, rightId, left, right }: ComparisonPanes) {
+  if (leftId === rightId || left.sessionId === right.sessionId ||
+    (left.mainSessionId && right.mainSessionId && left.mainSessionId !== right.mainSessionId)) return
+  const a = visible(chats, leftId, left), b = visible(chats, rightId, right)
+  if (!a || !b) return
+  const ak = checked(a), bk = checked(b)
+  if (!ak || !bk || ak.requestId === bk.requestId) {
+    const previous = [a,b].some(chat => chat.labLegacy || (!chat.labCheck && chat.labInput))
+    return { input: (previous ? 'previous' : 'unverified') as Input }
+  }
+  const input: Input = ak.digest === bk.digest ? 'matched' : 'different'
+  const samePolicy = ak.guide === bk.guide && (!ak.guide || a.labStyle === b.labStyle)
+  const ar = first(left, ak.requestId), br = first(right, bk.requestId)
+  return {
+    input, samePolicy, left: summary(a,ar), right: summary(b,br),
+    questions: questions(ar.metrics,br.metrics),
+    headerChanged: !!(ar.metrics?.headerChanged || br.metrics?.headerChanged),
+    later: !!(ar.later || br.later),
+  }
+}
+
+export type FirstComparison = NonNullable<ReturnType<typeof comparisonOf>>
