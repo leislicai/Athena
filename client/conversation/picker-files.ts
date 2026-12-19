@@ -26,12 +26,18 @@ export function pickerFilesFor(state: LibraryState): ResourcePickerFileView[] {
 }
 
 /** The picker has the same vocabulary in chat, work, and goal dialogs. */
-export function pickerLabels(t: (key: AthenaKey) => string, scope: ResourcePickerScope, query: string) {
+export function pickerLabels(t: (key: AthenaKey) => string, scope: ResourcePickerScope, query: string,
+  state?: Pick<LibraryState, 'roots' | 'selectedRootId' | 'relativePath'>) {
+  const root = state?.roots.find(item => item.rootId === state.selectedRootId) ?? state?.roots[0]
+  const managed = scope === 'all' || (scope === 'folders' && root?.kind === 'managed' &&
+    state?.relativePath.split('/')[0] !== '03_工作文件')
+  const canImport = typeof window !== 'undefined' && window.__DSH_FILE_PICKER__ !== undefined
   const related = scope === 'work' || scope === 'goal'
   return {
     libraryLabel: t('library.title'), closeLabel: t('library.pickerClose'), confirmLabel: t('library.pickerConfirm'),
     searchLabel: t(scope === 'folders' ? 'library.searchFolder' : scope === 'recent' ? 'library.recentSearch' : 'library.pickerSearch'),
-    emptyLabel: t(related ? 'library.emptyRelations' : query.trim() ? 'library.noMatches' : 'library.emptyFiles'),
+    emptyLabel: t(related ? 'library.emptyRelations' : query.trim() ? 'library.noMatches' : !managed
+      ? 'library.emptyFiles' : canImport ? 'library.managedDesktop' : 'library.managedWeb'),
     parentLabel: t('library.parent'), loadingLabel: t('library.loading'),
     previewOnlyLabel: t('library.previewOnly'), saveNotice: t('library.pickerSaveNotice'),
     sourceErrorLabel: t('library.pickerSourceError'), versionLabel: t('library.pickerVersion'),

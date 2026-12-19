@@ -42,7 +42,8 @@ export function LibraryPage(props:LibraryPageProps) {
   const searchLabel=folder?t('library.searchFolder'):mode==='work'?t('library.searchWork'):mode==='goal'?t('library.searchGoal'):mode==='recent'?t('library.recentSearch'):l.search
   const filtered=!!(catalog.filters.format || catalog.filters.origin)
   const searching=!!(folder?p.query.trim():catalog.query.trim()) || !folder && filtered
-  const empty=searching?t('library.noMatches'):mode==='pinned'?t('library.noPinned'):mode==='results'?t('library.noResults'):mode==='removed'?t('library.noRemoved'):l.emptyFiles
+  const empty=searching?t('library.noMatches'):mode==='pinned'?t('library.noPinned'):mode==='results'?t('library.noResults'):mode==='removed'?t('library.noRemoved'):(mode==='all'||canOrganize)
+    ?t(p.canImportFile?'library.managedDesktop':'library.managedWeb'):l.emptyFiles
   const rows=folder?p.files:catalog.items
   const waiting=folder?p.loading:catalog.loading
   const isCatalog=!relations&&!folder&&mode!=='manage'
@@ -207,7 +208,7 @@ export function LibraryPage(props:LibraryPageProps) {
             {p.relativePath?.split('/').filter(Boolean).map((part,i,parts)=><button key={i} onClick={()=>p.onOpenDirectory(parts.slice(0,i+1).join('/'))}> / {part}</button>)}
             {root?.kind==='external'&&<small>{root.unavailableReason==='permission'?t('library.permission'):root.status==='offline'?l.missing:t('library.readOnly')}</small>}
           </div>}
-          {canOrganize&&!selection&&!p.canImportFile&&<p className={css.pickerHint}>{t('library.notAvailable')}</p>}
+          {canOrganize&&!selection&&!p.canImportFile&&(searching||entries.length>0||rows.length>0)&&<p className={css.pickerHint}>{t('library.notAvailable')}</p>}
           {localFolder&&!canOrganize&&<p>{t('library.workFolderHint')}</p>}
           <div className={css.bar} data-selecting={!!selection}>
             {selection?<><strong>{selection.length} {t('library.selectFiles')}</strong><span/>

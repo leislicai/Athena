@@ -19,7 +19,7 @@ export function renderDrawerPicker({
     <ResourcePicker
       open={pickerOpen}
       title={t('library.toWork')}
-      {...pickerLabels(t, pickerScope, libraryState.query)}
+      {...pickerLabels(t, pickerScope, libraryState.query, libraryState)}
       scopes={[{ id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
       scope={pickerScope}
       roots={libraryState.roots.map(root => ({ rootId: root.rootId, name: root.displayName, displayPath: root.displayPath }))}

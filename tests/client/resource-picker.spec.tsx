@@ -108,3 +108,11 @@ it('keeps selection independent of version options and preserves an earlier draf
   await act(async () => { fireEvent.click(view.getByRole('button', { name: props.confirmLabel })) })
   expect(confirm).toHaveBeenCalledWith([])
 })
+
+it('explains registration only for empty managed locations, keeping filters and external folders distinct', () => {
+  const labels = (kind: 'managed' | 'external', query = '') => pickerLabels(key => zh[key], 'folders', query,
+    { selectedRootId: 'r', relativePath: '', roots: [{ rootId: 'r', kind } as never] }).emptyLabel
+  expect(labels('managed')).toBe(zh['library.managedWeb'])
+  expect(labels('managed', 'x')).toBe(zh['library.noMatches'])
+  expect(labels('external')).toBe(zh['library.emptyFiles'])
+})

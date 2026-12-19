@@ -21,7 +21,7 @@ export function renderWorkspacePicker({
     <ResourcePicker
       open={quickPickerOpen}
       title={t(pickerGoalId !== null ? 'library.toGoal' : quickPickerInputsTaskId === null ? 'library.toWork' : 'quick.supplement')}
-      {...pickerLabels(t, quickPickerScope, libraryState.query)}
+      {...pickerLabels(t, quickPickerScope, libraryState.query, libraryState)}
       scopes={[{ id: 'all', label: t('library.all') }, { id: 'folders', label: t('library.folders') }, { id: 'recent', label: t('library.recent') }]}
       scope={quickPickerScope}
       roots={libraryState.roots.map(root => ({ rootId: root.rootId, name: root.displayName, displayPath: root.displayPath }))}
