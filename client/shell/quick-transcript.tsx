@@ -1,3 +1,4 @@
+import { ReplyFailure } from '../conversation/reply-failure.tsx'
 import { Fragment } from 'react'
 import { WorkActionCard } from '../conversation/work-action-card.tsx'
 import { ConversationProgress, WorkReceipt } from '../conversation/work-receipt.tsx'
@@ -29,7 +30,7 @@ export function renderQuickTranscript({
       {messages.map(message => message.role === 'reply-failed'
         ? <article key={message.id} className={css.reply}>
           {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
-          <p className={css.notice}>{t(message.stopped ? 'messages.stopped' : 'messages.replyFailed')}</p>
+          <p className={css.notice}><ReplyFailure t={t} latest={message === messages.at(-1)} stopped={message.stopped} /></p>
           {draftId === undefined || message !== messages.at(-1) ? null : (
             <button type="button" className={css.secondaryButton} disabled={draft.text !== '' || busyElsewhere || state.sending}
               onClick={() => {

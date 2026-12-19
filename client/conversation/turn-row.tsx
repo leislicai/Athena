@@ -1,3 +1,4 @@
+import { ReplyFailure } from '../conversation/reply-failure.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
 import { ClarificationOptions } from './clarification-options.tsx'
@@ -42,7 +43,7 @@ export function renderTurnRow({
         const prompt = state.messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
         return <article key={message.id} className={css.assistantMessage}>
         {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
-        <p className={css.error}>{t(message.stopped ? 'messages.stopped' : 'messages.replyFailed')}</p>
+        <p className={css.error}><ReplyFailure t={t} latest={message === state.messages.at(-1)} stopped={message.stopped} /></p>
         {prompt === undefined || message !== state.messages.at(-1) ? null : (
           <button type="button" className={css.retry} disabled={state.draft !== '' || blocked || state.sending}
             onClick={() => setDraft(prompt.text)}>{t('messages.editRetry')}</button>

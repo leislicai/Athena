@@ -1,3 +1,4 @@
+import { RecoveryContext } from '../conversation/reply-failure.tsx'
 import { openWorkSections } from '../state/work/open-sections.ts'
 import { WorkAssistantContext } from '../conversation/work-assistant.tsx'
 import { ScheduleContext } from '../schedules/context.tsx'
@@ -107,6 +108,7 @@ export function AthenaRoot({
     openQuickMaterials, sideIdFor, setSplitWidth
   })
   return (
+    <RecoveryContext.Provider value={{ models: modelState, openSettings: openModelSettings }}>
     <LabProvider store={lab}>
     <QuestionsContext.Provider value={questions}>
     <WorkAssistantContext.Provider value={assistants}>
@@ -262,5 +264,6 @@ export function AthenaRoot({
     </WorkAssistantContext.Provider>
     </QuestionsContext.Provider>
     </LabProvider>
+    </RecoveryContext.Provider>
   )
 }
