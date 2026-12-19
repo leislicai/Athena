@@ -27,6 +27,14 @@
 .layout label {display:block;margin-top:18px}
 .layout details,.layout footer {padding:18px 0;border-top:1px solid var(--athena-border);margin-top:16px;overflow-wrap:anywhere}
 .layout footer {flex-wrap:wrap}
+.detail:has(> form) {padding-bottom:0;scroll-padding-bottom:84px}
+.detail form footer {
+  position:sticky;
+  bottom:0;
+  justify-content:flex-end;
+  padding-block:12px;
+  background:var(--athena-chat-ground);
+}
 .layout summary {cursor:pointer;font-weight:500}
 .layout dl {display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px 28px;align-items:baseline}
 .layout dd {margin:0;overflow-wrap:anywhere}
