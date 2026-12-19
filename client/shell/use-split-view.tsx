@@ -42,18 +42,19 @@ export function useSplitView({
     setOverview(false)
     if (!split && parallel) {
       const target = other.id !== undefined && other.id !== leftId ? other.id : choices[0]?.id
-      other.choose(target === undefined ? 'side:' + crypto.randomUUID() : target)
+      other.choose(target === undefined ? 'side:' + crypto.randomUUID() : target, target === undefined)
     }
     setSideBySide(!split)
   }
-  const openRight = (id: string | null) => {
-    if (parallel) other.choose(id)
+  const openRight = (choice: string | null) => {
+    const id = choice === '@new' ? 'side:' + crypto.randomUUID() : choice
+    if (parallel) other.choose(id, choice === '@new')
     else chooseTopic(id)
   }
   const sibling = parallel && split ? <ConversationPage
     key={String(rightId) + (other.state.sessionId ?? '')}
     topicId={rightId} positions={other.positions}
-    onRequest={attach} topicWorkId={other.index?.discussionTaskIds?.at(-1) ?? null}
+    onRequest={attach} topicWorkId={other.state.sessionId === null ? null : other.index?.discussionTaskIds?.at(-1) ?? null}
     blocked={false} t={t} state={other.state} companion={{ ...other, onRead: () => { readingAlongside.current = true } }}
     conversation={other.chat} work={work} goals={goals} library={library} memory={memory}
     assistantChoice={other.assistant} assistants={assistantState.assistants} onAssistantChoice={other.setAssistant}

@@ -141,7 +141,7 @@ function MessageComposer(props: ComposerProps) {
       }
     }
   }, [lang])
-  const ready = state.phase === 'subscribed'
+  const ready = state.phase === 'subscribed' || state.phase === 'draft'
   const availableAssistants = assistants.filter(item => item.state === 'active')
   const selectedAssistant = availableAssistants.find(item => item.assistantId === assistantChoice?.assistantId)
 

@@ -106,14 +106,15 @@ export class SharedConversation implements ConversationStore {
   }
 
   /** Change the retained DSH session without replacing the main session pointer. */
-  selectSideChat(id: string | null): void {
+  selectSideChat(id: string | null, deferCreation = false): void {
     if (this.disposed || this.state.sending || (this.state.sideChatId ?? null) === id) return
     this.generation++
     this.clearRetry()
     this.release()
     this.patch({ ...INITIAL_STATE, sideChatId: id, draft: this.state.draft, activeTurnSeq: undefined,
       turnWork: new Map(), approvalIssue: undefined })
-    void this.open()
+    if (deferCreation && id !== null) this.patch({ phase: 'draft' })
+    else void this.open()
   }
 
   /** Wait for the actual session subscription before submitting from a shortcut. */
@@ -193,10 +194,20 @@ export class SharedConversation implements ConversationStore {
     onAccepted?: (requestId: string) => void,
     discussionTaskId?: string | null,
   ): Promise<boolean> {
-    const binding = this.binding
-    const submitted=performance.now()
+    const submitted = performance.now()
     const trimmed = text.trim()
-    if (binding === undefined || trimmed === '' || this.state.phase !== 'subscribed') return false
+    if (!trimmed || this.disposed || this.state.sending) return false
+    // An empty companion is local. Only the first real submission needs a host session.
+    if (this.state.phase === 'draft') {
+      this.patch({ sending: true, phase: 'connecting', error: null })
+      void this.open()
+      if (!await this.whenReady() || this.disposed) {
+        this.patch({ sending: false, error: 'prompt' })
+        return false
+      }
+    }
+    const binding = this.binding
+    if (binding === undefined || this.state.phase !== 'subscribed') return false
     this.patch({ sending: true, error: null })
     let armedRequestId: string | undefined
     let abandonSubmission: (() => void) | undefined

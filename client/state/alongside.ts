@@ -19,14 +19,15 @@ export function useAlongside({ chat, records }: ConversationPane, drafts: Map<st
   const [assistant, setAssistant] = useState<AssistantChoice | null>(null)
   const positions = useRef(new Map<string | null, number>())
 
-  function choose(next: string | null) {
+  function choose(next: string | null, newDraft = false) {
     if (chat.getSnapshot().sending) return
     const saved = drafts.get(next)
     setId(next)
     setAssistant(null)
     updateFiles(saved?.files ?? [])
     chat.setDraft(saved?.text ?? '')
-    chat.useSession(next?.slice(5) ?? null)
+    if (newDraft && next !== null) chat.selectSideChat(next.slice(5), true)
+    else if (next !== id || chat.getSnapshot().phase !== 'draft') chat.useSession(next?.slice(5) ?? null)
   }
 
   function setFiles(value: Draft['files']) {

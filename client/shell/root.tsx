@@ -227,7 +227,7 @@ export function AthenaRoot({
               <header>
                 <select aria-label={t('topics.chooseChat')} value={rightId ?? ''}
                   disabled={parallel ? other.state.sending : state.sending}
-                  onChange={event => openRight(event.target.value === '@new' ? 'side:' + crypto.randomUUID() : event.target.value || null)}>
+                  onChange={event => openRight(event.target.value || null)}>
                   {!choices.some(item => item.id === rightId) ? <option value={rightId ?? ''}>{parallel ? t('topics.newChat') : activeTitle ?? t('topics.newChat')}</option> : null}
                   {choices.map(item => <option key={item.id ?? 'main'} value={item.id ?? ''}>{item.title}</option>)}
                   <option value="@new">＋ {t('topics.newChat')}</option>

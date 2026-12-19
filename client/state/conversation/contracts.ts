@@ -97,7 +97,7 @@ export interface StreamingText {
 /** Panel-visible conversation state. */
 export interface ConversationState {
   /** `subscribed` once the official Session event window is open. */
-  readonly phase: 'connecting' | 'subscribed' | 'failed'
+  readonly phase: 'draft' | 'connecting' | 'subscribed' | 'failed'
   readonly sessionId: string | null
   readonly mainSessionId?: string
   readonly sideChatId?: string | null

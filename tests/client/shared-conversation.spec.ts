@@ -238,3 +238,30 @@ it('retains the full report and pinned file when a scheduled message enters mode
   expect(rows).toHaveLength(1)
   expect(rows[0]).toMatchObject({role:'assistant',text:'## 日报\n\n合计 10 个',scheduleFile:file})
 })
+
+it('keeps empty companion drafts local and subscribes once on the first real send', async () => {
+  const currentConversation = vi.fn(async () => ({ ok: true, value: { sessionId: 'host' } }))
+  const librarySendWithResources = vi.fn(async () => ({ ok: true }))
+  const binding = {
+    sessionId: 'host', session: {
+      beginSubmission: () => ({ requestId: 'r', abandon: vi.fn() }),
+      getSnapshot: () => ({ openState: 'open', running: false }),
+      subscribe: () => () => undefined, projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+    },
+    eventSource: { getSnapshot: () => ({ entries: [] }), subscribe: () => () => undefined },
+  }
+  const store = new SharedConversation({
+    sessions: { retain: () => ({ ready: Promise.resolve(binding), release: vi.fn() }), refresh: async () => undefined } as never,
+    athena: { currentConversation, librarySendWithResources } as never, remoteSession: {} as never,
+  })
+  for (const id of ['a', 'b', 'c']) store.selectSideChat(id, true)
+  store.setDraft('draft')
+  expect(await store.send(' ')).toBe(false)
+  expect(store.getSnapshot()).toMatchObject({ phase: 'draft', sessionId: null, draft: 'draft' })
+  expect(currentConversation).not.toHaveBeenCalled()
+  const refs: AthenaResourceRef[] = [{ fileId: 'f', versionId: 'v', purpose: 'conversation-message' }]
+  expect(await Promise.all([store.send('draft', refs), store.send('draft', refs)])).toEqual([true, false])
+  expect(currentConversation).toHaveBeenCalledExactlyOnceWith({ sideChatId: 'c' })
+  expect(librarySendWithResources).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 'host', refs }))
+  await store.dispose()
+})
