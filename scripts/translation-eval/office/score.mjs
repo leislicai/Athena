@@ -14,7 +14,7 @@ assert(data.length && new Set(data.map(key)).size===data.length)
 assert(data.every(r=>r.protocol===data[0].protocol),'Mixed protocols')
 assert.equal(new Set(data.map(row=>row.arm+'/'+row.id)).size,data.length,'Repeated trials must be graded separately')
 for(const row of data) {
-  assert(item(row) && ['native','v7','current'].includes(row.arm))
+  assert(item(row) && ['native','v7','current','compose'].includes(row.arm))
   assert.equal(row.input,hash(item(row)))
   assert.equal(row.version,data.find(r=>r.arm===row.arm).version,'Mixed versions of one arm')
   if(row.via) {
@@ -62,9 +62,10 @@ const rows = data.map(row=>{
     (row.via==='tool' ? asks===1 && row.questions.length===1 && !row.rejected : !asks && !row.questions.length)
   const direct=!missing && grade.action==='direct' && !row.questions.length && !asks
   const passed=final && (right || direct)
+  const metered = !!row.steps.length && row.steps.every(s=>Number.isSafeInteger(s.usage?.totalTokens) && s.usage.totalTokens>0)
   const tokens=row.steps.reduce((n,s)=>n+(s.usage?.totalTokens??0),0)
   const extra=grade.action==='extra'||row.questions.length>Number(missing)
-  return {...row,grade,transport,final,missing,right,passed,tokens,extra}
+  return {...row,grade,transport,final,missing,right,passed,tokens,metered,extra}
 })
 const median=values=>{
   if(!values.length)return null
@@ -92,21 +93,27 @@ for(const arm of arms) {
     absentSource:ids(r=>r.http.some(h=>(h.complete??h.material)===0)),
     rejected:sum(r=>r.rejected),transportFailures:ids(r=>!r.transport),
     attempts:sum(r=>r.http.length),ok200:sum(r=>r.http.filter(h=>h.status===200).length),
-    totalTokens:sum(r=>r.tokens),medianTokens:median(done.map(r=>r.tokens)),
+    totalTokens:sum(r=>r.tokens),medianTokens:median(done.filter(r=>r.metered).map(r=>r.tokens)),
+    unmeteredSteps:ids(r=>r.steps.length && !r.metered),
     medianMs:median(done.map(r=>r.ms)),
   }
 }
 const comparisons={}
-if(arms.includes('v7')) for(const arm of arms.filter(a=>a!=='v7')) {
-  const pairs=rows.filter(r=>r.arm===arm).map(r=>[rows.find(s=>s.arm==='v7' && s.id===r.id),r])
+const baseline = arms.includes('compose') ? 'current' : 'v7'
+if(arms.includes(baseline)) for(const arm of arms.filter(a=>a!==baseline)) {
+  const pairs=rows.filter(r=>r.arm===arm).map(r=>[rows.find(s=>s.arm===baseline && s.id===r.id),r])
   // Transport retries are a separate, often asymmetric sample.
-  if(pairs.length!==rows.filter(r=>r.arm==='v7').length || pairs.some(([a])=>!a)) continue
+  if(pairs.length!==rows.filter(r=>r.arm===baseline).length || pairs.some(([a])=>!a)) continue
   assert(pairs.every(([a,b])=>a && a.input===b.input))
   const ids=fn=>pairs.filter(([a,b])=>fn(a,b)).map(([,b])=>b.id).sort()
   const gain=(a,b)=>!a.passed && b.passed
   const loss=(a,b)=>a.passed && !b.passed
+  const both=pairs.filter(pair=>pair.every(r=>r.transport && r.ends.at(-1)==='completed' && r.metered))
   comparisons[arm]={
     paired:pairs.length,responded:pairs.filter(([a,b])=>a.transport&&b.transport).length,
+    meteredPairs:both.length,medianTokens: {
+      [baseline]:median(both.map(([a])=>a.tokens)), [arm]:median(both.map(([,b])=>b.tokens)),
+    },
     wins:ids(gain),losses:ids(loss),
     winsWhenBothRespond:ids((a,b)=>a.transport && b.transport && gain(a,b)),
     lossesWhenBothRespond:ids((a,b)=>a.transport && b.transport && loss(a,b)),

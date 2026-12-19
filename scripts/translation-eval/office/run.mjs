@@ -13,7 +13,8 @@ const {values:flags} = parseArgs({options:{
   group:{type:'string',default:'development'}, arms:{type:'string',default:'native,v7'},
 }})
 const arms = flags.arms.split(',')
-assert(arms.every(a=>['native','v7','current'].includes(a)) && new Set(arms).size===arms.length)
+assert(arms.every(a=>['native','v7','current','compose'].includes(a)) && new Set(arms).size===arms.length)
+assert(!arms.includes('compose') || (!flags.core && !flags.continuation && arms.join(',')==='current,compose'))
 assert(Object.hasOwn(groups,flags.group) && (!flags.retry || flags.run))
 assert(!flags.pilot || flags.run,'Pilot is a paid-run limit. Use no flag for the offline suite.')
 assert(!flags.continuation || (!flags.run && !flags.core),'Continuation probes are offline only and require the full profile')
@@ -74,7 +75,7 @@ if(!flags.run) {
     throw Error('No change from v7 to evaluate')
   const directory = join(repo,'.tooling/translation-eval/office')
   mkdirSync(directory,{recursive:true,mode:0o700})
-  const protocol = hash(['loop.mjs','run.mjs','../loop-v7/connection.mjs']
+  const protocol = hash(['loop.mjs','run.mjs','compose.mjs','../loop-v7/connection.mjs']
     .map(f=>readFileSync(join(import.meta.dirname,f),'utf8')))
   const signature = hash([protocol,study,arms.map(a=>[a,hosts[a].version])]).slice(0,12)
   const file = join(directory,[flags.group,...arms,signature].join('-'))

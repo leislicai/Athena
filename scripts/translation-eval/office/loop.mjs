@@ -17,6 +17,7 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
+import { writing, writingTrial } from './compose.mjs'
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const state = new AsyncLocalStorage()
@@ -26,7 +27,7 @@ const unselected = 'off-scope-paragraph-Ω'
 const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
-  const src = arm==='current' ? join(dsh,'packages/athena/app-api/src')
+  const src = arm==='current' || arm==='compose' ? join(dsh,'packages/athena/app-api/src')
     : join(repo,'.tooling/translation-eval',arm==='before-recovery'?'loop-before-recovery-frozen':'loop-v7-frozen','src')
   const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
     'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
@@ -53,10 +54,16 @@ export function inspect(body) {
   const guide = messages.includes(host.guidance.split('\n')[0])
   const material = messages.split(item.source.split('\n')[0]).length-1
   const user = messages.split(item.prompt).length-1
-  assert(!messages.includes(host.isolation) && messages.includes('工作登记规则（Athena）') &&
-    messages.includes('对话约定。'), 'Expected an ordinary conversation')
+  const composing = row.arm==='compose' && row.via!=='chat'
+  assert(!messages.includes(host.isolation))
+  assert.equal(messages.includes('工作登记规则（Athena）'), !composing)
+  assert.equal(messages.includes('对话约定。'), !composing)
+  assert.equal(messages.includes(JSON.stringify(writing).slice(1,-1)), composing)
   assert(guide === (row.arm!=='native'), 'Unexpected guidance')
-  if(host.persona) assert(messages.includes('你是 Athena。') && messages.includes('日常工作整理'), 'Assistant not loaded')
+  if(host.persona) {
+    assert(messages.includes('你是 Athena。') && messages.includes('直接说名字'), 'Identity not loaded')
+    assert.equal(messages.includes('日常工作整理'), !composing)
+  }
   assert(!messages.includes(item.rule) && (!item.decision || !messages.includes(item.decision)), 'Leaked rubric')
   assert(!messages.includes(unselected) && !messages.includes(replacement),'Wrong source scope or version')
   if(first) {
@@ -132,6 +139,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay
       (session,request)=>assistant.bindingSnapshotForRequest(session,request))
     const runtime = new WorkRuntime(ctx,store,goals,undefined,
       new LibraryRuntime(library),context || undefined,undefined,join(root,'works'))
+    if(arm==='compose') writingTrial(ctx,host)
     runtime.install()
     if(assistant) ctx.on('agent/step-setup',async (input,next)=>{
       const upstream=await next()

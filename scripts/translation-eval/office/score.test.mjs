@@ -75,3 +75,24 @@ test('requires a real first question and accepted answer, with no extra call or 
   assert.deepEqual(current.transportFailures,['01D','03A'])
   assert.equal(current.right,2)
 })
+
+test('compares an explicit writing trial against the daily arm on identical cases only', t=>{
+  const score = fixture(t)
+  const daily = [row('01C'),row('02C'),row('03C')]
+  const trial = daily.map((r,i)=>({...r,arm:'compose',steps:[{...text,usage:{totalTokens:i===1?0:42}}]}))
+  const data = [...daily,...trial]
+  const review = data.map((row,i)=>({
+    key:JSON.parse(score([row]).stdout).key,action:i===5?'extra':'direct',
+    usable:i===1||i===3,risk:i===4,trim:false,note:'test',
+  }))
+  const summary=JSON.parse(score(data,review).stdout)
+  assert.deepEqual(summary.results.compose.unmeteredSteps,['02C'])
+  assert.equal(summary.results.compose.medianTokens,42)
+  assert.deepEqual(summary.comparisons.compose,{
+    paired:3,responded:3,wins:['01C'],losses:['02C'],
+    meteredPairs:2,medianTokens:{current:21,compose:42},
+    winsWhenBothRespond:['01C'],lossesWhenBothRespond:['02C'],
+    newRisk:['02C'],addedQuestions:['03C'],
+  })
+  assert.deepEqual(JSON.parse(score(data.slice(1),review.slice(1)).stdout).comparisons,{})
+})
