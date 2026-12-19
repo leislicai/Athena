@@ -1,4 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { canFindPassages, relatedPassages, type PassageMatch } from '../state/conversation/related-passages.ts'
 import type { AthenaKey } from '../locales.ts'
 import css from './reply-copy.module.css'
 
@@ -36,15 +37,21 @@ export function SourceReview({ t, source, back, selection }: {
   const hit = useRef<HTMLElement>(null)
   const [query, setQuery] = useState(source.initial)
   const [index, move] = useState(0)
+  const [passages, showPassages] = useState<PassageMatch[]>()
   const text = source.text ?? ''
   const matches = useMemo(() => positions(text, query), [text,query])
-  const position = matches[index]
+  const count = passages?.length ?? matches.length
+  const exact = matches[index]
+  const marks: PassageMatch = passages?.[index] ?? (exact===undefined ? [] : [[exact,exact+query.length]])
+  const position = marks[0]?.[0]
+  const offer = !matches.length && !passages && canFindPassages(text,query)
   function find(value: string) {
     move(0)
+    showPassages(undefined)
     setQuery(value)
   }
   function step(direction: number) {
-    if (matches.length) move(i => (i + direction + matches.length) % matches.length)
+    if (count) move(i => (i + direction + count) % count)
   }
   useLayoutEffect(() => { (input.current ?? exit.current)?.focus() }, [])
   useLayoutEffect(() => {
@@ -77,16 +84,28 @@ export function SourceReview({ t, source, back, selection }: {
       <div className={css.matchTools}>
         <button type="button" onClick={()=>{ find(selection); input.current?.focus() }}
           disabled={!selection}>{t('reply.findSelection')}</button>
-        <span role="status">{query ? (matches.length ? index + 1 : 0) + ' / ' + matches.length : ''}</span>
+        <span role="status">{passages && t('reply.sharedWords')+' '}{query ? (count ? index + 1 : 0) + ' / ' + count : ''}</span>
         {([-1,1] as const).map(direction=>{
           const label=t(direction < 0 ? 'reply.findPrevious' : 'reply.findNext')
           return <button type="button" key={direction} aria-label={label} title={label}
-            disabled={matches.length < 2} onClick={()=>step(direction)}>{direction < 0 ? '↑' : '↓'}</button>
+            disabled={count < 2} onClick={()=>step(direction)}>{direction < 0 ? '↑' : '↓'}</button>
         })}
       </div>
-      <small>{query && !matches.length ? t('reply.sourceMiss') : t('reply.sourceOnly')}</small>
-      <div className={css.sourceBody} ref={viewport} tabIndex={0} role="region" aria-label={source.fileName}>
-        {position === undefined ? text : <>{text.slice(0,position)}<mark ref={hit}>{text.slice(position,position+query.length)}</mark>{text.slice(position+query.length)}</>}
+      {offer ? <small>{t('reply.noExact')}{' '}
+        <button className={css.findWords} type="button" onClick={()=>{
+          move(0)
+          showPassages(relatedPassages(text,query))
+          input.current?.focus()
+        }}>{t('reply.findWords')}</button>
+      </small> : <small>{passages ? t(count ? 'reply.checkWords' : 'reply.noWords') :
+        t(query && !matches.length ? 'reply.sourceMiss' : 'reply.sourceOnly')}</small>}
+      <div className={css.sourceBody} ref={viewport} tabIndex={0} role="region" aria-label={source.fileName}
+        data-words={!!passages}>
+        {marks.map(([start,end],i)=><Fragment key={start}>
+          {text.slice(i ? marks[i-1]![1] : 0,start)}
+          <mark ref={i===0 ? hit : undefined}>{text.slice(start,end)}</mark>
+        </Fragment>)}
+        {text.slice(marks.at(-1)?.[1] ?? 0)}
       </div>
     </>}
   </div>

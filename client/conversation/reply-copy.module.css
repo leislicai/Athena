@@ -86,6 +86,7 @@
 .matchTools { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; font-size: 12px; }
 .matchTools button { padding: 4px 5px; min-width: 26px; }
 .matchTools span { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--athena-text-secondary); }
+.review .findWords { color: var(--athena-text); padding: 2px 3px; font-size: inherit; text-decoration: underline; }
 .sourceBody {
   white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.75; padding: 9px 10px;
   border-radius: var(--athena-radius-md); background: var(--athena-hover); font-size: 14px;
@@ -95,6 +96,7 @@
   background: var(--athena-choice); color: var(--athena-choice-ink); border-bottom: 2px solid var(--athena-marker);
   scroll-margin-block: 22px;
 }
+.sourceBody[data-words=true] mark { border-bottom-style: dotted; }
 .body section { flex: 1; min-width: 0; }
 .body textarea {
   display: block;
