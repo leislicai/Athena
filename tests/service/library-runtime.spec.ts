@@ -412,6 +412,28 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(readFileSync(source,'utf8')).toBe('unselected-original')
   })
 
+  it('retains submitted order and group size when timestamps disagree or a link is removed', async () => {
+    const refs=[]
+    for (const name of ['a','b','c']) {
+      const path=join(directory,name+'.txt')
+      writeFileSync(path,name+'\nprivate')
+      const {file,version}=await library.importFile(path)
+      refs.push({fileId:file.fileId,versionId:version.versionId,purpose:'conversation-message',excerpt:name})
+    }
+    library.stageSend({sessionId:'side',requestId:'ordered',mode:'queue',refs})
+    const links=library.bindSendMessage('ordered','side',6)
+    for (const [i,link] of links.entries())
+      db.prepare('UPDATE resource_links SET created_at=? WHERE link_id=?').run(String(3-i),link.linkId)
+    const read=(request?:string)=>library.messageLinksForSequences('side',[6],request)['6']!
+    const order=()=>read('ordered').map(item=>[item.excerpt,item.submission])
+    expect(read().map(item=>item.excerpt)).toEqual(['c','b','a'])
+    expect(order()).toEqual([['a',{index:0,count:3}],['b',{index:1,count:3}],['c',{index:2,count:3}]])
+    for(const request of [undefined,'another'])
+      expect(read(request).every(row=>row.submission===undefined)).toBe(true)
+    expect(library.unlink(links[1]!.linkId)).toBe(true)
+    expect(order()).toEqual([['a',{index:0,count:3}],['c',{index:2,count:3}]])
+  })
+
   it('marks only unmodified original attachments in the requested chat and request', async () => {
     const path = join(directory, 'minutes.md')
     writeFileSync(path,'share only this line\nprivate note')

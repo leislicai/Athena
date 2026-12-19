@@ -1,4 +1,5 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import { RetryDraft } from '../conversation/retry-draft.tsx'
 import { QuestionRecap } from '../conversation/question-panel.tsx'
 import { Fragment } from 'react'
 import { WorkActionCard } from '../conversation/work-action-card.tsx'
@@ -14,11 +15,11 @@ type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadRec
   & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere' | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies'>
   & Pick<ReturnType<typeof useQuickDetail>, 'tail'>
   & Pick<ReturnType<typeof useQuickActions>, 'draftId' | 'draft'>
-  & { answering: boolean }
+  & { answering: boolean; closed: boolean; library: QuickPanelProps['library'] }
 
 /** quick transcript. */
 export function renderQuickTranscript({
-  answering,
+  answering, closed, library,
   task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
   onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
   newSubmitting, visibleReplies
@@ -36,13 +37,13 @@ export function renderQuickTranscript({
         ? <article key={message.id} className={css.reply}>
           {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
           <p className={css.notice}><ReplyFailure t={t} latest={message === messages.at(-1)} stopped={message.stopped} /></p>
-          {draftId === undefined || message !== messages.at(-1) ? null : (
-            <button type="button" className={css.secondaryButton} disabled={draft.text !== '' || busyElsewhere || state.sending}
-              onClick={() => {
-                const prompt = messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
-                if (prompt !== undefined) onDraftChange(draftId, { text: prompt.text })
-              }}>{t('messages.editRetry')}</button>
-          )}
+          {!closed && draftId !== undefined && message === messages.at(-1) &&
+            <RetryDraft key={draftId} t={t} library={library} sessionId={state.sessionId} messages={messages}
+              disabled={draft.text!=='' || busyElsewhere || state.sending || state.running || answering || newSubmitting}
+              hasFiles={draft.resources.length>0} className={css.secondaryButton}
+              restore={(text,resources)=>onDraftChange(draftId,current=>
+                current.text!=='' || (resources && current.resources.length>0) ? {} :
+                  resources ? {text,resources} : {text})} />}
         </article>
         : <Fragment key={message.id}><article className={message.role === 'user' ? `${css.reply} ${css.replyUser}` : css.reply}>
           <span className={css.label}>{t(message.role === 'user' ? 'role.user' : message.supplemental ? 'messages.followUp' : 'role.assistant')}</span>

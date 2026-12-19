@@ -650,6 +650,8 @@ export interface AthenaResourceLinkValue {
   readonly linkId: string
   /** Set on a transcript lookup only when the link exactly matches this submitted attachment. */
   readonly submittedRequestId?: string
+  /** Zero-based position in the original request, never the order of editable links. */
+  readonly submission?: { readonly index: number; readonly count: number }
   readonly fileId: string
   readonly fileName: string
   readonly versionId: string

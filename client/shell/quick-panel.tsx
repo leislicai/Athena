@@ -108,7 +108,7 @@ export function QuickPanel({
         ) : (
           renderQuickTranscript({
             answering,
-            task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
+            task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state, library, closed,
             onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
             newSubmitting, visibleReplies
           })

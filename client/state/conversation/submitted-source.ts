@@ -40,6 +40,14 @@ function sectionOf(source: Material, text: string, link: AthenaResourceLinkValue
   return cursor === text.length ? found : undefined
 }
 
+// Storage, transport and citations need not serialize keys in the same order.
+function locationKey(value: AthenaDocumentLocation) {
+  return JSON.stringify(value, (_key, part: unknown) => {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) return part
+    return Object.fromEntries(Object.entries(part).sort(([a],[b])=>a<b?-1:a>b?1:0))
+  })
+}
+
 // Only strip the exact location records generated for these ordered blocks.
 // A previous build could attach a wider range than the user selected.
 function readable(ref: Attached, body: string, link: AthenaResourceLinkValue) {
@@ -55,8 +63,8 @@ function readable(ref: Attached, body: string, link: AthenaResourceLinkValue) {
   if (link.blockIds && !requested.size && !link.location) return
   if (requested.size && (ids.length !== requested.size || ids.some(id=>!requested.has(id)))) return
   if (link.location) {
-    const expected = JSON.stringify(link.location)
-    if ((requested.size ? [locations[0]] : locations).some(loc=>JSON.stringify(loc)!==expected)) return
+    const expected = locationKey(link.location)
+    if ((requested.size ? [locations[0]] : locations).some(loc=>!loc || locationKey(loc)!==expected)) return
   }
   const parts:string[] = []
   let cursor = 0

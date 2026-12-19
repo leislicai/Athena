@@ -62,6 +62,7 @@ it('displays only exact Office blocks and removes recorded markers without parsi
   const body=heading+content
   const fields={refs:[office],sectionLengths:[content.length]}
   expect(read(fields,body,selected)).toBe(parts.join('\n\n'))
+  expect(read(fields,body,{...selected,location:{paragraph:1,kind:'docx-paragraph'}})).toBe(parts.join('\n\n'))
   expect(read(fields,body,link)).toBe(parts.join('\n\n'))
   for(const change of [{sourceExtractionId:'y'},{blockIds:['p1']},{blockIds:['p1','p2']},
     {blockIds:[],location:locations[0]!},{location:locations[1]!},{excerpt:'一'}])

@@ -4,7 +4,7 @@ import { brandString } from '@athena/platform/brand'
 import type { SessionId } from '@athena/platform/session/types'
 import { resourceRef } from '../../contracts/resource-reference.ts'
 import type { LibraryDraftResource, LibraryStore } from '../state/library.ts'
-import type { ConversationState } from '../state/shared-conversation.ts'
+import type { ConversationMessage, ConversationState } from '../state/shared-conversation.ts'
 import { submittedLink } from '../state/conversation/submitted-source.ts'
 
 type TranscriptWindow = Pick<ConversationState,'sessionId'|'messages'>
@@ -17,12 +17,12 @@ function sequence(id:string) {
 }
 
 /** Transcript rows use local sequence numbers, which can repeat across two chats. */
-export function useMessageResources(library: Pick<LibraryStore,'messageResourcesBatch'>, {sessionId,messages}: TranscriptWindow) {
+export function useMessageResources(library: Pick<LibraryStore,'messageResourcesBatch'> | undefined, {sessionId,messages}: TranscriptWindow) {
   const [page, setPage] = useState<{sessionId:string;links:ByMessage}>()
   useEffect(() => {
     const users = messages.filter(message => message.role==='user')
     const messageSeqs = users.flatMap(message => sequence(message.id) ?? [])
-    if (!sessionId || !messageSeqs.length) {
+    if (!library || !sessionId || !messageSeqs.length) {
       setPage(undefined)
       return
     }
@@ -37,12 +37,43 @@ export function useMessageResources(library: Pick<LibraryStore,'messageResources
   return page?.sessionId===sessionId ? page.links : empty
 }
 
+function draftOf(link:AthenaResourceLinkValue): LibraryDraftResource {
+  return {ref:resourceRef(link),fileName:link.fileName,versionNumber:link.versionNumber}
+}
+
+/** Bulk recovery needs every original item exactly once, in submission order. */
+export function completeSubmission(session:string | null, row:ConversationMessage, links:readonly AthenaResourceLinkValue[]) {
+  if (!session || sequence(row.id) === undefined) return
+  const group = links.filter(link=>submittedLink(session,row,link))
+  if (!group.length || group.some(link=>link.submission?.count!==group.length)) return
+  // The composer treats a file as one removable item. Don't silently merge two versions.
+  if (new Set(group.map(link=>link.fileId)).size !== group.length) return
+  group.sort((a,b)=>a.submission!.index - b.submission!.index)
+  if (group.some((link,index)=>link.submission!.index!==index)) return
+  return group.map(draftOf)
+}
+
+/** Refresh after an explicit click. Never write a stale set from an earlier render. */
+export async function confirmSubmission(library:Pick<LibraryStore,'messageResourcesBatch'>, session:string,
+  row:ConversationMessage, displayed:readonly LibraryDraftResource[]) {
+  const seq = sequence(row.id)
+  if (!seq || !row.requestId || !session || !displayed.length) return
+  try {
+    const page = await library.messageResourcesBatch({
+      sessionId:brandString<SessionId>(session),messageSeqs:[seq],lastRequestId:row.requestId,
+    })
+    const current = completeSubmission(session,row,page?.[row.id] ?? [])
+    if (current && JSON.stringify(current) === JSON.stringify(displayed)) return current
+  } catch { /* Keep the draft unchanged if the Host is unavailable. */ }
+}
+
 /** Respect the last visible human message. A plain next turn ends the suggestion. */
 export function previousAttachments({sessionId,messages}: TranscriptWindow, links: ByMessage): LibraryDraftResource[] {
   const previous = messages.findLast(message => message.role==='user')
   if (!sessionId || !previous?.requestId || sequence(previous.id)===undefined) return []
-  return (links[previous.id] ?? []).flatMap(link => {
+  const items = links[previous.id] ?? []
+  return completeSubmission(sessionId,previous,items) ?? items.flatMap(link => {
     if (!submittedLink(sessionId,previous,link)) return []
-    return [{ref:resourceRef(link),fileName:link.fileName,versionNumber:link.versionNumber}]
+    return [draftOf(link)]
   })
 }

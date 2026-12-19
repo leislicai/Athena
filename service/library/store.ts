@@ -968,11 +968,20 @@ export class LibraryStore {
     for (const row of rows) {
       const seq = row.target_id.slice(sessionId.length + 1)
       const link = linkValue(row)
-      const verified = lastRequestId && submitted && row.source_request_id === lastRequestId &&
-        submitted.seq === Number(seq) && submitted.refs.some(ref => ref.fileId===link.fileId &&
+      if (lastRequestId && submitted && row.source_request_id === lastRequestId && submitted.seq === Number(seq)) {
+        const index = submitted.refs.findIndex(ref => ref.fileId===link.fileId &&
           ref.versionId===link.versionId && isDeepStrictEqual(ref,resourceRef(link)))
-      result[seq]?.push(verified ? {...link,submittedRequestId:lastRequestId} : link)
+        if (index !== -1) {
+          result[seq]?.push({...link,submittedRequestId:lastRequestId,submission:{index,count:submitted.refs.length}})
+          continue
+        }
+      }
+      result[seq]?.push(link)
     }
+    // Newly attached files can share a millisecond. Never use random link IDs
+    // to decide the order of the original submission in the transcript.
+    if (submitted) result[String(submitted.seq)]?.sort((a,b)=>
+      (a.submission?.index ?? submitted.refs.length) - (b.submission?.index ?? submitted.refs.length))
     return result
   }
 

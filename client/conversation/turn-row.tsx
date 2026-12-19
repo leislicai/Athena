@@ -1,4 +1,5 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import { RetryDraft } from './retry-draft.tsx'
 import type { comparisonRows } from './turn-presentation.ts'
 import { ComparisonStats } from './comparison-metrics.tsx'
 import { QuestionFeedback } from './consultation.tsx'
@@ -25,6 +26,7 @@ import type { useTranscript } from './use-transcript.tsx'
 import type { useTurnCards } from './use-turn-cards.tsx'
 
 type Inputs = { metricsFor: ReturnType<typeof comparisonRows>; companion: ConversationPageProps['companion'] }
+  & Pick<ReturnType<typeof useChatState>, 'draftFiles' | 'setDraftFiles'>
   & { receiptButtons: ConversationPageProps['receiptButtons'] }
   & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId' | 'library'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
@@ -39,7 +41,7 @@ function revealReactions(node: HTMLDivElement | null) {
 
 /** turn row. */
 export function renderTurnRow({
-  state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+  state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
   resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
   onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
   library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
@@ -50,14 +52,21 @@ export function renderTurnRow({
     {state.messages.map((message) => {
       const metrics = metricsFor?.(message)
       if (message.role === 'reply-failed') {
-        const prompt = state.messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
         return <article key={message.id} className={css.assistantMessage}>
         {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
         <p className={css.error}><ReplyFailure t={t} latest={message === state.messages.at(-1)} stopped={message.stopped} /></p>
-        {prompt === undefined || message !== state.messages.at(-1) ? null : (
-          <button type="button" className={css.retry} disabled={state.draft !== '' || blocked || state.sending}
-            onClick={() => setDraft(prompt.text)}>{t('messages.editRetry')}</button>
-        )}
+        {message === state.messages.at(-1) && <RetryDraft key={JSON.stringify([state.sessionId,topicId])}
+          t={t} library={library} page={messageResources} messages={state.messages} sessionId={state.sessionId}
+          disabled={state.draft!=='' || blocked || state.sending || state.running} hasFiles={draftFiles.length>0}
+          className={css.retry} restore={(text,files)=>{
+            const latest = conversation.getSnapshot()
+            if (latest.sessionId!==state.sessionId || latest.sideChatId!==state.sideChatId ||
+              latest.sending || latest.running || latest.draft!=='') return
+            if (files && (companion ? companion.getFiles() : library.getSnapshot().draftResources).length) return
+            setDraft(text)
+            if (files) setDraftFiles(files)
+            scroll.current?.parentElement?.querySelector('textarea')?.focus()
+          }} />}
         {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
       }

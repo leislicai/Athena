@@ -56,6 +56,38 @@ function fixture() {
   return { props, onEnterWork, onReadDetail, send }
 }
 
+it('restores a failed prompt with the submitted version to its quick draft only, guarding later edits',async()=>{
+  const {props,send}=fixture()
+  const link={fileId:'f',fileName:'记录.txt',versionId:'old',versionNumber:1,
+    targetKind:'message',targetId:'session:2',purpose:'conversation-message',excerpt:'选段',
+    submittedRequestId:'report-turn',submission:{count:1,index:0}}
+  const query=vi.fn().mockResolvedValue({'2':[link]})
+  const restore=vi.fn()
+  const state={...props.state,messages:[
+    {id:'2',turnSeq:1,role:'user' as const,requestId:'report-turn',text:'请整理。'},
+    {id:'3',turnSeq:1,role:'reply-failed' as const,text:''},
+    {id:'8',turnSeq:7,role:'user' as const,requestId:'notes-turn',text:'另一项工作'},
+  ]}
+  const view=render(<QuickPanel {...props} state={state} onDraftChange={restore}
+    library={{messageResourcesBatch:query} as unknown as NonNullable<QuickPanelProps['library']>}/>)
+  fireEvent.click(view.getByRole('button',{name:/^试点汇报.*核对预算/}))
+  await view.findByText('准备试点汇报材料')
+  await act(async()=>{fireEvent.click(view.getByRole('button',{name:'进入工作'}))})
+  const button=await view.findByRole('button',{name:zh['messages.recoverOne']})
+  await act(async()=>{fireEvent.click(button)})
+  expect(query).toHaveBeenCalledTimes(2)
+  expect(query).toHaveBeenLastCalledWith({sessionId:'session',messageSeqs:[2],lastRequestId:'report-turn'})
+  expect(restore).toHaveBeenCalledTimes(1)
+  const [scope,apply]=restore.mock.calls[0]!
+  expect(scope).toBe('report')
+  expect(apply({text:'',resources:[]})).toEqual({text:'请整理。',resources:[{
+    fileName:'记录.txt',versionNumber:1,ref:{fileId:'f',versionId:'old',purpose:'conversation-message',excerpt:'选段'},
+  }]})
+  expect(apply({text:'更新后的草稿',resources:[]})).toEqual({})
+  expect(apply({text:'',resources:[{}]})).toEqual({})
+  expect(send).not.toHaveBeenCalled()
+})
+
 it('offers a private return to the waiting chat from the list without inserting a question or an empty-state contradiction', () => {
   const { props } = fixture()
   const onReturnToQuestion = vi.fn()

@@ -82,7 +82,7 @@ export function ConversationPage({
             {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
             {renderTurnRow({
               metricsFor: comparisonRows(state, finalReplies, comparison),
-              state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+              state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
               resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
               onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
               library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,

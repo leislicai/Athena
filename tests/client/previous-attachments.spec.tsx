@@ -8,7 +8,7 @@ import { renderChatComposer } from '../../client/conversation/chat-composer.tsx'
 import { QuestionsContext } from '../../client/conversation/question-panel.tsx'
 import { QuestionQueue } from '../../client/state/questions.ts'
 import type { AthenaResourceLinkValue } from '@athena/contracts'
-import { previousAttachments, useMessageResources } from '../../client/conversation/use-message-resources.ts'
+import { completeSubmission, previousAttachments, useMessageResources } from '../../client/conversation/use-message-resources.ts'
 
 afterEach(cleanup)
 
@@ -19,6 +19,22 @@ const link:AthenaResourceLinkValue={...submitted,linkId:'original',fileName:'rea
 const user={id:'3',role:'user' as const,text:'use this',requestId:'ask'}
 const assistant={id:'4',role:'assistant' as const,text:'what next?'}
 const view={sessionId:'first',messages:[user,assistant]}
+
+it('restores a complete verified submission in its original order or offers no bulk action',()=>{
+  const one={...link,submission:{index:0,count:2}}
+  const two={...link,fileId:'b',linkId:'second',versionId:'bv1',submission:{index:1,count:2}}
+  const read=(...items:AthenaResourceLinkValue[])=>completeSubmission('first',user,items)
+  expect(read(two,one)?.map(x=>x.ref)).toEqual([submitted,{...submitted,fileId:'b',versionId:'bv1'}])
+  expect(previousAttachments(view,{'3':[two,one]})).toEqual(read(one,two))
+  expect(read(two,one,{...link,linkId:'later',submittedRequestId:'wrong'})).toHaveLength(2)
+  expect(read()).toBeUndefined()
+  expect(read(link)).toBeUndefined()
+  expect(read(one)).toBeUndefined()
+  for(const change of [{targetId:'another:3'},{submittedRequestId:'wrong'},{purpose:'task'},{fileId:one.fileId},
+    {submission:{index:0,count:2}},{submission:{index:1,count:1}},{submission:{index:1.5,count:2}}])
+    expect(read(one,{...two,...change})).toBeUndefined()
+  expect(completeSubmission(null,user,[one,two])).toBeUndefined()
+})
 
 it('keeps the original selection and no mutable link fields, without looking past a newer plain message',()=>{
   const draft=previousAttachments(view,{'3':[link]})

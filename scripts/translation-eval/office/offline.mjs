@@ -15,6 +15,10 @@ export async function offline(inspect, next, usageFor = () => ({ prompt_tokens:1
     assert(String(url?.url ?? url) === baseURL + '/chat/completions')
     const receipt = inspect(JSON.parse(init.body))
     const message = next()
+    if (message instanceof Response) {
+      receipt.status = message.status
+      return message
+    }
     const call = typeof message !== 'string'
     const delta = call
       ? { tool_calls:[{index:0, id:'call_'+(receipt.step??0), type:'function',
