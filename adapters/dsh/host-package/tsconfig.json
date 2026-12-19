@@ -39,6 +39,12 @@
       "path": "../../session/session-persistence"
     },
     {
+      "path": "../../subagent/subagent"
+    },
+    {
+      "path": "../../llm/token-meter"
+    },
+    {
       "path": "../../skill/skill"
     },
     {

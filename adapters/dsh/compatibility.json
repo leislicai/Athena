@@ -281,7 +281,7 @@
     "packages/session/session-persistence/tests/storage-contract.spec.ts": "63aa35ea578c0d771a23f3163adc2ac2d38634dd529a625d9d79bf6d24da67c3",
     "packages/skill/skill-filesystem/src/index.ts": "3cbd022d67bc13a75241a61d755fc3204cdeebdf5c39b15697fda58cd51ad94a",
     "packages/skill/tool-workspace-dependencies/src/index.ts": "25a5dea29372b145ac130c7e1013fd16904168a38949d959ed1bc0d56ebc5ebb",
-    "pnpm-lock.yaml": "584a7055c13be544f3e466395944134726f2d6955624a2b6d98051a7084f51cf",
+    "pnpm-lock.yaml": "6c4d0a1457526e61a0cef6249f45fa4dbe21d0b6f56d5839cf34d7df46ee0246",
     "scripts/build.ts": "d65acafde5e499389b961151bf07f0ad29cc4161b5c7dfe22ca24bc6f9541b21",
     "tsconfig.base.json": "a5a435722cd27882340a901ba5f138ac294d9ba425ce3e9bb2ef171893e42da6",
     "tsconfig.client.json": "bb4eb5df70e1820bee39ef8ab27311686fea9ba079df6563de99a74c065c1958",
@@ -292,11 +292,14 @@
     "package.json": "805ddd9dce6f9c80b7050e2c9938f423088e422b31dec9bc53128e35c6e664d2",
     "packages/api/session-controller/package.json": "8826c49c43b95d4fd5a0f0eeea265026bce3b045b9ee9c170b774f564b96734c",
     "packages/client/ui-slots/package.json": "ef6e71f4ac22c52b357971e29b1c15098deed821b528b0a0f2505e72516d0ad7",
+    "packages/llm/token-meter/src/turn-usage.ts": "5fcf1d4099616a221f9368c3148ca8ea0121e9e50cd3ebc5daefa004137fb6bd",
+    "packages/subagent/subagent-spawn-in-process/src/index.ts": "6bb457b871c8a8a3c638affff51665cba08eaf4f3c9e9738d6137d951b8c4ec0",
+    "packages/subagent/subagent/src/types.ts": "a1c296b8efba4b4004263d37703d98457a17b2f1f78cf600effa794e7db9b8cc",
     "pnpm-workspace.yaml": "eb42731b8f509dd4ee3ae880eae1cde5381a1875a3598fd2fa83d1c1e5e1ef1a",
     "scripts/build.ts": "d65acafde5e499389b961151bf07f0ad29cc4161b5c7dfe22ca24bc6f9541b21",
     "tsconfig.base.client.json": "fb64ac4bb2e616c1839c7c85934c6502874f2865ed9113f26e25675071e33c91",
     "vendor/cordis/package.json": "f2f434042ae760e4a19a792873a174c9c69b5a984d0a3a196a0b5cfc42e1f2f1"
   },
-  "patch": "27f1745464b9c39512a605d8c2e6ba9a0b3a087609489613fcfdec70c1b36b7f",
+  "patch": "e16c977506e8e9c59a0bdf4ad26cd11a623c4f8c8d0da580c534a008443bc1d7",
   "upstream": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159"
 }
