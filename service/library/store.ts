@@ -743,15 +743,14 @@ export class LibraryStore {
   }
 
   /** Read back an exact output version without buffering a potentially large file in memory. */
-  async verifyDeliveryFile(fileId: string, versionId: string, signal: AbortSignal) {
+  async verifyDeliveryFile(fileId: string, versionId: string, signal?: AbortSignal) {
     const version = this.version(fileId, versionId)
-    const extension = extname(this.file(fileId).name).toLowerCase()
-    const decoder = ['.md','.markdown','.txt','.csv','.tsv'].includes(extension)
+    const decoder = isTextMime(version.mime_type)
       ? new TextDecoder('utf-8', { fatal:true }) : undefined
     const hash = createHash('sha256')
     let size = 0
     let hasText = false
-    const contents = createReadStream(this.blobPath(version.storage_locator), { signal })
+    const contents = createReadStream(this.blobPath(version.storage_locator), signal ? { signal } : {})
     for await (const chunk of contents) {
       hash.update(chunk)
       size += chunk.length

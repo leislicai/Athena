@@ -325,41 +325,46 @@ export function installWorkTools(ctx: Context, store: WorkStore, runtime: WorkRu
       }
       checkDependencies()
       let checkedSummary: string | undefined
-      const auditFiles = artifactVersions && store.translation.lab.get(sessionId,binding.request_id).audit
-      const deliverables = auditFiles ? artifactVersions.filter(ref => store.artifactRecord(ref.artifactId)?.kind !== 'process') : []
+      const enhanced = !!artifactVersions && store.translation.lab.get(sessionId,binding.request_id).audit
+      // Always verify the exact deliverables in a completed report. The lab switch only adds checks.
+      const deliverables = artifactVersions?.filter(ref => {
+        const file = store.artifactRecord(ref.artifactId)
+        return file?.kind !== 'process' || file.version_id !== ref.versionId
+      }) ?? []
       // Only legacy tasks can have an explicit requirement for a missing deliverable.
-      const required = auditFiles && !deliverables.length ? store.translation.intent(owner,execution.task_id) : undefined
-      if (auditFiles && (deliverables.length || required?.active.pages || required?.active.lockFirst)) {
+      const required = enhanced && !deliverables.length ? store.translation.intent(owner,execution.task_id) : undefined
+      if (deliverables.length || required?.active.pages || required?.active.lockFirst ||
+          (artifactVersions && store.translation.hasRequiredCheck(execution.execution_id))) {
         const basis = store.deliveryBasis(sessionId, execution.task_id)
         const audit = await checkDelivery(store, library, execution.execution_id, deliverables,
-          python ?? (async () => { throw new Error('无法读取文件。') }), exec.signal)
+          python ?? (async () => { throw new Error('无法读取文件。') }), exec.signal, enhanced)
         exec.signal.throwIfAborted()
         if (runtime.bindingOf(sessionId)?.request_id !== binding.request_id ||
           store.execution(execution.execution_id)?.status !== 'running' || store.execution(execution.execution_id)?.report_json)
           throw new Error('执行已变化，不能用旧结果交付。')
-        if (audit) {
-          store.translation.requireCheck(execution.execution_id,basis)
-          if (basis !== store.deliveryBasis(sessionId, execution.task_id) || deliverables.some(ref =>
-            store.artifactRecord(ref.artifactId)?.version_id !== ref.versionId)) {
-            const stale = '核对期间要求或文件已变化，已保留旧稿，请重新核对。'
-            return {accepted:false, checkText:stale, nextText:stale}
-          }
-          const failures = store.translation.noteCheck(execution.execution_id, audit.ok, audit.summary,
-            basis, audit.evidence)
-          if (!audit.ok) {
-            if (failures === 1 && !audit.hold) return { accepted:false, checkText: audit.summary, nextText: audit.summary + '请仅在原授权范围内修正一次，再提交新版本。' }
-            const summary = audit.hold ? audit.summary : audit.summary + '已停止自动修正。请确认下一步如何取舍。'
-            store.report(execution.execution_id, {status:'blocked',summary,reasonKind:'decision'}, binding.turn_seq ?? undefined)
-            await runtime.freezeProjectExecution(execution.execution_id)
-            return {accepted:false,nextText:summary,checkText:summary}
-          }
-          checkedSummary = audit.summary
+        store.translation.requireCheck(execution.execution_id,basis)
+        if (basis !== store.deliveryBasis(sessionId, execution.task_id) || deliverables.some(ref =>
+          store.artifactRecord(ref.artifactId)?.version_id !== ref.versionId)) {
+          const stale = '核对期间要求或文件已变化，已保留旧稿，请重新核对。'
+          return {accepted:false, checkText:stale, nextText:stale}
         }
+        const failures = store.translation.noteCheck(execution.execution_id, audit.ok, audit.summary,
+          basis, audit.evidence)
+        if (!audit.ok) {
+          if (failures === 1 && !audit.hold) return { accepted:false, checkText: audit.summary, nextText: audit.summary + '请仅在原授权范围内修正一次，再提交新版本。' }
+          const summary = audit.hold ? audit.summary : audit.summary + '已停止自动修正。请确认下一步如何取舍。'
+          store.report(execution.execution_id, {status:'blocked',summary,reasonKind:'decision'}, binding.turn_seq ?? undefined)
+          await runtime.freezeProjectExecution(execution.execution_id)
+          return {accepted:false,nextText:summary,checkText:summary}
+        }
+        checkedSummary = audit.summary
       }
       checkDependencies()
+      // A basic integrity receipt is separate from the model's work summary and output descriptions.
+      const verifiedReport = enhanced && checkedSummary
       store.report(execution.execution_id, {
-        status: args.status, summary: checkedSummary ?? args.summary,
-        ...(checkedSummary ? {outputs:deliverables.map(ref=>store.artifactRecord(ref.artifactId)!.name)}
+        status: args.status, summary: verifiedReport || args.summary,
+        ...(verifiedReport ? {outputs:deliverables.map(ref=>store.artifactRecord(ref.artifactId)!.name)}
           : args.outputs === undefined ? {} : { outputs: args.outputs }),
         ...(artifactVersions === undefined ? {} : { artifactIds: artifactVersions.map(ref => ref.artifactId), artifactVersions }),
         ...(args.reasonKind === undefined ? {} : { reasonKind: args.reasonKind }),

@@ -9,6 +9,7 @@ import type { LibraryStore } from './store.ts'
 /** Render only data, never model-provided programs, formulas or paths. */
 export async function exportSchedule(library: LibraryStore, office: () => Promise<AthenaOfficeRuntimeValue>,
   title: string, format: 'md' | 'xlsx' | 'docx', body: string): Promise<AthenaScheduleFile> {
+  if (!body.trim()) throw new Error('定时任务没有可生成附件的正文。')
   const directory = await mkdtemp(join(tmpdir(), 'athena-result-'))
   try {
     const name = (title.replace(/[/\\:\x00-\x1f]/gu, '_').slice(0, 80) || 'Athena') + '.' + format
@@ -20,6 +21,8 @@ export async function exportSchedule(library: LibraryStore, office: () => Promis
       await promisify(execFile)(python.executable, ['-I', '-B', '-c', RENDER, python.packages, input, path], { timeout: 30000 })
     }
     const { file, version } = await library.importFile(format === 'md' ? input : path, name, 'schedule')
+    // Scheduled attachments bypass the interactive work report. Verify the saved version here.
+    if (!await library.verifyDeliveryFile(file.fileId, version.versionId)) throw new Error('定时任务附件为空。')
     return { fileId: file.fileId, versionId: version.versionId, name }
   } finally { await rm(directory, { recursive: true, force: true }) }
 }

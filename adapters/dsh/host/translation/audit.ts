@@ -5,7 +5,9 @@ import type { LibraryStore } from '../../../../service/library/store.ts'
 import type { WorkStore } from '../../../../service/work/store.ts'
 
 export async function checkDelivery(store: WorkStore, library: LibraryStore, executionId: string,
-  refs: readonly { artifactId: string; versionId: string }[], python: () => Promise<string>, signal: AbortSignal): Promise<Check | undefined> {
+  refs: readonly { artifactId: string; versionId: string }[], python: () => Promise<string>, signal: AbortSignal,
+  enhanced: boolean): Promise<Check> {
+  if (!refs.length) return {ok:false,summary:'缺少需要核对的交付文件，已保留草稿。'}
   const execution = store.execution(executionId)
   if (!execution) throw new Error('未找到当前执行记录。')
   const task = store.task(execution.task_id)!
@@ -13,15 +15,14 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
   const frame = store.translation.intent(owner, task.task_id)
   const active = frame?.active
   const baseline = store.executionBaseline(executionId)
-  const items = frame?.conditions ?? []
+  const items = enhanced ? frame?.conditions ?? [] : []
   // Compatibility with existing, explicitly recorded constraints only. Never infer them from a filename or message.
-  const count=active?.pages?.quote.trim().replace(/页$/u,'')
+  const count=enhanced ? active?.pages?.quote.trim().replace(/页$/u,'') : undefined
   const parsed=count ? Number(count) || '零一二三四五六七八九十'.indexOf(count) : 0
   const expected=parsed>0 && Number.isSafeInteger(parsed) ? parsed : undefined
-  const lockFirst=!!active?.lockFirst
+  const lockFirst=enhanced && !!active?.lockFirst
   const checkSlides=!!expected || lockFirst
   const checkText=items.some(item=>item.test!=='review')
-  if (!refs.length && !checkSlides && !checkText) return
   if (active?.input && (!baseline || baseline.files.length !== 1)) return {ok:false,summary:'缺少唯一可核对的冻结输入版本，无法证明使用了指定版本。'}
   if (baseline && (baseline.fileSelectionRevision !== library.selection(task.task_id).revision
     || (active?.input && !baseline.files.some(file => 'v' + String(file.versionNumber) === active.input!.quote.toLowerCase())))) {
@@ -35,6 +36,16 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
     versions.push(row)
   }
   const single = versions.length === 1 ? versions[0] : undefined
+  // Report possible duplicates from the verified versions, without rejecting intentional copies.
+  const observations: string[] = []
+  if (enhanced) {
+    const inputs = new Set(baseline?.files.map(file => file.sha256))
+    const unchanged = versions.filter(file => inputs.has(file.sha256)).length
+    if (unchanged) observations.push('其中 ' + unchanged + ' 个文件与输入文件内容相同。')
+    if (new Set(versions.map(file => file.sha256)).size < versions.length) observations.push('有多个交付文件内容相同。')
+  }
+  const withObservations = (check: Check): Check => check.ok && observations.length
+    ? {...check, summary:check.summary + observations.join('')} : check
   // Read only the immutable outputs selected for this report. A text reply has no file to check.
   // The detailed readback below also verifies the digest for its target.
   if (!checkText) {
@@ -45,7 +56,12 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
       try {
         if (deck) {
           const {bytes} = await library.previewSource(file.file_id,file.version_id).read(signal,50 * 1024 * 1024)
-          await slideManifest(bytes,await python(),signal)
+          const actual = await slideManifest(bytes,await python(),signal)
+          if (enhanced) {
+            const description = deckCheck(actual, {lockFirst:false}).summary
+            if (single) observations.push(description)
+            else if (observations.length < 5) observations.push('「' + file.name.slice(0,80) + '」' + description)
+          }
         } else if (!await library.verifyDeliveryFile(file.file_id,file.version_id,signal)) {
           return {ok:false,summary:'文件「'+file.name+'」没有可交付的内容，已保留草稿。'}
         }
@@ -54,7 +70,7 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
         return {ok:false,hold:true,summary:'无法完整读取或核实文件「'+file.name+'」，已保留草稿。'}
       }
     }
-    if (!checkSlides) return {ok:true,summary:'已回读 '+versions.length+' 个交付文件，文件非空，版本和校验值一致。'}
+    if (!checkSlides) return withObservations({ok:true,summary:'已回读 '+versions.length+' 个交付文件，文件非空，版本和校验值一致。'})
   }
   if (checkText) {
     if (!single) return {ok:false,summary:'还没有唯一可核对的交付版本，已保留草稿。'}
@@ -72,7 +88,7 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
         const text = new TextDecoder('utf-8',{fatal:true}).decode(Buffer.from(page.bytesBase64,'base64'))
         if (text.includes('\0')) throw new Error('binary')
         if (!text.trim()) return {ok:false,summary:'文件没有可交付的内容，已保留草稿。'}
-        return checkReadback(source, text.split(/\r\n?|\n/u), items)
+        return withObservations(checkReadback(source, text.split(/\r\n?|\n/u), items))
       } catch {
         signal.throwIfAborted()
         return {ok:false,hold:true,summary:'无法完整读取这版文件，尚未核对交付要求。'}
@@ -102,15 +118,15 @@ export async function checkDelivery(store: WorkStore, library: LibraryStore, exe
       || (baseline && baseline.fileSelectionRevision !== library.selection(task.task_id).revision)) {
       return {ok:false,summary:'核对期间要求或文件已变化，请使用最新版本。'}
     }
-    const structural = deckCheck(actual, { pages: expected ?? actual.pages, lockFirst,
+    const structural = deckCheck(actual, { ...(expected ? { pages: expected } : {}), lockFirst,
       ...(first ? { original: first } : {}) })
-    if (!structural.ok || !checkText) return structural
+    if (!structural.ok || !checkText) return withObservations(structural)
     const wording = checkReadback({artifactId:deck.artifact_id,versionId:deck.version_id,unit:'slide'},
       actual.slides ?? [],items)
     if (wording.ok && actual.images?.length && items.some(i=>i.test==='absent')) {
       return {ok:false,hold:true,summary:'第 '+actual.images.join('、')+' 页含图片，只核对了文字层。图片内的敏感内容尚未核实，已保留草稿。'}
     }
-    return wording.ok ? { ...wording,summary:structural.summary + wording.summary } : wording
+    return wording.ok ? withObservations({ ...wording,summary:structural.summary + wording.summary }) : wording
   } catch {
     signal.throwIfAborted()
     return {ok:false,summary:'无法读取并验证演示文稿，当前只能保留草稿。'}

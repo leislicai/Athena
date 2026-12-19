@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { LibraryStore } from '../../service/library/store.ts'
+import { exportSchedule } from '../../service/library/schedule-export.ts'
 import { slideManifest } from '../../service/library/slide-manifest.ts'
 import { WorkStore } from '../../service/work/store.ts'
 import { fingerprint } from '../../service/translation/collaboration.ts'
@@ -28,7 +29,7 @@ function deck(root: string, count: number, hidden = false) {
   return path
 }
 
-async function setup(explicitRequirements=true, audit=true) {
+async function setup(explicitRequirements=true, mode:'smart'|'native'|'custom'='custom', enhanced=true) {
   const root = mkdtempSync(join(tmpdir(), 'athena-audit-'))
   const db = await openWorkDatabase(':memory:')
   onTestFinished(() => { db.close(); rmSync(root, { recursive:true, force:true }) })
@@ -36,10 +37,8 @@ async function setup(explicitRequirements=true, audit=true) {
   const library = new LibraryStore(db, join(root, 'library'), store)
   const task = store.createTask({title:'T',objective:'X',sessionId:'s',complex:false})
   // Existing databases can contain explicit constraints. No input classification is exercised.
-  if(audit) {
-    store.translation.lab.set('custom',true)
-    store.translation.lab.set('audit',true)
-  }
+  store.translation.lab.set(mode,true)
+  if (mode==='custom') store.translation.lab.set('audit',enhanced)
   store.translation.lab.capture('s','r','Ω',[])
   const previous={ revision:1,kind:'draft',active:{pages:{id:'r/pages',key:'pages',requestId:'r',quote:'2'}} } as const
   if(explicitRequirements)store.translation.rememberIntent('s',task.task_id,'r',previous)
@@ -62,14 +61,14 @@ async function setup(explicitRequirements=true, audit=true) {
   const change = () => store.translation.rememberIntent('s',task.task_id,'new',{...previous,revision:2,
     active:{...previous.active,input:{id:'new/input',key:'input',requestId:'new',quote:'v3'}}})
   const finalize = () => store.finalizeResult(executionId, {messageSeq:5,turnSeq:1,report:JSON.parse(store.execution(executionId)!.report_json!)})
-  const textFile=async (name:string,text:string)=>{
+  const textFile=async (name:string,text:string,kind:'deliverable'|'process'='deliverable')=>{
     const path=join(root,name)
     writeFileSync(path,text)
     const file=await library.importFile(path)
-    store.registerArtifact({taskId:task.task_id,kind:'deliverable',description:'Δ',fileId:file.file.fileId,
+    return store.registerArtifact({taskId:task.task_id,kind,description:'Δ',fileId:file.file.fileId,
       versionId:file.version.versionId,executionId})
   }
-  return { root, submit, register, textFile, checked:()=>store.translation.hasRequiredCheck(executionId), change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
+  return { root, library, submit, register, textFile, checked:()=>store.translation.hasRequiredCheck(executionId), change, finalize, approve:()=>store.approveResult(task.task_id,executionId), race:()=>{duringRead=change}, row:()=>store.execution(executionId)! }
 }
 
 it('uses formal requirements for file checks and ignores chat excerpts in old snapshots',async()=>{
@@ -114,7 +113,7 @@ it('reads the ordered slide list, identifies hidden pages and rejects invalid in
   expect(manifest).toMatchObject({pages:2,hidden:[2],second:'内容1'})
   await expect(slideManifest(Buffer.from('bad'), 'python3')).rejects.toThrow()
   await register(2,true)
-  expect((await submit()).nextText).toContain('第 2 页被隐藏')
+  expect(await submit()).toMatchObject({accepted:true,nextText:expect.stringContaining('第 2 页被隐藏')})
 })
 
 it('T32: never accepts a three-page report, allows one repair and then blocks',async()=>{
@@ -154,21 +153,52 @@ it('T22: cannot claim input v3 without a matching frozen baseline',async()=>{
   expect((await submit()).accepted).toBe(false)
 })
 
-it('checks selected file versions only, keeping plain replies and disabled mode out of the audit',async()=>{
+it('skips text replies and process-only reports',async()=>{
   const empty=await setup(false)
   await empty.submit()
   expect(empty.checked()).toBe(false)
-  const off=await setup(false,false)
-  await off.textFile('x.txt','Φ')
-  await off.submit()
-  expect(off.checked()).toBe(false)
+  const draft=await setup(false)
+  const ref=await draft.textFile('x.txt',' ','process')
+  expect(await draft.submit([ref])).toMatchObject({accepted:true})
+  expect(draft.checked()).toBe(false)
+})
+
+it.each(['native','smart','custom'] as const)('checks deliverables with enhancement off in %s mode',async mode=>{
+  const off=await setup(true,mode,false)
+  const ref=await off.textFile('x.txt','Φ')
+  await off.textFile('ignored.md',' ')
+  expect(await off.submit([ref])).toMatchObject({accepted:true,checkText:expect.stringContaining('1 个交付文件')})
+  expect(off.checked()).toBe(true)
+  expect(off.row().report_json).toContain('自称都已完成')
+})
+
+it('reports duplicate files and hidden slides without inventing constraints for new tasks',async()=>{
   const on=await setup(false)
   await on.textFile('x.txt','Φ')
-  await on.textFile('y.md','Ψ')
-  expect(await on.submit()).toMatchObject({accepted:true,checkText:expect.stringContaining('2 个交付文件')})
-  expect(on.checked()).toBe(true)
-  const bad=await setup(false)
-  await bad.textFile('z.txt',' \n ')
+  await on.textFile('y.md','Φ')
+  await on.register(3,true)
+  const result=await on.submit()
+  expect(result).toMatchObject({accepted:true,checkText:expect.stringContaining('交付文件内容相同')})
+  expect(result.nextText).toContain('已回读 3 页，第 2 页被隐藏')
+})
+
+it('blocks unreadable decks and prevents dropping failed files during a repair',async()=>{
+  const broken=await setup(false,'native')
+  await broken.textFile('bad.pptx','invalid')
+  expect(await broken.submit()).toMatchObject({accepted:false})
+  expect(broken.row().status).toBe('blocked')
+  const bad=await setup(false,'smart')
+  await bad.textFile('z.html',' \n ')
   expect(await bad.submit()).toMatchObject({accepted:false,checkText:expect.stringContaining('没有可交付的内容')})
   expect(bad.row().report_json).toBeNull()
+  expect(await bad.submit([])).toMatchObject({accepted:false})
+  expect(bad.row().status).toBe('blocked')
+})
+
+it('also verifies the saved version of an automatically generated attachment',async()=>{
+  const {library}=await setup(false)
+  const save=(text:string)=>exportSchedule(library,async()=>{throw new Error('unexpected renderer')},'T','md',text)
+  await expect(save(' ')).rejects.toThrow('正文')
+  const {fileId,versionId}=await save('Φ')
+  expect(await library.readAllText(fileId,versionId)).toBe('Φ')
 })
