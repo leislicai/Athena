@@ -25,12 +25,20 @@ function prompt(text: string, rpcId = 'q') {
 }
 
 it.each([
-  '请把当前旁聊的内容汇总一下，然后发到主聊', '汇总到主聊', '帮我把这个旁聊总结一下发到主聊。', '请把结论同步回主聊天', '在主聊里汇总一下', '汇总聊天记录到主聊',
+  '汇总到主聊', '发到主聊', '请汇总到主聊', '把这段对话汇总到主聊', '/summary',
+])('authorizes a complete summary command: %s', text => {
+  expect(mainSummaryIntent(prompt(text))).toBe('summary')
+})
+
+// Language understanding can propose a draft. Only a complete command or a
+// confirmation from the user grants permission to deliver it.
+it.each([
+  '请把当前旁聊的内容汇总一下，然后发到主聊', '帮我把这个旁聊总结一下发到主聊。', '请把结论同步回主聊天', '在主聊里汇总一下', '汇总聊天记录到主聊',
   '> 只引用这句\n\n汇总到主聊', 'Send a summary to the main chat', '请把以上要点汇总到主聊天', '把旁聊的记录总结一下，同步到主聊吧',
   '请把本次对话汇总到主聊，保留三点。', '整理好后发送至主会话', '请把拜访纪要同步给主聊', '请把这次的主要结论发回主聊',
   '总结后同步回个人主聊', '帮我汇总到主聊，保留附件', '请把周五的会议记录汇总到主聊',
-])('recognizes a directed summary: %s', text => {
-  expect(mainSummaryIntent(prompt(text))).toBe('summary')
+])('requires confirmation for a paraphrased summary: %s', text => {
+  expect(mainSummaryIntent(prompt(text))).toBeUndefined()
 })
 
 it.each([
@@ -49,26 +57,26 @@ it.each([
   expect(mainSummaryIntent(prompt(text))).toBeUndefined()
 })
 
-it.each(['汇总到主聊，只要文字', '汇总到主聊，不要附件', '请汇总到主聊，不附文件'])('respects no-file requests: %s', text => {
+it.each(['汇总到主聊，只发文字', '只发文字汇总到主聊', '汇总到主聊，只发文字就好', '汇总到主聊，不带附件', '/summary text'])('respects no-file requests: %s', text => {
   expect(mainSummaryIntent(prompt(text))).toBe('text-only')
 })
 
 it.each([
+  '汇总到主聊，只要文字', '汇总到主聊，不要附件', '请汇总到主聊，不附文件',
   '汇总到主聊，纯文字就好。',
   '只发文字，把结论汇总到主聊。',
   '把结论汇总到主聊。只发文字。',
   '把刚才的结论发到主聊，附件就不用了。',
   '只把结论同步到主聊，不要带附件。',
   '汇总到主聊，只发文字就行',
-  '汇总到主聊，只发文字就好',
   '汇总到主聊，只发文字即可',
   '汇总到主聊，只发文字了',
   '把结论发到主聊吧，只发文字就好',
   '汇总到主聊，只发文字了吧',
   '不要附件，汇总到主聊',
   '汇总到主聊，只发文字，保留三点',
-])('keeps the no-file boundary in conversational requests: %s', text => {
-  expect(mainSummaryIntent(prompt(text))).toBe('text-only')
+])('does not directly send a paraphrased text-only request: %s', text => {
+  expect(mainSummaryIntent(prompt(text))).toBeUndefined()
 })
 
 it.each([
@@ -145,6 +153,8 @@ it.each([false, true])('delivers once and admits the pinned summary on follow-up
     textResponse('周五。'), post('from-main'), textResponse('这里已是主聊。'),
     post('text-only'), textResponse('已汇总正文。'),
     post('particles'), textResponse('只发了正文。'),
+    post('paraphrase'), textResponse('请确认预览。'),
+    post('colloquial'), textResponse('请确认预览。'),
     post('ambiguous'), textResponse('等待澄清。'),
   ])
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -191,10 +201,10 @@ it.each([false, true])('delivers once and admits the pinned summary on follow-up
   expect(main.inbox.nextStep).toHaveLength(0)
   expect(main.session.snapshotEvents().filter(x => x.type === 'agent/inbox/spliced'
     && x.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary'))).toHaveLength(1)
-  await send('text-only', '汇总到主聊，不要附件')
+  await send('text-only', '汇总到主聊，不带附件')
   expect(main.inbox.nextStep[0]?.source).toMatchObject({ kind: 'plugin:athena-side-summary', files: [] })
   // The mock proposes a real file even when the user explicitly excluded it.
-  const restricted = '把结论发到主聊吧，只发文字就好'
+  const restricted = '汇总到主聊，只发文字就好'
   await send('particles', restricted)
   const guidance = mainSummaryPrompt(store, store.binding('particles')!, prompt(restricted, 'particles'))
   expect(guidance).toContain('不能附文件或填写版本')
@@ -202,7 +212,18 @@ it.each([false, true])('delivers once and admits the pinned summary on follow-up
   expect(guidance).not.toContain('拜访.md')
   expect(main.inbox.nextStep).toHaveLength(2)
   expect(main.inbox.nextStep[1]?.source).toMatchObject({ kind: 'plugin:athena-side-summary', requestId: 'particles', files: [] })
-  await send('ambiguous', '汇总到主聊，只发文字还是带附件')
-  expect(main.inbox.nextStep).toHaveLength(2)
-  expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain('未发送。需要用户在当前旁聊明确要求汇总到主聊。')
+  // Keep the original unrecognized inputs in this flow. Even a model
+  // proposing an actual version may only create a text-only preview.
+  for (const [id, text] of [
+    ['paraphrase', '汇总到主聊，不要附件'],
+    ['colloquial', '把结论发到主聊吧，只发文字就好'],
+    ['ambiguous', '汇总到主聊，只发文字还是带附件'],
+  ] as const) {
+    await send(id, text)
+    expect(main.inbox.nextStep).toHaveLength(2)
+    expect(store.translation.reviews.current(sideId)).toMatchObject({
+      requestId: id, scope: 'text-only', versionIds: [], destinationId: mainId,
+    })
+    expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain('仅创建了文字预览，尚未发送')
+  }
 })
