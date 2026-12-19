@@ -25,7 +25,7 @@ const INITIAL: AssistantState = {
   capabilitiesLoading: false,
   skillsLoading: false,
   toolsLoading: false,
-  skillsError: false,
+  skillsError: null,
   toolsError: false,
   toolSources: null,
   toolSourcesLoading: false,
@@ -120,7 +120,7 @@ export class AssistantStore {
       this.detailRequest += 1
       this.detailAssistantId = null
       this.taskSelectionRequests.clear()
-      this.patch({ sessionId, skillsLoading: false, toolsLoading: false, skillsError: false, toolsError: false,
+      this.patch({ sessionId, skillsLoading: false, toolsLoading: false, skillsError: null, toolsError: false,
         detail: null, taskSelections: {}, executions: {}, requestChoice: null, loading: false, error: null })
     }
     const generation = ++this.generation

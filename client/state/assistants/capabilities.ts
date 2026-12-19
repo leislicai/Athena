@@ -15,15 +15,16 @@ export async function loadSkills(ctx: Access): Promise<void> {
   const sessionId = ctx.state.sessionId
   if (ctx.disposed) return
   const read = ++ctx.skillRead
-  ctx.patch({ skillsLoading: true, skillsError: false })
+  ctx.patch({ skillsLoading: true, skillsError: null })
   try {
     const result = await ctx.remote.skillsGet(sessionId === null ? {} : { sessionId: brandString<SessionId>(sessionId) })
     if (ctx.disposed || ctx.state.sessionId !== sessionId || read !== ctx.skillRead) return
-    if (!result.ok) { ctx.patch({ skillsError: true }); return }
+    if (!result.ok) { ctx.patch({ skillsError: 'refresh' }); return }
     ctx.patch({ capabilities: { tools: ctx.state.capabilities?.tools ?? [], skills: result.value.skills },
-      skillsError: !result.value.complete || result.value.error !== undefined })
+      // The host reads personal skills first. Only the installed directory can return a partial snapshot.
+      skillsError: !result.value.complete || result.value.error !== undefined ? 'installed' : null })
   } catch (_error) {
-    if (ctx.state.sessionId === sessionId && read === ctx.skillRead) ctx.patch({ skillsError: true })
+    if (ctx.state.sessionId === sessionId && read === ctx.skillRead) ctx.patch({ skillsError: 'refresh' })
   } finally {
     if (ctx.state.sessionId === sessionId && read === ctx.skillRead) ctx.patch({ skillsLoading: false })
   }

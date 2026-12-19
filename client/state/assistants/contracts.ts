@@ -62,7 +62,7 @@ export interface AssistantState {
   readonly capabilitiesLoading: boolean
   readonly skillsLoading: boolean
   readonly toolsLoading: boolean
-  readonly skillsError: boolean
+  readonly skillsError: 'installed' | 'refresh' | null
   readonly toolsError: boolean
   readonly toolSources: AthenaToolSourcesValue | null
   readonly toolSourcesLoading: boolean

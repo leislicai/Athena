@@ -206,10 +206,28 @@ it('keeps the schedule shortcut out of activity and keeps events grouped by work
   expect(onOpenTask).toHaveBeenCalledWith(task.taskId)
 })
 
+it('limits partial results to the installed directory and clears the warning after retry', async () => {
+  const skillsGet = vi.fn().mockResolvedValueOnce({ ok: true, value: { skills: [], complete: false } })
+    .mockResolvedValueOnce({ ok: true, value: { skills: [], complete: true } })
+  const store = new AssistantStore({ skillsGet } as never)
+  await store.loadSkills()
+  const view = render(<SkillsPage t={t} store={store} state={store.getSnapshot()} />)
+  expect(screen.getByRole('alert').textContent).toContain(t('capabilities.installedPartial'))
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'xyz' } })
+  expect(screen.getByText(t('capabilities.partialMatches'))).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: t('prefs.mine') }))
+  expect(screen.queryByText(t('capabilities.partialMatches'))).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: t('capabilities.retry') }))
+  await waitFor(() => expect(store.getSnapshot().skillsError).toBeNull())
+  view.rerender(<SkillsPage t={t} store={store} state={store.getSnapshot()} />)
+  expect(screen.queryByRole('alert')).toBeNull()
+  store.dispose()
+})
+
 it('distinguishes an incomplete directory with available skills from an empty failure', async () => {
   const skill = { skillId: 'layout', name: '版式设计', description: '排版', source: 'installed' as const, enabled: true }
   const store = new AssistantStore({ skillGet: async () => ({ ok: true, value: { skill, content: '样式', versions: [] } }) } as never)
-  const state = { ...store.getSnapshot(), skillsError: true }
+  const state = { ...store.getSnapshot(), skillsError: 'refresh' as const }
   const view = render(<SkillsPage t={t} store={store} state={state} />)
   expect(screen.getByRole('alert').textContent).toContain(t('capabilities.error'))
   view.rerender(<SkillsPage t={t} store={store} state={{ ...state, capabilities: { skills: [skill], tools: [] } }} />)
