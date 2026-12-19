@@ -361,7 +361,7 @@ export class WorkRuntime {
     }
   }
 
-  private track(sessionId: string, event: { type: string; seq: number; data?: unknown }): void {
+  private track(sessionId: string, event: { type: string; seq: number; data?: unknown; surfaceOp?: unknown; sourceEventSeqs?: readonly number[] }): void {
     if (event.type === 'turn/end') this.liveAgents.delete(sessionId)
     if (this.store.isDeletedChat(sessionId)) return
     if (event.type === 'turn/end') {
@@ -391,8 +391,13 @@ export class WorkRuntime {
       return
     }
     if (event.type === 'user/message') {
-      const message = event.data as { source?: { kind?: string; rpcId?: string } } | undefined
+      const message = event.data as { id?: string; source?: { kind?: string; rpcId?: string; sourceCommandId?: string } } | undefined
       const source = message?.source
+      if (source?.kind === 'compact-checkpoint' && source.sourceCommandId === undefined &&
+          (event.surfaceOp as { op?: string } | undefined)?.op === 'replace' && event.sourceEventSeqs) {
+        this.translations.checkpoint(sessionId, event.sourceEventSeqs)
+      }
+      if (source?.kind === 'plugin:athena-work' && message?.id) this.translations.snapshot(sessionId, message.id, event.seq)
       if (source?.kind !== 'user' || typeof source.rpcId !== 'string') return
       const content = (event.data as { content?: { type: string; text?: string }[] }).content
       if (Array.isArray(content)) this.store.nameSideChat(sessionId, content.filter(part => part.type === 'text').map(part => part.text).join(' '))
@@ -426,7 +431,7 @@ export class WorkRuntime {
       this.store.recordToolCallMessages(sessionId, event.seq, callIds)
       return
     }
-    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data)
+    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data,event.seq)
     if (event.type === 'tool/call') {
       const binding = this.current.get(sessionId)
       const execution = binding?.execution_id === null || binding?.execution_id === undefined
@@ -587,7 +592,9 @@ export class WorkRuntime {
       : await this.contextRuntime.augmentContext(binding, translated,
         { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
     // Seal comparisons and record the full effective snapshot before avoiding a duplicate append.
-    return !human && !source && payload.step > 0 ? reuseLibraryContext(payload.agent.session, prepared) : prepared
+    if (human || source || payload.step === 0 || payload.signal.aborted) return prepared
+    // A restored quote belongs only to the session, not the work context database.
+    return this.translations.restore(binding, reuseLibraryContext(payload.agent.session, prepared))
   }
 
   private async routeWorkingDirectory(agent: Agent, binding: BindingRow, task: TaskRow | undefined, signal: AbortSignal): Promise<void> {

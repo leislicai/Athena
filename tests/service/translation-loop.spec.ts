@@ -1,5 +1,8 @@
 import UserQuestions from '../../../interaction/user-questions/src/index.ts'
 import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
+import TokenMeter from '../../../llm/token-meter/src/index.ts'
+import { compactSurfaceRegion } from '../../../compaction/compaction-basic/src/region.ts'
+import { ClarificationRecovery } from '../../adapters/dsh/host/translation/recovery.ts'
 import { singleChoice, singleQuestion, draftAnswer, submittedAnswer } from '../../contracts/clarification.ts'
 import { guidance, styleHint } from '../../service/translation/guidance.ts'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -40,6 +43,7 @@ async function setup(responses: ConstructorParameters<typeof MockAdapter>[0]) {
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjections)
+  await ctx.plugin(TokenMeter)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(Tools)
   await ctx.plugin(NativeToolExecutor)
@@ -282,6 +286,79 @@ it('keeps explicit ratings reversible and isolates the preference snapshot',asyn
 
 const ask = (call:string,id:string,question:string,labels?:string[]) => toolCallResponse(call,'ask_user_question',{
   questions:[{id,question,...(labels ? {options:labels.map(label=>({label}))} : {})}],
+})
+
+it('restores complete entries within budget only when their actual sequence was replaced', () => {
+  const recovery = new ClarificationRecovery(1, 'long-' + 'x'.repeat(8192))
+  recovery.answer(3, 'value?', '0')
+  recovery.answer(5, 'oversize?', '\n'.repeat(4200))
+  recovery.answer(7, 'untouched?', 'keep-visible')
+  recovery.checkpoint([1, 5])
+  expect(recovery.prepare('first')).toBeUndefined()
+  recovery.checkpoint([3])
+  const note = recovery.prepare('first')!
+  expect(note.source).toMatchObject({ kind: 'plugin:athena-work', requestId: 'first', sections: [] })
+  const text = note.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+  expect(text).toContain('"用户回答":"0"')
+  expect(text).not.toMatch(/long-|oversize|untouched|keep-visible/)
+  recovery.admitted(note.id, 8)
+  recovery.checkpoint([3])
+  expect(recovery.prepare('first')).toBeUndefined()
+  recovery.checkpoint([8])
+  expect(recovery.prepare('first')?.content).toEqual(note.content)
+})
+
+it.each(['visible','prefix','all','again','native','compare','invalid'] as const)(
+  'preserves original instructions and valid answers across mid-request compaction (%s)', async scenario => {
+  const { ctx, side, adapter, send, root, library, sideId, store } = await setup([
+    ask('one','scope','受众？'), ask('two','date','日期？'), ask('three','length','字数？'),
+    textResponse('成稿'), textResponse('已改'),
+  ])
+  const path = join(root,'excerpt.txt')
+  writeFileSync(path,'资料-κ ' + '示例'.repeat(1000))
+  const { file, version } = await library.importFile(path)
+  const refs = [{ fileId: file.fileId, versionId: version.versionId, purpose: 'conversation-message' }]
+  if (scenario === 'native' || scenario === 'compare') store.translation.lab.set(scenario, true)
+  library.stageSend({ sessionId: sideId, requestId: 'compose', refs, mode: 'queue' })
+  const answers = ['受众-ζ', '日期-η', '字数-θ']
+  let asked = 0
+  ctx.on('user-questions/request', async request => ({
+    answers: [{ id: scenario === 'invalid' && asked === 0 ? 'wrong' : request.questions[0]!.id, selected: [], custom: answers[asked++]! }],
+  }))
+  let compressed = 0
+  ctx.on('agent/pre-step', async ({agent}, next) => {
+    if ((scenario !== 'visible' && asked === 2 && !compressed) || (scenario === 'again' && asked === 3 && compressed === 1)) {
+      const nodes = agent.session.surface.nodes
+      const start = nodes.find(seq => agent.session.eventAt(seq)?.type !== 'system/message')!
+      const results = nodes.filter(seq => agent.session.eventAt(seq)?.type === 'tool/result')
+      const end = (scenario === 'all' || compressed ? results.at(-1) : results[0])!
+      // A real DSH surface transaction with a deliberately incomplete, synthetic summary.
+      await compactSurfaceRegion({
+        meter: ctx.tokenMeter, recover: () => false,
+        summarize: async () => ({ summary: [{ type: 'text', text: '简记-λ' }], provider: 'mock', model: 'mock' }),
+      }, agent.session, start, end, agent, { owner: 'current-turn', stability: 'whole-surface' })
+      compressed++
+    }
+    return next()
+  })
+  await send('compose','只写一句-ξ')
+  expect(asked).toBe(3)
+  expect(compressed).toBe(scenario === 'visible' ? 0 : scenario === 'again' ? 2 : 1)
+  expect(adapter.requests).toHaveLength(4)
+  const visible = adapter.requests.map(r => r.messages.flatMap(m => m.content.flatMap(c => c.type === 'text' ? [c.text] : [])).join('\n'))
+  for (const [step, text] of visible.entries()) {
+    for (const value of ['只写一句-ξ', '资料-κ', ...answers.slice(0, step)]) {
+      const invalid = scenario === 'invalid' && value === answers[0] && step >= 2
+      expect.soft(text.split(value).length - 1, 'step ' + step + ' ' + value).toBe(invalid ? 0 : 1)
+    }
+    for (const value of answers.slice(step)) expect(text).not.toContain(value)
+  }
+  await send('revise', '改用受众-χ')
+  const transcript = side.session.snapshotEvents().filter(e => e.type === 'user/message' && e.data.source.kind === 'user')
+  expect(transcript).toHaveLength(2)
+  expect(side.session.snapshotEvents().filter(e => e.type === 'user/message' && e.data.source.kind === 'plugin:athena-work' &&
+    e.data.content.some(b => b.type === 'text' && b.text.includes('只写一句-ξ')))).toHaveLength(compressed)
+  expect(JSON.stringify(adapter.requests.at(-1)?.messages)).toContain('改用受众-χ')
 })
 
 it('distinguishes an open fact from a malformed choice and never accepts an invented option',()=>{

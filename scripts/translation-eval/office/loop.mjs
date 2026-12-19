@@ -27,7 +27,7 @@ const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
   const src = arm==='current' ? join(dsh,'packages/athena/app-api/src')
-    : join(repo,'.tooling/translation-eval/loop-v7-frozen/src')
+    : join(repo,'.tooling/translation-eval',arm==='before-recovery'?'loop-before-recovery-frozen':'loop-v7-frozen','src')
   const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
     'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
   if(profile) files.push('assistant/store','assistant/runtime','assistant/message','assistant/identity',
@@ -98,8 +98,9 @@ async function previousSelection(session, agent, library, original) {
   return draft.map(d=>d.ref)
 }
 
-export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
+export async function run({item,arm,sim,scopeProbe=false}, host, adapter, replay) {
   assert(!scopeProbe || sim, 'Source replacement is an offline simulation')
+  assert(!replay || (sim==='history' && host.persona), 'History replay needs the full offline profile')
   const {WorkRuntime,WorkStore,GoalStore,openWorkDatabase,LibraryRuntime,LibraryStore} = host
   const ctx = new Context()
   const db = await openWorkDatabase(':memory:')
@@ -111,6 +112,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
       await ctx.plugin(plugin,plugin===SystemPrompt && host.persona ? host.persona : undefined)
     await ctx.plugin(AskUser,{mode:'legacy'})
     await ctx.plugin(AgentLoop,{agents:[]})
+    if(replay) await replay.setup(ctx)
     if(host.persona) ctx.sessions.registerMessageProjection(host.assistantContextProjection)
     const store = new WorkStore(db)
     const session = SessionId(randomUUID())
@@ -155,6 +157,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
     })
     ctx.on('user-questions/request',request=>{
       row.questions.push(request.questions.map(q=>({text:q.question,labels:q.options?.map(o=>o.label)??[]})))
+      if(replay) return replay.answer(request)
       const q = request.questions[0]
       if(!item.reply || row.via || request.questions.length!==1 || !q?.id) {
         stop()
@@ -181,6 +184,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
     timer = setTimeout(()=>{row.timeout=true;stop()},125000)
     await state.run({row,host,item,sim},async()=>{
       const original = await send(item.prompt,refs)
+      if(replay) return replay.revise({agent,context,original,send})
       // Replay the same follow-up even after a premature guess. Blinded review
       // distinguishes a real question from an answer that needed correction.
       if(item.reply && !row.via && row.ends.at(-1)==='completed' && row.steps.at(-1)?.text?.trim()) {

@@ -15,12 +15,20 @@ for group in development holdout; do
   node scripts/translation-eval/office/run.mjs --arms native,v7,current --group "$group" --core
   node scripts/translation-eval/office/run.mjs --arms native,v7,current --group "$group" --continuation
 done
+python3 scripts/translation-eval/loop-v7/freeze.py before-recovery
+node scripts/translation-eval/office/history.mjs
 ```
 
 - `native` 和 `v7` 分别使用固定提交 `f0153c5` 的原生模式和智能协作。首次冻结需要本地能读取该提交。主机文件装配在忽略目录，之后按文件校验。省略 `--arms` 只跑这两组。
 - `current` 使用当前已装配的智能协作。运行前检查源代码同步状态。
 - 每例独立使用临时文件、内存 SQLite、普通旁聊、真实 DSH 循环和 PiAi 传输转换。只开放提问工具，记忆为空。模拟传输在 fetch 处拦截并校验请求，返回虚构流式结果。完整配置加载产品系统说明、内置助手、工作上下文及历史投影。`--core` 略去内置助手和相关投影，只用于定位链路差异。
 - `--continuation` 仅供完整配置离线检查。每个背景的 A、B 各跑三条路径，在实际请求中核对首次输入、补答和所选正文的份数。普通追问不附资料，明确复用则在原件更新成第二版后重新提交第一版选段。当前实现经过真实客户端消息投影和草稿选择，旧组用原始提交记录模拟重新选取。所有请求都排除未选段落与新版标记。同一请求内答题的旧版会出现两份选段，当前版本应只有一份。这个实验验证模型能看到什么，不能衡量成稿好坏。
+
+## 结构化补答遇到压缩
+
+[历史回放](history.mjs)对照 `924a41f` 与当前装配。两边各运行普通会话和一次强制发生的历史压缩。使用真实 DSH 压缩事务和模拟摘要，摘要故意遗漏用户原话和第一题受众。连续答一题填空和一题单选后，再在下一条消息中更改受众。
+
+回放分别检查四次请求里的原话、选段、填空答复、工具实际返回的单选答复、摘要和更正。检查原始记录回放仍只有两条用户消息，两次回答可查。工作上下文快照不额外保存补答。当前装配仅在同一请求需要时补足被替换的原记录，不在新请求重发附件和恢复摘录。未被摘要替换的早期对话依然能出现在历史中。这一实验无法衡量真实摘要遗漏的概率，也不测模型能否遵守更正。
 
 ## 题目和判分
 

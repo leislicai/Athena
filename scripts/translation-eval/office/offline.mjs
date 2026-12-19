@@ -17,7 +17,7 @@ export async function offline(inspect, next) {
     const message = next()
     const call = typeof message !== 'string'
     const delta = call
-      ? { tool_calls:[{index:0, id:'call_0', type:'function',
+      ? { tool_calls:[{index:0, id:'call_'+(receipt.step??0), type:'function',
           function:{name:'ask_user_question', arguments:JSON.stringify(message)}}] }
       : { content:message }
     const lines = [

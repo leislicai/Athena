@@ -5,6 +5,7 @@ import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
 import { workMessage } from '../work/message.ts'
+import { ClarificationRecovery } from './recovery.ts'
 import { canDraft, draftAnswer, singleQuestion, submittedAnswer, questionKey, type SingleChoice } from '../../../../contracts/clarification.ts'
 
 export function humanText(message: UserMessage): string | undefined {
@@ -23,6 +24,7 @@ function keys(question: SingleChoice) {
 
 type Turn = {
   resolved:Set<string>
+  recovery?:ClarificationRecovery
   drafts:number; effects:AbortController; resume?:boolean
   request:string; config:Pick<LabConfig,'guide'|'compare'>; stale?:boolean
   waiting?:{callId:string; choice:SingleChoice|undefined; multiple:boolean; resolved:boolean}
@@ -90,7 +92,7 @@ export class TranslationRuntime {
     return {...step,messages}
   }
 
-  /** Only an instruction is injected. The answer remains in the authenticated tool result. */
+  /** In the ordinary loop the answer remains only in the authenticated tool result. */
   resume(binding:BindingRow,step:PreStepDecision):PreStepDecision {
     const turn=this.active.get(binding.session_id)
     if(step.kind!=='enter' || !turn?.resume || turn.request!==binding.request_id)return step
@@ -101,6 +103,22 @@ export class TranslationRuntime {
     const note=workMessage({form:'snapshot',requestId:turn.request,
       sections:[{name:'澄清后继续',text}]},text)
     return {...step,messages:[...step.messages,note]}
+  }
+
+  /** Consume exact replacement provenance, never a model's account of what was answered. */
+  checkpoint(session: string, replaced: readonly number[]) {
+    this.active.get(session)?.recovery?.checkpoint(replaced)
+  }
+
+  snapshot(session: string, id: string, seq: number) {
+    this.active.get(session)?.recovery?.admitted(id, seq)
+  }
+
+  restore(binding: BindingRow, step: PreStepDecision): PreStepDecision {
+    const turn = this.active.get(binding.session_id)
+    if (step.kind !== 'enter' || !turn?.resolved.size || turn.request !== binding.request_id || turn.stale) return step
+    const note = turn.recovery?.prepare(turn.request)
+    return note ? { ...step, messages: [...step.messages, note] } : step
   }
 
   admitted(binding:BindingRow,text:string) {
@@ -115,6 +133,7 @@ export class TranslationRuntime {
     if(result.status==='duplicate')return
     if(turn){
       turn.stale=result.stale
+      turn.recovery=new ClarificationRecovery(binding.user_seq,text)
       this.active.set(session,turn)
     }else this.active.delete(session)
   }
@@ -151,7 +170,7 @@ export class TranslationRuntime {
     }
   }
 
-  result(binding:BindingRow|undefined,data:unknown) {
+  result(binding:BindingRow|undefined,data:unknown,seq:number) {
     if(!binding)return
     const session=binding.session_id
     const turn=this.active.get(session)
@@ -162,6 +181,7 @@ export class TranslationRuntime {
        !msg || result?.error || msg.isError!==false || msg.toolCallId!==wait.callId)return
     const text=submittedAnswer(wait.choice,msg.content.filter(c=>c.type==='text').map(c=>c.text).join(''))
     if(!text)return
+    turn.recovery?.answer(seq,wait.choice.question,text)
     for(const key of keys(wait.choice))turn.resolved.add(key)
     if(canDraft(wait.choice.id,wait.choice.labels.size)) {
       if(wait.choice.id.startsWith('draft-'))turn.drafts++
