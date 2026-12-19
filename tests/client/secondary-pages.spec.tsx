@@ -217,6 +217,8 @@ it('limits partial results to the installed directory and clears the warning aft
   expect(screen.getByText(t('capabilities.partialMatches'))).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: t('prefs.mine') }))
   expect(screen.queryByText(t('capabilities.partialMatches'))).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: t('prefs.builtin') }))
   fireEvent.click(screen.getByRole('button', { name: t('capabilities.retry') }))
   await waitFor(() => expect(store.getSnapshot().skillsError).toBeNull())
   view.rerender(<SkillsPage t={t} store={store} state={store.getSnapshot()} />)

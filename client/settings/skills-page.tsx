@@ -31,7 +31,8 @@ export function SkillsPage({ t, store, state }: {
     const guide = skill.source === 'personal' ? undefined : skillGuide(t, skill.skillId)
     return { ...skill, guide, originalName: skill.name, name: guide?.[0] ?? skill.name, description: guide?.[1] ?? skill.description }
   })
-  const matches = skills.filter(skill => (origin === 'personal') === (skill.source === 'personal')).filter(skill => `${skill.name} ${skill.description} ${skill.skillId} ${skill.originalName}`.toLowerCase().includes(search.toLowerCase()))
+  const sourceSkills = skills.filter(skill => (origin === 'personal') === (skill.source === 'personal'))
+  const matches = sourceSkills.filter(skill => `${skill.name} ${skill.description} ${skill.skillId} ${skill.originalName}`.toLowerCase().includes(search.toLowerCase()))
   const incomplete = state.skillsError === 'refresh' || (state.skillsError === 'installed' && origin === 'default')
   const current = skills.find(skill => skill.skillId === selected)
 
@@ -108,9 +109,10 @@ export function SkillsPage({ t, store, state }: {
           event.target.value = ''
         }} /></div></header>
     {state.error === 'action' && <p className={ui.error} role="alert">{t('capabilities.actionError')}</p>}
-    {state.skillsError && (
-      <p className={skills.length ? css.partial : ui.error} role={skills.length ? 'status' : 'alert'}>
-        {t(state.skillsError === 'installed' ? 'capabilities.installedPartial' : skills.length ? 'capabilities.skillsPartial' : 'capabilities.error')}
+    {incomplete && (
+      <p className={sourceSkills.length ? css.partial : ui.error} role={sourceSkills.length ? 'status' : 'alert'}>
+        {t(state.skillsError === 'installed' ? 'capabilities.installedPartial' : sourceSkills.length ? 'capabilities.skillsPartial' : 'capabilities.error')}
+        {sourceSkills.length > 0 && ' ' + t('capabilities.loadedCount').replace('{count}', String(sourceSkills.length))}
         <button type="button" onClick={() => { void store.loadSkills() }}>{t('capabilities.retry')}</button>
       </p>
     )}
@@ -119,7 +121,7 @@ export function SkillsPage({ t, store, state }: {
         <nav className={ui.tabs}><button type="button" aria-pressed={origin === 'default'} onClick={() => { setOrigin('default'); setCreating(false); setEditing(false); setTab('instructions'); setNotice(null); if (creating) setDraft(null) }}>{t('prefs.builtin')}</button><button type="button" aria-pressed={origin === 'personal'} onClick={() => { setOrigin('personal'); setCreating(false); setEditing(false); setTab('instructions'); setNotice(null); if (creating) setDraft(null) }}>{t('prefs.mine')}</button></nav>
         <input type="search" aria-label={t('capabilities.searchSkills')} placeholder={t('capabilities.searchSkills')}
         value={search} onChange={event => setSearch(event.target.value)} />
-        {matches.length === 0 && (!incomplete || skills.length > 0 || search !== '') ? <p>{state.skillsLoading ? t('capabilities.loading')
+        {matches.length === 0 && (!incomplete || sourceSkills.length > 0 || search !== '') ? <p>{state.skillsLoading ? t('capabilities.loading')
           : incomplete ? t(search ? 'capabilities.partialMatches' : 'capabilities.partialEmpty')
           : search ? '没有找到匹配的技能。' : origin === 'personal' ? '还没有个人技能，可以新建或从内置技能复制。' : '还没有内置技能。'}</p> : null}
         {matches.map(skill => <CatalogCard key={skill.skillId} t={t} title={skill.name}
