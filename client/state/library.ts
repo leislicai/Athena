@@ -36,6 +36,9 @@ export class LibraryStore {
   private createAccess() {
     const owner = this
     return {
+      get draftSignal() { return owner.draftSignal },
+      get quoteRequestId() { return owner.quoteRequestId },
+      set quoteRequestId(value: number) { owner.quoteRequestId = value },
       get executionRequestId() { return owner.executionRequestId },
       set executionRequestId(value: LibraryStore['executionRequestId']) { owner.executionRequestId = value },
       fail: owner.fail.bind(owner),
@@ -55,7 +58,6 @@ export class LibraryStore {
       get requestId() { return owner.requestId },
       set requestId(value: LibraryStore['requestId']) { owner.requestId = value },
       setDraftResources: owner.setDraftResources.bind(owner),
-      stageCitation: owner.stageCitation.bind(owner),
       get state() { return owner.state },
       set state(value: LibraryStore['state']) { owner.state = value },
       get taskInputRequestId() { return owner.taskInputRequestId },
@@ -67,6 +69,8 @@ export class LibraryStore {
   private readonly listeners = new Set<() => void>()
   private requestId = 0
   private readerRequestId = 0
+  private quoteRequestId = 0
+  private draftLifetime = new AbortController()
   private executionRequestId = 0
   private taskInputRequestId = 0
   private queryTimer: ReturnType<typeof setTimeout> | undefined
@@ -86,6 +90,7 @@ export class LibraryStore {
   /** Stop pending local debounce work and release subscribers. */
   dispose(): void {
     this.requestId += 1
+    this.draftLifetime.abort()
     if (this.queryTimer !== undefined) clearTimeout(this.queryTimer)
     this.queryTimer = undefined
     this.listeners.clear()
@@ -320,18 +325,24 @@ export class LibraryStore {
     return draft.setDraftResources(this.access, draftResources)
   }
 
+  /** A local topic can change without changing the underlying DSH session. */
+  get draftSignal(): AbortSignal { return this.draftLifetime.signal }
+
+  /** Invalidate old draft writers before restoring a different conversation. */
+  switchDraft(files: readonly LibraryDraftResource[]): void {
+    this.draftLifetime.abort()
+    this.draftLifetime = new AbortController()
+    this.setDraftResources(files)
+  }
+
   /** Stage one exact artifact version as the source for an explicitly started new work message. */
-  stageVersionForNewWork(fileId: string, versionId: string): Promise<{ fileName: string; versionNumber: number } | null> {
-    return draft.stageVersionForNewWork(this.access, fileId, versionId)
+  stageVersionForNewWork(fileId: string, versionId: string, current?: () => boolean): Promise<{ fileName: string; versionNumber: number } | null> {
+    return draft.stageVersionForNewWork(this.access, fileId, versionId, current)
   }
 
   /** Keep one cited file version and excerpt in the unsent composer draft. */
-  quoteIntoDraft(fileId: string, versionId: string, excerpt: string, stage?: (item: LibraryDraftResource) => void): Promise<boolean> {
+  quoteIntoDraft(fileId: string, versionId: string, excerpt: string, stage?: draft.StageCitation): Promise<boolean> {
     return draft.quoteIntoDraft(this.access, fileId, versionId, excerpt, stage)
-  }
-
-  private stageCitation(item: LibraryDraftResource, stage?: (item: LibraryDraftResource) => void): void {
-    return draft.stageCitation(this.access, item, stage)
   }
 
   /** Quote one Office/PDF excerpt while pinning it to its immutable extraction blocks. */
@@ -342,7 +353,7 @@ export class LibraryStore {
     excerpt: string,
     blockIds: readonly string[],
     location?: AthenaDocumentLocation,
-    stage?: (item: LibraryDraftResource) => void,
+    stage?: draft.StageCitation,
   ): Promise<boolean> {
     return draft.quoteDocumentIntoDraft(this.access, fileId, versionId, extractionId, excerpt, blockIds, location, stage)
   }

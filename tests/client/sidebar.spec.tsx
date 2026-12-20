@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Sidebar, type SidebarProps } from '../../client/shell/sidebar.tsx'
-import { zh } from '../../client/locales.ts'
+import { en, zh } from '../../client/locales.ts'
+import { pendingTopics } from '../../client/state/questions.ts'
 
 const title = '梧桐知识问答试点准备清单与验收安排'
 function sidebar(overrides: Partial<SidebarProps> = {}) {
@@ -33,6 +34,50 @@ beforeEach(() => {
 })
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('only maps live questions to a known main or side chat, preferring the quick session on return', () => {
+  const rows = [
+    { id: 'side:a', sessionId: 'a' }, { id: 'side:archived', sessionId: 'old' },
+    { id: 'legacy', sessionId: 'filtered' }, { id: 'side:changed', sessionId: 'new' },
+  ]
+  const items = ['unknown','main','a','filtered','a','old'].map(session => ({ session }))
+  expect(pendingTopics(items, 'main', rows, { sessionId: 'a', sideChatId: 'a' }))
+    .toEqual(['side:a', null, 'side:archived'])
+  expect(pendingTopics(items, undefined, rows, { sessionId: 'a', sideChatId: null }))
+    .toEqual(['side:a', 'side:archived'])
+  expect(pendingTopics(items, 'main', rows, { sessionId: 'unknown', sideChatId: 'fresh' }))
+    .toEqual(['side:fresh', null, 'side:a', 'side:archived'])
+  expect(pendingTopics([{session:'unknown'}], 'main', rows, { sessionId: 'unknown', sideChatId: 'changed' })).toEqual([])
+  expect(pendingTopics([], 'main', rows, { sessionId: 'main' })).toEqual([])
+})
+
+it.each([zh,en])('labels exactly the waiting chats and their collapsed groups without changing navigation', labels => {
+  const onConversation = vi.fn(), onTopic = vi.fn()
+  const topics = [
+    {id:'side:a', title, sessionId:'a'}, {id:'side:b', title:'Other', sessionId:'b'},
+    {id:'side:c', title:'Archived conversation', sessionId:'c', archived:true},
+  ]
+  const show = (pendingTopics: readonly (string|null)[]) => sidebar({
+    topics, t:key=>labels[key], onConversation, onTopic, pendingTopics,
+  })
+  const mark = labels['question.pending']
+  const waiting = (name:string) => screen.getByRole('button',{ name:name+' · '+mark })
+  const {rerender} = render(show([null, 'side:a', 'side:c']))
+  fireEvent.click(waiting(labels['topics.all']))
+  expect(onConversation).toHaveBeenCalledOnce()
+  fireEvent.click(waiting(title))
+  expect(onTopic).toHaveBeenCalledExactlyOnceWith('side:a')
+  expect(screen.getByRole('button',{name:'Other'})).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:labels['topics.recent']}))
+  expect(waiting(labels['topics.recent'])).toBeTruthy()
+  fireEvent.click(waiting(labels['topics.archived']))
+  expect(waiting('Archived conversation')).toBeTruthy()
+  expect(waiting(labels['chat.list'])).toBeTruthy()
+  rerender(show([]))
+  expect(screen.queryAllByText(mark)).toHaveLength(0)
+  expect(screen.getByRole('button',{name:labels['chat.list']})).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Archived conversation'})).toBeTruthy()
+})
 
 it('shows a readable label outside the scrolling container for every rail icon, including the standalone Lab entry', () => {
   render(sidebar())

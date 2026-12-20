@@ -8,7 +8,7 @@ import { renderChatComposer } from '../../client/conversation/chat-composer.tsx'
 import { QuestionsContext } from '../../client/conversation/question-panel.tsx'
 import { QuestionQueue } from '../../client/state/questions.ts'
 import type { AthenaResourceLinkValue } from '@athena/contracts'
-import { previousAttachments, useMessageResources } from '../../client/conversation/use-message-resources.ts'
+import { completeSubmission, previousAttachments, useMessageResources } from '../../client/conversation/use-message-resources.ts'
 
 afterEach(cleanup)
 
@@ -19,6 +19,22 @@ const link:AthenaResourceLinkValue={...submitted,linkId:'original',fileName:'rea
 const user={id:'3',role:'user' as const,text:'use this',requestId:'ask'}
 const assistant={id:'4',role:'assistant' as const,text:'what next?'}
 const view={sessionId:'first',messages:[user,assistant]}
+
+it('restores a complete verified submission in its original order or offers no bulk action',()=>{
+  const one={...link,submission:{index:0,count:2}}
+  const two={...link,fileId:'b',linkId:'second',versionId:'bv1',submission:{index:1,count:2}}
+  const read=(...items:AthenaResourceLinkValue[])=>completeSubmission('first',user,items)
+  expect(read(two,one)?.map(x=>x.ref)).toEqual([submitted,{...submitted,fileId:'b',versionId:'bv1'}])
+  expect(previousAttachments(view,{'3':[two,one]})).toEqual(read(one,two))
+  expect(read(two,one,{...link,linkId:'later',submittedRequestId:'wrong'})).toHaveLength(2)
+  expect(read()).toBeUndefined()
+  expect(read(link)).toBeUndefined()
+  expect(read(one)).toBeUndefined()
+  for(const change of [{targetId:'another:3'},{submittedRequestId:'wrong'},{purpose:'task'},{fileId:one.fileId},
+    {submission:{index:0,count:2}},{submission:{index:1,count:1}},{submission:{index:1.5,count:2}}])
+    expect(read(one,{...two,...change})).toBeUndefined()
+  expect(completeSubmission(null,user,[one,two])).toBeUndefined()
+})
 
 it('keeps the original selection and no mutable link fields, without looking past a newer plain message',()=>{
   const draft=previousAttachments(view,{'3':[link]})
@@ -60,25 +76,42 @@ it('never flashes a link from a different session and drops late or failed respo
 
 function composer() {
   const send=vi.fn(async()=>true)
+  const stop=vi.fn(async()=>true)
   const catalog=vi.fn(async()=>({items:[
     {fileId:'file',name:'read.docx',supported:true,currentVersionId:'v2',currentVersionNumber:2},
     {fileId:'other',name:'other.txt',kind:'text',currentVersionId:'x',currentVersionNumber:1},
   ]}))
   const queue=new QuestionQueue()
   type Inputs=Parameters<typeof renderChatComposer>[0]
-  function Pane({links=[link],blocked=false,running=false,sending=false,initial=[],english=false}:{
+  function Pane({links=[link],blocked=false,running=false,sending=false,initial=[],english=false,topicId=null}:{
+    topicId?:string|null
     links?:AthenaResourceLinkValue[];blocked?:boolean;running?:boolean;sending?:boolean;initial?:LibraryDraftResource[];english?:boolean
   }) {
     const [draft,setDraft]=useState('the second choice')
     const [draftFiles,setDraftFiles]=useState<readonly LibraryDraftResource[]>(initial)
     const props={t:(key:keyof typeof zh)=>(english?en:zh)[key],state:{...view,phase:'subscribed',draft,running,sending},
-      conversation:{send,setDraft},topicId:null,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
-      notice:null,memoryState:{},libraryState:{},library:{catalog},messageResources:{'3':links},
+      conversation:{send,stop,setDraft,getSnapshot:()=>({...view,draft})},topicId,focusTick:0,blocked,draftFiles,setDraftFiles,setDraft,
+      notice:null,memoryState:{},libraryState:{},library:{catalog,getSnapshot:()=>({draftResources:draftFiles})},messageResources:{'3':links},
       onAssistantChoice:vi.fn(),assistants:[],assistantChoice:null,openPicker:vi.fn()} as unknown as Inputs
     return <QuestionsContext.Provider value={queue}>{renderChatComposer(props)}</QuestionsContext.Provider>
   }
-  return {Pane,send,queue,catalog}
+  return {Pane,send,stop,queue,catalog}
 }
+
+it('hides unrelated questions in legacy filtered topics and keeps full chats available before turn projection',async()=>{
+  const {Pane,queue,stop}=composer()
+  queue.add({session:view.sessionId,title:'客户是谁',options:[],submit:vi.fn()})
+  const {rerender}=render(<Pane topicId="legacy" blocked/>)
+  expect(screen.queryByRole('form')).toBeNull()
+  expect(screen.getByRole('textbox')).toHaveProperty('value','the second choice')
+  rerender(<Pane topicId="legacy" running/>)
+  expect(screen.getByRole('form',{name:'客户是谁'})).toBeTruthy()
+  rerender(<Pane topicId="side:x"/>)
+  expect(screen.getByRole('form',{name:'客户是谁'})).toBeTruthy()
+  rerender(<Pane/>)
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:zh['question.stop']}))})
+  expect(stop).toHaveBeenCalledExactlyOnceWith(view.sessionId)
+})
 
 it('adds only on demand, permits removal and never lets the current file pointer shadow a citation', async()=>{
   const {Pane,send,catalog}=composer()

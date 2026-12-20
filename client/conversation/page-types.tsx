@@ -26,6 +26,7 @@ export interface ConversationPageProps {
   readonly companion?: {
     records: WorkStore
     files: readonly LibraryDraftResource[]
+    getFiles: () => readonly LibraryDraftResource[]
     onRead: () => void
     setText: (text: string) => void
     setFiles: (files: readonly LibraryDraftResource[]) => void
@@ -46,7 +47,7 @@ export interface ConversationPageProps {
   readonly onContinueArtifactWork: (taskId: string, executionId: string) => void
   readonly assistantChoice: AssistantChoice | null
   readonly assistants: readonly AthenaAssistantSummary[]
-  readonly onAssistantChoice: (choice: AssistantChoice | null) => void
+  readonly onAssistantChoice: (choice: AssistantChoice | null, submitted?: AssistantChoice) => void
 }
 
 export function MemoryProposalActions({ t, row, store }: { t: (key: AthenaKey) => string; row: AthenaMemoryRow; store: MemoryStore }) {

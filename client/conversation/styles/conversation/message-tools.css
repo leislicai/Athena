@@ -5,5 +5,38 @@
 .messageTools svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.4; }
 .messageTools button:hover, .reactions button[aria-pressed=true] { background: var(--athena-chat-hover); color: var(--athena-text); }
 .reactions { position: absolute; top: 100%; right: 0; z-index: 2; display: flex; padding: 4px; border-radius: 28px; background: var(--athena-panel); box-shadow: var(--athena-float); }
+/* At the bottom of the transcript the composer occupies the space below. */
+.assistantMessage:last-of-type .reactions { top: auto; bottom: 100%; }
+@container (max-width: 1040px) {
+  .messageTools:has(> select) .reactions { left: 0; right: auto; }
+}
+@container (max-width: 740px) {
+  .reactions { left: 0; right: auto; }
+}
 .cancelQuote { display: block; margin: 0 auto 6px; background: none; border: 0; color: var(--athena-text-secondary); cursor: pointer; }
 .toolSlot { position: relative; }
+
+/* Keep the rating recovery action within its own reply, even after focus leaves it. */
+.messageTools:has(> [data-rating-notice]) {
+  position: relative;
+  inset: auto;
+  padding: 0;
+  flex-wrap: wrap;
+  opacity: 1;
+}
+.messageTools > [data-rating-notice] {
+  flex-basis: 100%;
+  order: 1;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--athena-warning);
+  overflow-wrap: anywhere;
+}
+.messageTools [data-rating-notice] button {
+  display: inline-block;
+  height: auto;
+  width: auto;
+  border-radius: 4px;
+  padding: 3px;
+  text-decoration: underline;
+}

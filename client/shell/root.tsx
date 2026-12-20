@@ -3,11 +3,14 @@ import { openWorkSections } from '../state/work/open-sections.ts'
 import { WorkAssistantContext } from '../conversation/work-assistant.tsx'
 import { ScheduleContext } from '../schedules/context.tsx'
 import { zh, en } from '../locales/schedules.ts'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useSyncExternalStore } from 'react'
+import { pendingTopics } from '../state/questions.ts'
 import { signalWorkspaceReady } from '../state/panel-mode.ts'
 import { IdentityProvider } from './identity.tsx'
 import { QuickFlyout } from './quick-flyout.tsx'
 import { LabProvider } from '../conversation/consultation.tsx'
+import { FirstTurnComparison } from '../conversation/first-comparison.tsx'
+import { ComparisonDraft } from '../conversation/comparison-draft.tsx'
 import { QuestionsContext } from '../conversation/question-panel.tsx'
 import { ApprovalCard, ApprovalNotice } from './approval-card.tsx'
 import { QuickBar } from './quick-bar.tsx'
@@ -49,6 +52,9 @@ export function AthenaRoot({
     t, conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
     shortcut, alongside
   })
+  const waiting = useSyncExternalStore(questions.subscribe, questions.snapshot, questions.snapshot)
+  const awaitingReply = pendingTopics(waiting, state.mainSessionId, sideTitles, shortcutState)
+  const firstWaiting = awaitingReply[0]
   const sections = workState.today && !workState.todayError ? openWorkSections(workState.today) : null
   const pendingCount = sections?.pending.length ?? 0
   const running = Boolean(sections?.active.length)
@@ -100,6 +106,7 @@ export function AthenaRoot({
     assistantState, startNewWorkFromArtifact, continueArtifactWork
   })
   const { chat, resize, quickPanel } = useWorkspacePanes({
+    onReturnToQuestion: firstWaiting === undefined || state.sending ? undefined : () => visitTopic(firstWaiting),
     view, topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
     goals, library, memory, assistantState, assistants, focusTick, startNewWorkFromArtifact,
     continueArtifactWork, quickVisible, panelState, shortcutState, shortcut, workState,
@@ -135,6 +142,7 @@ export function AthenaRoot({
               if (other.id === id) { setSideBySide(false); other.choose(null) }
               if (change.action === 'delete') {
                 drafts.delete(id)
+                lab.releaseDraft(change.id)
                 positions.delete(id)
                 other.positions.delete(id)
                 if (shortcut.chat.getSnapshot().sideChatId === change.id) shortcut.chat.useSession(null)
@@ -146,6 +154,7 @@ export function AthenaRoot({
           messages={projected.messages}
           searchSessions={conversation.searchSessions}
           mainSessionId={state.mainSessionId}
+          pendingTopics={awaitingReply}
           selectedTopic={topic}
           selectedTaskId={workState.drawerTaskId ?? workState.focus?.selectedTaskId ?? null}
           onTopic={visitTopic}
@@ -199,6 +208,13 @@ export function AthenaRoot({
         </div> : null}
         {pending !== undefined ? <ApprovalCard t={t} pending={pending} /> : state.approvalIssue !== undefined
           ? <ApprovalNotice t={t} issue={state.approvalIssue} stop={() => { void conversation.stop() }} /> : null}
+        {mode === 'workspace' && split && parallel && workState.sideChats && <>
+          <FirstTurnComparison t={t} chats={workState.sideChats}
+            leftId={topic} rightId={rightId} left={state} right={other.state}/>
+          <ComparisonDraft t={t} library={library} chats={workState.sideChats}
+            leftId={topic} rightId={rightId} left={state} right={other.state} prepare={other.prepareComparison}
+            blank={!other.state.sending && !other.state.running && other.state.draft==='' && other.files.length===0}/>
+        </>}
         {mode === 'workspace' ? (
           <div className={css.panes} data-split={split}>
           {renderWorkspaceContent({

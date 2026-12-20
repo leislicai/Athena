@@ -1,4 +1,6 @@
 import { lazyComparisonMetrics } from './conversation/metrics.ts'
+import { activeQuestionOf } from './conversation/active-question.ts'
+import { submittedSourceOf } from './conversation/submitted-source.ts'
 import { turnWorkOf } from './turn-work.ts'
 import { brandString } from '@athena/platform/brand'
 import { SessionSeq } from '@athena/platform/session/types'
@@ -24,6 +26,7 @@ const INITIAL_STATE: ConversationState = {
   sessionId: null,
   messages: [],
   comparisonMetrics: undefined,
+  activeQuestion: undefined, submittedSource: undefined,
   activity: null,
   running: false,
   sending: false,
@@ -181,7 +184,9 @@ export class SharedConversation implements ConversationStore {
     }
     this.binding = binding
     const sessionId = String(binding.sessionId)
-    if (this.state.sessionId !== sessionId) this.patch({ sessionId, ...(side == null ? { mainSessionId: sessionId } : {}), messages: [], activity: null, running: false, activeTurnSeq: undefined, turnWork: new Map(), modelSelection: null })
+    if (this.state.sessionId !== sessionId) this.patch({ sessionId, ...(side == null ? { mainSessionId: sessionId } : {}),
+      messages: [], activeQuestion: undefined, submittedSource: undefined, comparisonMetrics: undefined, activity: null, running: false,
+      activeTurnSeq: undefined, turnWork: new Map(), modelSelection: null })
     this.attach(binding)
   }
 
@@ -199,6 +204,10 @@ export class SharedConversation implements ConversationStore {
     const submitted = performance.now()
     const trimmed = text.trim()
     if (!trimmed || this.disposed || this.state.sending) return false
+    const side = this.state.sideChatId
+    const expectedComparison = this.services.lab?.requiredMode(side)
+    if (expectedComparison === false) return false
+    const expectedQuestions = expectedComparison ? this.services.lab?.getSnapshot().value?.compareQuestions?.effective : undefined
     // An empty companion is local. Only the first real submission needs a host session.
     if (this.state.phase === 'draft') {
       this.patch({ sending: true, phase: 'connecting', error: null })
@@ -251,6 +260,8 @@ export class SharedConversation implements ConversationStore {
           mode: 'queue',
           text: trimmed,
           refs,
+          ...(expectedComparison ? {expectedComparison} : {}),
+          ...(expectedQuestions ? {expectedQuestions} : {}),
           ...(discussionTaskId === undefined ? {} : { discussionTaskId }),
           elapsedMs: Math.ceil(performance.now()-submitted),
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -260,10 +271,12 @@ export class SharedConversation implements ConversationStore {
         abandonSubmission = undefined
         if (assistant !== undefined) await this.services.athena.assistantRequestSelectionClear({ sessionId: binding.sessionId, requestId })
         console.warn('[athena-client] prompt rejected', result.error.code)
+        if (expectedComparison) void this.services.lab?.load()
         this.patch({ error: 'prompt' })
         return false
       }
       abandonSubmission = undefined
+      if (expectedComparison && side) this.services.lab?.releaseDraft(side)
       onAccepted?.(requestId)
       return true
     } catch (error: unknown) {
@@ -354,10 +367,10 @@ export class SharedConversation implements ConversationStore {
     return result.value
   }
 
-  /** Return whether the host accepted cancellation of the running turn. */
-  async stop(): Promise<boolean> {
+  /** A control rendered for a previous session must not stop its replacement. */
+  async stop(expectedSessionId?: string): Promise<boolean> {
     const binding = this.binding
-    if (binding === undefined) return false
+    if (binding === undefined || (expectedSessionId !== undefined && binding.sessionId !== expectedSessionId)) return false
     try {
       const result = await binding.session.cancel()
       if (!result.ok) console.warn('[athena-client] cancel rejected', result.error.code)
@@ -410,7 +423,8 @@ export class SharedConversation implements ConversationStore {
   /** Mirror the event window and running state. */
   private attach(binding: SessionBinding): void {
     const { eventSource, session } = binding
-    let previous: readonly SessionEventLikeEntry[] = []
+    // A newly retained, empty history must replace the last visible window too.
+    let previous: readonly SessionEventLikeEntry[] | undefined
     let revision: number | undefined
     let live = new LiveReply([])
     let frame: number | undefined
@@ -457,7 +471,8 @@ export class SharedConversation implements ConversationStore {
       const entries = window.entries
       live = new LiveReply(entries)
       const durable = entries.filter(entry => entry.type === 'event')
-      const sameEvents = durable.length === previous.length && durable.every((row, index) => row.event === previous[index]?.event)
+      const last = previous
+      const sameEvents = last !== undefined && durable.length === last.length && durable.every((row, index) => row.event === last[index]?.event)
       previous = durable
       const lastTurnEvent = running ? entries.findLast(entry => entry.type === 'event'
         && (entry.event.type === 'turn/start' || entry.event.type === 'turn/end')) : undefined
@@ -465,6 +480,8 @@ export class SharedConversation implements ConversationStore {
         phase: 'subscribed',
         error: this.state.error === 'prompt' ? 'prompt' : null,
         ...(sameEvents ? {} : { messages: messagesOf(durable),
+          activeQuestion: activeQuestionOf(String(binding.sessionId), durable),
+          submittedSource: submittedSourceOf(String(binding.sessionId), durable),
           comparisonMetrics: this.state.sideChatId ? lazyComparisonMetrics(durable) : undefined,
           messageTimes: new Map(durable.filter(row => row.event.type === 'user/message'
             || (row.event.type === 'agent/inbox/spliced' && row.event.data.inserted.some(item => item.source.kind === 'plugin:athena-side-summary' || item.source.kind === 'plugin:athena-schedule-notice'))).map(row => [String(row.event.seq), row.event.time])),

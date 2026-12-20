@@ -93,22 +93,20 @@
 @container (max-width: 740px) {
   .scroll { padding: 12px 16px 14px; scroll-padding-block: 12px; }
   .assistantMessage { max-width: 96%; }
-  .messageTools { left: auto; right: 2px; top: -14px; background: var(--athena-panel); box-shadow: var(--athena-float); border-radius: 18px; padding: 0; }
-  .assistantMessage:not(:hover,:focus-within) .messageTools:not([data-visible=true], :has(> select)) { pointer-events: none; }
 }
-@media (hover: none) { .messageTools { position: static; align-self: flex-end; opacity: 1; pointer-events: auto !important; } }
-/* A question rating and the reply controls need more space than the right gutter in split view. */
-@container (max-width: 1020px) {
+/* Keep the controls below short replies and out of the neighbouring pane. */
+@media (hover: none) {
+  .messageTools { position: relative; inset: auto; padding: 0; flex-wrap: wrap; opacity: 1; }
+}
+@container (max-width: 1040px) {
   .messageTools:has(> select) {
     position: relative;
     inset: auto;
-    box-sizing: border-box;
-    align-self: flex-start;
     flex-wrap: wrap;
-    max-width: 100%;
     padding: 0;
     opacity: 1;
-    background: transparent;
-    box-shadow: none;
   }
+}
+@container (max-width: 740px) {
+  .messageTools { position: relative; inset: auto; padding: 0; flex-wrap: wrap; opacity: 1; }
 }

@@ -1,4 +1,20 @@
 .quickReview { flex: none; min-width: 0; }
+.returnQuestion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--athena-choice);
+  color: var(--athena-choice-ink);
+  border: none;
+  border-radius: var(--athena-radius-md);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.returnQuestion:hover { box-shadow: inset 0 0 0 1px var(--athena-marker); }
 
 .quick .filters { width: 100%; }
 .quick .filters > button {

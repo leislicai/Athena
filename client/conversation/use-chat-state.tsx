@@ -2,7 +2,7 @@ import { useMessageResources } from './use-message-resources.ts'
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { AthenaPlanValue as PlanValue, AthenaTaskDetail as TaskDetail, AthenaResourceLinkValue } from '@athena/contracts'
 import { type LibraryDraftResource, type LibraryStore } from '../state/library.ts'
-import { cardsOf } from '../state/work-cards.ts'
+import { cardsOf, recordsForConversation } from '../state/work-cards.ts'
 import { type ResourcePickerScope, type ResourcePickerSelection } from './resource-picker.tsx'
 import { reactionsForChat, type ConversationPageProps } from './page-types.tsx'
 
@@ -15,7 +15,8 @@ export function useChatState({ state, work, companion, goals, library, conversat
   const workspace = useSyncExternalStore(work.subscribe, work.getSnapshot, work.getSnapshot)
   const records = companion?.records ?? work
   const scoped = useSyncExternalStore(records.subscribe, records.getSnapshot, records.getSnapshot)
-  const workState = companion ? { ...workspace, index: scoped.index, messageArtifacts: scoped.messageArtifacts } : workspace
+  const workState = useMemo(() => ({ ...workspace, ...recordsForConversation(scoped, state.sessionId) }),
+    [workspace, scoped, state.sessionId])
   const goalState = useSyncExternalStore(goals.subscribe, goals.getSnapshot, goals.getSnapshot)
   const libraryState = useSyncExternalStore(library.subscribe, library.getSnapshot, library.getSnapshot)
   const setDraft = companion?.setText ?? ((text: string) => conversation.setDraft(text))
@@ -49,7 +50,6 @@ export function useChatState({ state, work, companion, goals, library, conversat
   const handledDraftQuoteRevision = useRef(libraryState.draftQuoteRevision)
 
   const preview = useMemo(() => library.previewVersion?.bind(library), [library])
-  const [copied, setCopied] = useState<string>()
   const [reactionMenu, setReactionMenu] = useState<string>()
   const [reactions, setReactions] = useState<Record<string, string>>(() => {
     try {
@@ -63,7 +63,7 @@ export function useChatState({ state, work, companion, goals, library, conversat
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions, copied, setCopied,
+    messageResources, plans, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   }

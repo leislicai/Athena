@@ -9,6 +9,7 @@ import type { useLibraryNavigation } from './use-library-navigation.tsx'
 import type { useSplitView } from './use-split-view.tsx'
 
 type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'work' | 'goals' | 'library' | 'memory' | 'assistants' | 'shortcut' | 'panel'>
+  & { onReturnToQuestion: (() => void) | undefined }
   & Pick<ReturnType<typeof useWorkspaceNavigation>, 'view' | 'topic' | 'state' | 'positions' | 'receiptButtons' | 'attach' | 'topicWorkId' | 'projected' | 'assistantState' | 'focusTick' | 'quickVisible' | 'panelState' | 'shortcutState' | 'workState' | 'shortcutRecords' | 'mode' | 'closeQuick' | 'sideIdFor' | 'goalState'>
   & Pick<ReturnType<typeof useQuickDrafts>, 'quickDrafts'>
   & Pick<ReturnType<typeof useWorkspaceActions>, 'continueArtifactWork' | 'openTask'>
@@ -18,6 +19,7 @@ type Inputs = Pick<AthenaRootProps, 't' | 'conversation' | 'work' | 'goals' | 'l
 
 /** use workspace panes. */
 export function useWorkspacePanes({
+  onReturnToQuestion,
   view, topic, state, positions, receiptButtons, attach, topicWorkId, projected, t, conversation, work,
   goals, library, memory, assistantState, assistants, focusTick, startNewWorkFromArtifact,
   continueArtifactWork, quickVisible, panelState, shortcutState, shortcut, workState,
@@ -43,7 +45,9 @@ export function useWorkspacePanes({
       memory={memory}
       assistantChoice={assistantState.requestChoice}
       assistants={assistantState.assistants}
-      onAssistantChoice={choice => assistants.setRequestChoice(choice)}
+      onAssistantChoice={(choice, submitted) => {
+        if (!submitted || assistants.getSnapshot().requestChoice === submitted) assistants.setRequestChoice(choice)
+      }}
       focusTick={focusTick}
       onRetry={() => { void conversation.open() }}
       onStartNewWorkFromArtifact={startNewWorkFromArtifact}
@@ -57,11 +61,14 @@ export function useWorkspacePanes({
     } else openTask(id, select)
   }
   const quickPanel = quickVisible ? <QuickPanel
+    onReturnToQuestion={onReturnToQuestion}
     key={panelState.focusToken}
     t={t}
     state={shortcutState}
     conversation={shortcut.chat}
-    work={{ ...workState, index: shortcutRecords.index }}
+    records={shortcut.records}
+    work={{ ...workState, index: shortcutRecords.index, messageArtifacts: shortcutRecords.messageArtifacts,
+      messageArtifactsSessionId: shortcutRecords.messageArtifactsSessionId }}
     feed={{
       items: workState.activities ?? [], tasks: activityTasks, loading: workState.activityLoading,
       error: workState.activityError === 'latest' && workState.activities === null,

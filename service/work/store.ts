@@ -382,26 +382,25 @@ export class WorkStore {
     this.append('artifact.registered', { taskId: input.taskId, executionId: input.executionId, planId: input.planId, payload: {
       artifactId, fileId: input.fileId, versionId: input.versionId, artifactKind: input.kind, description: input.description,
     } })
-    if (input.toolCallId !== undefined) {
-      const linked = this.db.prepare('SELECT av.artifact_id,av.version_id,av.task_id,t.session_id,m.message_seq FROM athena_artifact_versions av JOIN executions t USING(execution_id) JOIN tool_call_messages m ON m.session_id=t.session_id AND m.tool_call_id=av.tool_call_id WHERE av.artifact_id=? AND av.version_id=?')
-        .get(artifactId, input.versionId) as (ArtifactMessageLinkRow & { message_seq: number } | undefined)
-      if (linked !== undefined) this.linkArtifactMessage(linked, linked.message_seq)
-    }
     return artifactId
   }
 
-  /** Remember visible assistant messages that contain real model tool-call blocks. */
-  recordToolCallMessages(sessionId: string, messageSeq: number, callIds: readonly string[]): void {
-    for (const callId of callIds) {
-      this.db.prepare('INSERT OR REPLACE INTO tool_call_messages(session_id,tool_call_id,message_seq) VALUES(?,?,?)').run(sessionId, callId, messageSeq)
+  /** Attach the committed registration receipt. A late legacy ID must resolve unambiguously. */
+  recordToolCallMessages(sessionId: string, messageSeq: number, calls: readonly (string | {
+    callId: string; executionId: string; artifactId: string; versionId: string
+  })[]): void {
+    for (const call of calls) {
+      const legacy = typeof call === 'string'
+      const params = legacy ? [call] : [call.callId, call.executionId, call.artifactId, call.versionId]
       const rows = this.db.prepare(`SELECT av.artifact_id,av.version_id,av.task_id,t.session_id FROM athena_artifact_versions av
-        JOIN executions t USING(execution_id) WHERE t.session_id=? AND av.tool_call_id=?`).all(sessionId, callId) as
-        { artifact_id: string; version_id: string; task_id: string; session_id: string }[]
-      for (const row of rows) {
-        this.db.prepare('UPDATE athena_artifact_versions SET message_seq=? WHERE artifact_id=? AND version_id=?')
-          .run(messageSeq, row.artifact_id, row.version_id)
-        this.linkArtifactMessage(row, messageSeq)
-      }
+        JOIN executions t USING(execution_id) WHERE t.session_id=? AND av.tool_call_id=?
+        ${legacy ? '' : 'AND av.execution_id=? AND av.artifact_id=? AND av.version_id=?'} LIMIT 2`)
+        .all(sessionId, ...params) as unknown as ArtifactMessageLinkRow[]
+      const row = rows[0]
+      if (!row || rows.length !== 1) continue
+      this.db.prepare('UPDATE athena_artifact_versions SET message_seq=? WHERE artifact_id=? AND version_id=? AND message_seq IS NULL')
+        .run(messageSeq, row.artifact_id, row.version_id)
+      this.linkArtifactMessage(row, messageSeq)
     }
   }
 
@@ -1328,7 +1327,7 @@ export class WorkStore {
 
   // --- projections ---------------------------------------------------------
 
-  summary(row: TaskRow): AthenaTaskSummary {
+  summary(row: TaskRow, forSession?: string): AthenaTaskSummary {
     const approved = this.approvedPlan(row.task_id)
     const proposed = this.proposedPlan(row.task_id)
     const latest = this.latestExecution(row.task_id)
@@ -1360,7 +1359,8 @@ export class WorkStore {
       nextText: this.nextText(row, steps, report, proposed),
       ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
         : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
-      ...(sourceDeleted || row.origin_user_seq === null ? {} : { originUserSeq: row.origin_user_seq }),
+      ...(sourceDeleted || row.origin_user_seq === null || (forSession !== undefined && row.session_id !== forSession)
+        ? {} : { originUserSeq: row.origin_user_seq }),
       lastActivityAt: row.updated_at,
       updatedAt: row.updated_at,
       detailRevision: row.detail_revision,
@@ -1656,8 +1656,8 @@ export class WorkStore {
 
   private sideChats(session: string): NonNullable<AthenaWorkConversationValue['sideChats']> {
     const main = this.mainFor(session)
-    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, exp.config,exp.input_digest, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats LEFT JOIN tr_experiment exp ON exp.session=session_id WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
-      chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;input_digest:string|null
+    const chats = this.db.prepare("SELECT chat_id, session_id, title, updated_at, exp.config,exp.first_request,exp.input_digest, session_id IN (SELECT session_id FROM athena_side_state) AS archived FROM athena_side_chats LEFT JOIN tr_experiment exp ON exp.session=session_id WHERE main_session=? AND title<>'' AND session_id NOT IN (SELECT session_id FROM athena_side_state WHERE state='deleted') ORDER BY updated_at DESC").all(main) as unknown as {
+      chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;first_request:string|null;input_digest:string|null
     }[]
     if (chats.length === 0) return []
     const tasks = this.db.prepare('SELECT tasks.* FROM tasks JOIN athena_side_chats c ON c.session_id=tasks.session_id WHERE c.main_session=? ORDER BY tasks.updated_at DESC').all(main) as unknown as TaskRow[]
@@ -1667,7 +1667,10 @@ export class WorkStore {
       rows.push(this.summary(task))
       bySession.set(task.session_id, rows)
     }
-    return chats.map(chat => ({ id: chat.chat_id, ...(chat.config && chat.input_digest ? {...this.translation.lab.describe(chat.config),labInput:chat.input_digest.slice(0,8)} : {}), ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title, updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
+    return chats.map(chat => ({ id: chat.chat_id,
+      ...(chat.config ? this.translation.lab.describe(chat.config,chat.input_digest ?? undefined,chat.first_request ?? undefined) : {}),
+      ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title,
+      updatedAt: chat.updated_at, tasks: bySession.get(chat.session_id) ?? [] }))
   }
 
   conversation(sessionId: string): AthenaWorkConversationValue {
@@ -1694,7 +1697,7 @@ export class WorkStore {
     }))
     return {
       sessionId, sideChats: this.sideChats(sessionId),
-      tasks: tasks.map(row => this.summary(row)),
+      tasks: tasks.map(row => this.summary(row, sessionId)),
       discussionTaskIds: this.discussionTasks(sessionId),
       actions: actions.map(card => {
         if (card.status !== 'awaiting_plan' && card.status !== 'awaiting_input' && card.status !== 'awaiting_result') return card

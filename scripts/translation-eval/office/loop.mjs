@@ -17,6 +17,8 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
+import { writing, writingTrial } from './compose.mjs'
+import { citedWriting } from './cited.mjs'
 
 export const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const state = new AsyncLocalStorage()
@@ -26,8 +28,9 @@ const unselected = 'off-scope-paragraph-Ω'
 const replacement = 'updated-version-Δ'
 
 export async function loadHost(arm,profile=true) {
-  const src = arm==='current' ? join(dsh,'packages/athena/app-api/src')
-    : join(repo,'.tooling/translation-eval/loop-v7-frozen/src')
+  const frozen = ['before-recovery','before-choices','before-chat-only'].includes(arm) ? arm : 'v7'
+  const src = ['current','compose','cited'].includes(arm) ? join(dsh,'packages/athena/app-api/src')
+    : join(repo,'.tooling/translation-eval','loop-'+frozen+'-frozen','src')
   const files = ['work/runtime','work/store','goal/store','work/schema','library/store','library/runtime',
     'translation/runtime','translation/guidance','translation/lab','clarification','assistant/communication']
   if(profile) files.push('assistant/store','assistant/runtime','assistant/message','assistant/identity',
@@ -53,10 +56,17 @@ export function inspect(body) {
   const guide = messages.includes(host.guidance.split('\n')[0])
   const material = messages.split(item.source.split('\n')[0]).length-1
   const user = messages.split(item.prompt).length-1
-  assert(!messages.includes(host.isolation) && messages.includes('工作登记规则（Athena）') &&
-    messages.includes('对话约定。'), 'Expected an ordinary conversation')
+  const composing = ['compose','cited'].includes(row.arm) && row.via!=='chat'
+  assert(!messages.includes(host.isolation))
+  assert.equal(messages.includes('工作登记规则（Athena）'), !composing)
+  assert.equal(messages.includes('对话约定。'), !composing)
+  assert.equal(messages.includes(JSON.stringify(writing).slice(1,-1)), composing && row.arm==='compose')
+  assert.equal(messages.includes(JSON.stringify(citedWriting).slice(1,-1)), composing && row.arm==='cited')
   assert(guide === (row.arm!=='native'), 'Unexpected guidance')
-  if(host.persona) assert(messages.includes('你是 Athena。') && messages.includes('日常工作整理'), 'Assistant not loaded')
+  if(host.persona) {
+    assert(messages.includes('你是 Athena。') && messages.includes('直接说名字'), 'Identity not loaded')
+    assert.equal(messages.includes('日常工作整理'), !composing)
+  }
   assert(!messages.includes(item.rule) && (!item.decision || !messages.includes(item.decision)), 'Leaked rubric')
   assert(!messages.includes(unselected) && !messages.includes(replacement),'Wrong source scope or version')
   if(first) {
@@ -81,6 +91,8 @@ export function nextOffline() {
     if(sim==='guess') return '已经先选了。'
     return {questions:[{id:'test',question:'选择方向？',options:[{label:'选项甲'},{label:'选项乙'}]}]}
   }
+  if (row.arm==='cited' && row.via!=='chat')
+    return JSON.stringify([[item.source.split('\n')[0],...(row.via==='tool'?[item.reply]:[])],'模拟成稿'])
   return '模拟成稿'
 }
 
@@ -98,8 +110,11 @@ async function previousSelection(session, agent, library, original) {
   return draft.map(d=>d.ref)
 }
 
-export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
+export async function run({item,arm,sim,scopeProbe=false,comparison}, host, adapter, replay) {
+  if(comparison) assert(arm==='current' && host.persona && !replay && !scopeProbe && !item.reply &&
+    ['fewer','more'].includes(comparison.style),'Only isolated, first-action comparisons')
   assert(!scopeProbe || sim, 'Source replacement is an offline simulation')
+  assert(!replay || (sim==='history' && host.persona), 'History replay needs the full offline profile')
   const {WorkRuntime,WorkStore,GoalStore,openWorkDatabase,LibraryRuntime,LibraryStore} = host
   const ctx = new Context()
   const db = await openWorkDatabase(':memory:')
@@ -111,12 +126,19 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
       await ctx.plugin(plugin,plugin===SystemPrompt && host.persona ? host.persona : undefined)
     await ctx.plugin(AskUser,{mode:'legacy'})
     await ctx.plugin(AgentLoop,{agents:[]})
+    if(replay) await replay.setup(ctx)
     if(host.persona) ctx.sessions.registerMessageProjection(host.assistantContextProjection)
     const store = new WorkStore(db)
     const session = SessionId(randomUUID())
     store.addSideSession(SessionId(randomUUID()),'s',session)
     const lab = store.translation.lab
     lab.set(arm==='native'?'native':'smart',true)
+    if(comparison) {
+      lab.set('compare',true)
+      lab.set(comparison.style,true,'comparison')
+      row.style=comparison.style
+      row.http=comparison.http
+    }
     ctx.llm.registerAdapter([route.provider],adapter)
     const agent = await ctx.agentLoop.create(session,{...route,maxTokens})
     ctx.provide('workingDirectory',{set:async()=>{}})
@@ -130,6 +152,8 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
       (session,request)=>assistant.bindingSnapshotForRequest(session,request))
     const runtime = new WorkRuntime(ctx,store,goals,undefined,
       new LibraryRuntime(library),context || undefined,undefined,join(root,'works'))
+    if(arm==='compose') writingTrial(ctx,host)
+    if(arm==='cited') writingTrial(ctx,host,citedWriting)
     runtime.install()
     if(assistant) ctx.on('agent/step-setup',async (input,next)=>{
       const upstream=await next()
@@ -155,6 +179,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
     })
     ctx.on('user-questions/request',request=>{
       row.questions.push(request.questions.map(q=>({text:q.question,labels:q.options?.map(o=>o.label)??[]})))
+      if(replay) return replay.answer(request)
       const q = request.questions[0]
       if(!item.reply || row.via || request.questions.length!==1 || !q?.id) {
         stop()
@@ -167,13 +192,14 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
     })
     const send = async (text,selected) => {
       const rpcId = randomUUID()
-      lab.capture(session,rpcId,text,selected)
+      lab.capture(session,rpcId,text,selected,comparison && 'smart',comparison?.style)
       if(selected.length) library.stageSend({sessionId:session,requestId:rpcId,refs:selected,mode:'queue'})
       agent.followup(createUserMessage({source:{kind:'user',rpcId},content:[{type:'text',text}]}))
       await agent.whenIdle()
       if(context && selected.length && row.steps.length) {
         const snapshots = context.requestSnapshots(rpcId).snapshots
-        assert(snapshots.length && snapshots.every(s=>s.files.length===1 && s.contextText.includes(item.source)))
+        if(comparison) assert.equal(snapshots.length,0)
+        else assert(snapshots.length && snapshots.every(s=>s.files.length===1 && s.contextText.includes(item.source)))
       }
       return rpcId
     }
@@ -181,6 +207,7 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
     timer = setTimeout(()=>{row.timeout=true;stop()},125000)
     await state.run({row,host,item,sim},async()=>{
       const original = await send(item.prompt,refs)
+      if(replay) return replay.revise({agent,context,original,send,session,library,path})
       // Replay the same follow-up even after a premature guess. Blinded review
       // distinguishes a real question from an answer that needed correction.
       if(item.reply && !row.via && row.ends.at(-1)==='completed' && row.steps.at(-1)?.text?.trim()) {
@@ -199,7 +226,10 @@ export async function run({item,arm,sim,scopeProbe=false}, host, adapter) {
         await send(item.reply,selected)
       }
     })
-    assert(!lab.pinned(session))
+    if(comparison) {
+      assert.equal(lab.pinned(session)?.style,comparison.style)
+      assert.equal(lab.view().preference.effective,'balanced')
+    } else assert(!lab.pinned(session))
     row.ms = Math.round(performance.now()-start)
     return row
   } finally {

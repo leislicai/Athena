@@ -8,7 +8,7 @@ import type { PendingApproval } from '../state/approval-queue.ts'
 import type { LibraryStore, LibraryDraftResource } from '../state/library.ts'
 import { statusLabelKey, workPresentation } from '../state/work-status.ts'
 import type { ConversationState, SharedConversation } from '../state/shared-conversation.ts'
-import type { PlanRevisionStep, QuickWorkDetail, WorkState } from '../state/work.ts'
+import type { PlanRevisionStep, QuickWorkDetail, WorkState, WorkStore } from '../state/work.ts'
 import { type QuickActivity } from './chat-activity.tsx'
 import css from './quick.module.css'
 
@@ -34,11 +34,13 @@ export interface QuickPanelProps {
   readonly t: (key: AthenaKey) => string
   readonly state: ConversationState
   readonly conversation: Pick<SharedConversation, 'send' | 'stop' | 'setDraft' | 'open' | 'loadThrough'>
-  readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'> & Partial<Pick<WorkState, 'recent'>>
+  readonly records?: Pick<WorkStore, 'loadMessageArtifacts'>
+  readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'>
+    & Partial<Pick<WorkState, 'recent' | 'messageArtifactsSessionId' | 'messageArtifacts'>>
   readonly pending: PendingApproval | undefined
   readonly assistants: readonly AthenaAssistantSummary[]
   readonly drafts: Readonly<Partial<Record<string, QuickWorkDraft>>>
-  readonly onDraftChange: (taskId: string, patch: Partial<QuickWorkDraft>) => void
+  readonly onDraftChange: (taskId: string, patch: Partial<QuickWorkDraft> | ((current: QuickWorkDraft) => Partial<QuickWorkDraft>)) => void
   readonly library?: LibraryStore
   readonly onAddResources: (taskId: string) => void
   readonly onSupplement: (taskId: string) => Promise<boolean>
@@ -51,6 +53,7 @@ export interface QuickPanelProps {
   readonly onReadDetail: (taskId: string) => Promise<QuickWorkDetail | undefined>
   readonly onEnterWork: (taskId: string) => Promise<boolean | AthenaTaskSummary>
   readonly onNewRequest?: (topic: string, requestId: string) => void
+  readonly onReturnToQuestion?: (() => void) | undefined
   readonly onNewWork: () => Promise<boolean>
   readonly onRefresh: () => void
   readonly onOpenInWorkspace: (taskId: string, select?: boolean) => void

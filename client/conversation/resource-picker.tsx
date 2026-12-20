@@ -259,6 +259,8 @@ function OpenResourcePicker(picker: Picker) {
     setPreparing(true)
     try {
       const prepared = pickedSources.length === 0 ? [] : await picker.onRegisterSources(pickedSources)
+      // The files can finish registering after a different chat has replaced this picker.
+      if (!dialog.current?.isConnected) return
       if (prepared === null) { setSourceError(true); return }
       const selected = new Map<string, ResourcePickerSelection>(prepared.map(({ ref, fileName, versionNumber }) => [ref.fileId,
         { fileId:ref.fileId, versionId:ref.versionId, ...citationFields(ref), fileName, versionNumber }]))

@@ -56,7 +56,13 @@ export async function apply(ctx: Context): Promise<void> {
 
   const sessionRemote = ctx.remote.session
   await ctx.inject(['remote.athena'], (scope) => {
+    const lab = new LabStore({
+      get: () => scope.remote.athena.labGet(),
+      set: request => scope.remote.athena.labSet(request),
+      preferences: request => scope.remote.athena.questionPreferenceSet(request),
+    })
     const createConversation = () => new SharedConversation({
+      lab,
       sessions: scope.sessions,
       athena: {
         summaryReview: request => scope.remote.athena.summaryReview(request),
@@ -75,11 +81,6 @@ export async function apply(ctx: Context): Promise<void> {
       },
     })
     const conversation = createConversation()
-    const lab = new LabStore({
-      get: () => scope.remote.athena.labGet(),
-      set: request => scope.remote.athena.labSet(request),
-      preferences: request => scope.remote.athena.questionPreferenceSet(request),
-    })
     scope.on('connection/reset', () => lab.reconnect())
     const modelConnections = new ModelConnectionsStore(scope, conversation)
     scope.effect(() => {
@@ -277,6 +278,7 @@ export async function apply(ctx: Context): Promise<void> {
         }
         const remove=questions.add({session,title:q.question,options:q.options??[],
           ...(validated?{id:validated.id}:{}),
+          ...(request.wait?.callId?{callId:request.wait.callId}:{}),
           ...(q.detail?{detail:q.detail}:{}),
           submit:value=>{
             if(settled || request.signal?.aborted)return

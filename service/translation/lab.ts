@@ -4,13 +4,23 @@ import { createHash } from 'node:crypto'
 
 const modes = ['smart','native','custom'] as const
 const features = ['guide','audit','agents'] as const
+const styles = ['fewer','balanced','more'] as const
+type ComparisonChoice = QuestionStyle | 'follow'
 type Mode = typeof modes[number]
 type Features = Record<typeof features[number], boolean>
 type Selection = Features & {mode:Mode; compare:boolean}
 const smart: Features = {guide:true, audit:false, agents:false}
 const native: Features = {guide:false, audit:false, agents:false}
-// Open factual questions and guided resumption change the treatment from v6.
-const comparisonVersion='agent-loop-v7'
+// Only a request admitted with a resolved route has a comparable first input.
+// Earlier digests could not distinguish reasoning effort, or even a failed admission.
+const comparisonVersion='agent-loop-v8'
+const pending=comparisonVersion+':pending'
+const digestOf=(data:unknown)=>createHash('sha256').update(JSON.stringify(data)).digest('hex')
+const fullDigest=(value:string)=>/^[a-f0-9]{64}$/.test(value)
+export type ComparisonRoute = {
+  provider:string; model:string; reasoningEffort?:string
+  temperature?:number; maxTokens?:number; stop?:readonly string[]
+}
 export type LabConfig = Selection & {
   style?:QuestionStyle; count?:number; isolation?:2; legacyGroup?:string
 }
@@ -45,9 +55,16 @@ export class TranslationLab {
   readonly preferences:QuestionPreferences
   constructor(db:DatabaseSync) { this.db=db; this.preferences=new QuestionPreferences(db) }
 
+  private style(choice:ComparisonChoice,daily?:QuestionStyle):QuestionStyle {
+    return choice==='follow' ? (daily ?? this.preferences.read().effective) : choice
+  }
+
   view() {
-    const {daily, comparison} = this.selections()
-    return {...daily, compareMode:comparison.mode, preference:this.preferences.read()}
+    const {daily, comparison, choice} = this.selections()
+    const preference=this.preferences.read()
+    const effective:QuestionStyle|'model'=comparison.guide ? this.style(choice,preference.effective) : 'model'
+    return {...daily, compareMode:comparison.mode, preference,
+      ...(daily.compare ? {compareQuestions:{choice,effective}} : {})}
   }
 
   willPin(session:string) {
@@ -74,28 +91,37 @@ export class TranslationLab {
       }
       return {mode, ...flags, compare}
     }
-    return {daily:resolve(current), comparison:resolve(pinnedMode), hasCustom:values.has('custom:guide')}
+    const choice:ComparisonChoice=styles.find(k=>values.get('comparison:ask:'+k)) ?? 'follow'
+    return {daily:resolve(current), comparison:resolve(pinnedMode), choice, hasCustom:values.has('custom:guide')}
   }
 
   read() { return this.selections().daily }
 
   /** The host wraps selection, first-time seeding and resets in one transaction. */
-  set(key:Mode | keyof Features | 'compare' | 'reset', enabled:boolean, scope?:'comparison') {
+  set(key:Mode | keyof Features | 'compare' | 'reset' | ComparisonChoice, enabled:boolean, scope?:'comparison') {
     const comparison = scope === 'comparison'
     const selectMode = modes.some(mode => mode === key)
     if (typeof key !== 'string' || typeof enabled !== 'boolean') throw new Error('无效的实验室设置。')
-    if (scope !== undefined && (!comparison || !selectMode)) throw new Error('无效的对照模式。')
-    const {daily, hasCustom} = this.selections()
+    const selectStyle=key==='follow' || styles.some(style=>style===key)
+    if (scope !== undefined && (!comparison || (!selectMode && !selectStyle))) throw new Error('无效的对照模式。')
+    const {daily, hasCustom, comparison:next} = this.selections()
     if (comparison && !daily.compare) throw new Error('请先开启旁聊对照。')
     const put = this.db.prepare("INSERT INTO athena_capability_state(kind,capability_id,enabled) VALUES('lab-v4',?,?) ON CONFLICT(kind,capability_id) DO UPDATE SET enabled=excluded.enabled")
     const saveCustom = (flags:Features) => {
       for (const name of features) put.run('custom:'+name, Number(flags[name]))
     }
-    if (key === 'compare') {
+    const saveStyle = (choice:string) => {
+      for (const style of styles) put.run('comparison:ask:'+style, Number(style===choice))
+    }
+    if (selectStyle) {
+      if (!comparison || !enabled || !next.guide) throw new Error('请在启用主动澄清的对照中选择提问偏好。')
+      saveStyle(key)
+    } else if (key === 'compare') {
       // Choosing another comparison never switches ongoing everyday conversations.
       if (enabled && !daily.compare) {
         for (const mode of modes) put.run('comparison:'+mode, Number(mode === daily.mode))
       }
+      if (!enabled || !daily.compare) saveStyle('follow')
       put.run('compare', Number(enabled))
     } else if (enabled && selectMode) {
       if (key === 'custom' && !hasCustom) saveCustom(daily)
@@ -110,16 +136,21 @@ export class TranslationLab {
     return this.read()
   }
 
-  private ordinary(selected=this.read()):LabConfig {
-    const style=selected.guide ? this.preferences.read().effective : 'balanced'
+  private ordinary(selected=this.read(),choice:ComparisonChoice='follow'):LabConfig {
+    const style=selected.guide ? this.style(choice) : 'balanced'
     return {...selected, compare:false, style}
   }
 
-  describe(config:string) {
+  describe(config:string, stored?:string, requestId?:string) {
     const snapshot=decode({config})!
     const details=snapshot.isolation===2
       ? {labCount:snapshot.count??0,...(snapshot.guide && snapshot.style ? {labStyle:snapshot.style} : {})} : {labLegacy:true}
-    return {labGroup:snapshot.legacyGroup ?? snapshot.mode,...details}
+    const label={labGroup:snapshot.legacyGroup ?? snapshot.mode,...details}
+    if(stored && fullDigest(stored))return {...label,labInput:stored.slice(0,8)}
+    const prefix=comparisonVersion+':'
+    const digest=stored?.startsWith(prefix)?stored.slice(prefix.length):''
+    if(!fullDigest(digest) || !requestId || !snapshot.compare || snapshot.isolation!==2 || snapshot.legacyGroup)return label
+    return {...label,labInput:digest.slice(0,8),labCheck:{digest,requestId,guide:snapshot.guide}}
   }
 
   pinned(session:string) {
@@ -149,35 +180,51 @@ export class TranslationLab {
       .run(session,request).changes === 1
   }
 
-  capture(session:string,request:string,text:string,refs:readonly {fileId:string;versionId:string;purpose?:string;excerpt?:string;sourceExtractionId?:string;blockIds?:readonly string[];excerptSha256?:string}[]) {
+  capture(session:string,request:string,_text:string,refs:readonly {fileId:string;versionId:string}[],
+    expected?:Mode,expectedQuestions?:QuestionStyle|'model') {
     const existing=decode(this.db.prepare('SELECT config FROM tr_run WHERE session=? AND request=?').get(session,request))
+    // This precondition can only narrow admission. A stale draft must never turn
+    // into a daily request if another window changes the settings first.
+    const prepared=expected!==undefined || expectedQuestions!==undefined
+    if (prepared && (!expected || existing)) throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
     if (existing) return existing
     let actual = this.pinned(session)
+    if (prepared && actual) throw new Error('目标对照已开始。请重新核对后发送。')
     if (!actual) {
-      const {daily, comparison} = this.selections()
+      const {daily, comparison, choice} = this.selections()
       const first = daily.compare && this.emptySide(session)
       actual = first
-        ? {...this.ordinary(comparison), compare:true, agents:false, count:refs.length, isolation:2}
+        ? {...this.ordinary(comparison,choice), compare:true, agents:false, count:refs.length, isolation:2}
         : this.ordinary(daily)
+      if (prepared && (!first || actual.mode!==expected ||
+        (expectedQuestions!==undefined && expectedQuestions!==(actual.guide ? actual.style : 'model'))))
+        throw new Error('对照配置或目标旁聊已变化。请重新核对后发送。')
       if (first) {
-        const digest=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs.map(r=>[r.fileId,r.versionId,r.purpose,r.excerpt,r.sourceExtractionId,r.blockIds,r.excerptSha256])])).digest('hex')
-        this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,digest)
+        this.db.prepare('INSERT INTO tr_experiment VALUES(?,?,?,?)').run(session,JSON.stringify(actual),request,pending)
       }
     }
     this.db.prepare('INSERT INTO tr_run(session,request,config) VALUES(?,?,?)').run(session,request,JSON.stringify(actual))
     return actual
   }
 
-  /** Seal the first input with the material actually supplied and the effective route.
-   * Exclude the treatment, session IDs and receipt IDs, which intentionally differ by arm. */
-  seal(session:string,request:string,text:string,material:string,refs:readonly unknown[],route:readonly unknown[]) {
-    const first=this.db.prepare('SELECT config FROM tr_experiment WHERE session=? AND first_request=?').get(session,request)
+  /** Validate before dispatch. Keep only a transient digest of the material actually
+   * assembled, without session IDs, receipt IDs or the mode under comparison. */
+  prepareInput(session:string,request:string,text:readonly string[],material:string,refs:readonly unknown[],method:readonly unknown[]) {
+    const first=this.db.prepare('SELECT config FROM tr_experiment WHERE session=? AND first_request=? AND input_digest=?').get(session,request,pending)
     const config=decode(first)
     if(config?.isolation!==2)return
     if(refs.length!==config.count || (refs.length>0 && !material.trim()))
       throw new Error('本次对照未完整读取所选材料，请重新选择资料。')
-    const hash=createHash('sha256').update(JSON.stringify([comparisonVersion,text,refs,material,route])).digest('hex')
-    this.db.prepare('UPDATE tr_experiment SET input_digest=? WHERE session=? AND first_request=?').run(hash,session,request)
+    return digestOf([comparisonVersion,text,refs,material,method])
+  }
+
+  /** Only the first logged request header contains resolved adapter defaults. */
+  seal(session:string,request:string,input:string,route:ComparisonRoute,tools:readonly unknown[]) {
+    if(!fullDigest(input) || !route.provider || !route.model)return
+    const hash=digestOf([comparisonVersion,input,route.provider,route.model,route.reasoningEffort,
+      route.temperature,route.maxTokens,route.stop,tools])
+    this.db.prepare('UPDATE tr_experiment SET input_digest=? WHERE session=? AND first_request=? AND input_digest=?')
+      .run(comparisonVersion+':'+hash,session,request,pending)
   }
 
   discard(session:string,request:string) {

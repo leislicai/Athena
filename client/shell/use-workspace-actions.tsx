@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
 
@@ -19,8 +19,7 @@ export function useWorkspaceActions({
 
   // A main-chat visit preserves its transcript. New side chats are hosted separately.
   const visitTopic = useCallback((id: string | null) => {
-    if (state.sending) return
-    chooseTopic(id)
+    if (state.sending || !chooseTopic(id)) return false
     setSideBySide(false)
     setOverview(false)
     setView('conversation')
@@ -28,6 +27,7 @@ export function useWorkspaceActions({
     panel.setMode('workspace')
     work.closeDrawer()
     void work.clearDiscussion()
+    return true
   }, [panel, work, chooseTopic, state.sending])
   const startNewWork = useCallback(() => visitTopic('side:' + crypto.randomUUID()), [visitTopic])
   useEffect(() => {
@@ -42,10 +42,23 @@ export function useWorkspaceActions({
     return () => window.removeEventListener('keydown', listen)
   }, [mode, startNewWork])
 
-  useEffect(() => window.dshDesktop?.panel?.onOrbFiles?.((paths) => {
-    startNewWork()
-    void library.stageDroppedFiles(paths)
-  }), [library, startNewWork])
+  // The orb always targets a fresh conversation. Never fall back to the
+  // previous draft when a prompt is still waiting for its acknowledgement.
+  const pendingDrops = useRef<string[]>([])
+  useEffect(() => {
+    const drain = () => {
+      if (!pendingDrops.current.length || conversation.getSnapshot().sending) return
+      const files = pendingDrops.current
+      pendingDrops.current = []
+      if (startNewWork()) void library.stageDroppedFiles(files)
+      else pendingDrops.current.unshift(...files)
+    }
+    drain()
+    return window.dshDesktop?.panel?.onOrbFiles?.((paths) => {
+      pendingDrops.current.push(...paths)
+      drain()
+    })
+  }, [conversation, library, startNewWork])
 
   // The active modal consumes Escape at the document before it reaches the window.
   useEffect(() => {

@@ -30,6 +30,23 @@ it('keeps side chat history and work indexes separate while surfacing receipts i
   } finally { db.close() }
 })
 
+it('scopes the original prompt sequence to its own chat even if another chat continues the same work', async () => {
+  const db = await openWorkDatabase(':memory:')
+  try {
+    const store = new WorkStore(db)
+    store.addSideSession('root', 'a', 'first')
+    store.addSideSession('root', 'b', 'second')
+    const task = store.createTask({ sessionId:'first', originUserSeq:2, title:'排版', objective:'清单', complex:false })
+    store.upsertBinding({ sessionId:'second', requestId:'second-turn', taskId:task.task_id, origin:'human', userSeq:21 })
+    expect(store.conversation('first').tasks[0]?.originUserSeq).toBe(2)
+    const second = store.conversation('second')
+    expect(second.bindings[0]?.userSeq).toBe(21)
+    expect(second.tasks[0]?.taskId).toBe(task.task_id)
+    expect(second.tasks[0]?.originUserSeq).toBeUndefined()
+    expect(store.summary(task).originUserSeq).toBe(2)
+  } finally { db.close() }
+})
+
 it('finds literal text across Chinese blocks and excludes private context, tools and drafts', () => {
   const events = [
     { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '请补上排版日期。' }] } },

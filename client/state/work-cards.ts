@@ -8,6 +8,21 @@ import type {
   AthenaTaskSummary as TaskSummary,
   AthenaWorkConversationValue as WorkConversationValue,
 } from '@athena/contracts'
+import type { WorkState } from './work.ts'
+
+type Records = Pick<WorkState, 'index'> & Partial<Pick<WorkState, 'messageArtifacts' | 'messageArtifactsSessionId'>>
+const NO_ARTIFACTS: WorkState['messageArtifacts'] = {}
+
+/** The conversation and its file projection can update in separate renders. */
+export function recordsForConversation(records: Records, sessionId: string | null) {
+  const index = records.index?.sessionId === sessionId ? records.index : null
+  const matches = sessionId !== null && records.messageArtifactsSessionId === sessionId
+  return {
+    index,
+    messageArtifactsSessionId: matches ? sessionId : null,
+    messageArtifacts: matches && records.messageArtifacts ? records.messageArtifacts : NO_ARTIFACTS,
+  }
+}
 
 /** One plan card reference from the conversation index. */
 export type PlanCardRef = WorkConversationValue['plans'][number]

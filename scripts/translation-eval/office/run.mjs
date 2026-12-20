@@ -6,6 +6,7 @@ import { connect, repo } from '../loop-v7/connection.mjs'
 import { groups } from './cases.mjs'
 import { loadHost, inspect, run, nextOffline, budget, hash } from './loop.mjs'
 import { offline } from './offline.mjs'
+import { stressCases, citedOutcome } from './cited.mjs'
 
 const {values:flags} = parseArgs({options:{
   run:{type:'boolean'}, pilot:{type:'boolean'}, retry:{type:'boolean'},core:{type:'boolean'},
@@ -13,7 +14,9 @@ const {values:flags} = parseArgs({options:{
   group:{type:'string',default:'development'}, arms:{type:'string',default:'native,v7'},
 }})
 const arms = flags.arms.split(',')
-assert(arms.every(a=>['native','v7','current'].includes(a)) && new Set(arms).size===arms.length)
+assert(arms.every(a=>['native','v7','current','compose','cited'].includes(a)) && new Set(arms).size===arms.length)
+assert(!arms.includes('compose') || (!flags.core && !flags.continuation && arms.join(',')==='current,compose'))
+assert(!arms.includes('cited') || (!flags.core && !flags.continuation && arms.join(',')==='current,cited'))
 assert(Object.hasOwn(groups,flags.group) && (!flags.retry || flags.run))
 assert(!flags.pilot || flags.run,'Pilot is a paid-run limit. Use no flag for the offline suite.')
 assert(!flags.continuation || (!flags.run && !flags.core),'Continuation probes are offline only and require the full profile')
@@ -64,7 +67,12 @@ if(!flags.run) {
         if(requests.has(key)) assert.equal(requests.get(key),input,'Initial wire inputs differ by future reply')
         requests.set(key,input)
       }
-      assert.equal(result.steps.at(-1).text,'模拟成稿')
+      if (arm==='cited' && result.via!=='chat') {
+        const parsed=citedOutcome(result,item)
+        assert.equal(parsed.status,'found')
+        assert.equal(parsed.draft,'模拟成稿')
+        assert.deepEqual(parsed.matches,item.reply?[['source'],['answer']]:[['source']])
+      } else assert.equal(result.steps.at(-1).text,'模拟成稿')
     }
     if(flags.continuation) console.log(JSON.stringify({sessions,initialInputGroups:requests.size,counts},null,2))
     else console.log('Offline transport verified',trials.length,'sessions,',requests.size,'identical first-request pairs')
@@ -74,7 +82,7 @@ if(!flags.run) {
     throw Error('No change from v7 to evaluate')
   const directory = join(repo,'.tooling/translation-eval/office')
   mkdirSync(directory,{recursive:true,mode:0o700})
-  const protocol = hash(['loop.mjs','run.mjs','../loop-v7/connection.mjs']
+  const protocol = hash(['loop.mjs','run.mjs','compose.mjs','cited.mjs','../loop-v7/connection.mjs']
     .map(f=>readFileSync(join(import.meta.dirname,f),'utf8')))
   const signature = hash([protocol,study,arms.map(a=>[a,hosts[a].version])]).slice(0,12)
   const file = join(directory,[flags.group,...arms,signature].join('-'))
@@ -90,7 +98,9 @@ if(!flags.run) {
       assert.equal(row.input,hash(study.find(c=>c.id===row.id)))
     }
     const match = (row,x)=>row.id===x.item.id && row.arm===x.arm
-    const queue = trials.filter(x=>!flags.retry || failed.some(row=>match(row,x)))
+    const stress = flags.pilot && !flags.retry && flags.group==='development' && arms.includes('cited')
+    const queue = trials.filter(x=>!stress || (x.arm==='cited' && stressCases.includes(x.item.id)))
+      .filter(x=>!flags.retry || failed.some(row=>match(row,x)))
       .filter(x=>!done.some(row=>match(row,x))).slice(0,flags.pilot?3:trials.length)
     console.log(output,queue.length,'pending')
     if(queue.length) {

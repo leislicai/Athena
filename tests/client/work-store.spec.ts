@@ -20,6 +20,7 @@ import type {
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { WorkStore, type WorkRemoteFace } from '../../client/state/work.ts'
+import { recordsForConversation } from '../../client/state/work-cards.ts'
 
 function ok<T>(value: T): RemoteResult<T> {
   return { ok: true, value }
@@ -282,6 +283,71 @@ describe('Athena M2B work state', () => {
     expect(store.getSnapshot().messageArtifacts['42']?.[0]?.versionId).toBe('file-a-v2')
   })
 
+  it('scopes card and file projections independently while a pane changes conversations', () => {
+    const index={sessionId:'A',tasks:[],bindings:[],plans:[],results:[]}
+    const records={index,messageArtifactsSessionId:'B',messageArtifacts:{'42':[]}}
+    expect(recordsForConversation(records,'A')).toEqual({index,messageArtifactsSessionId:null,messageArtifacts:{}})
+    expect(recordsForConversation(records,'B')).toEqual({...records,index:null})
+    expect(recordsForConversation(records,null)).toEqual({index:null,messageArtifactsSessionId:null,messageArtifacts:{}})
+  })
+
+  it('batches long transcripts from the newest end and ignores unrequested or misplaced version links', async () => {
+    const requests:AthenaMessageArtifactsBatchGetRequest[]=[]
+    const face=remoteFace() as WorkRemoteFace
+    const sessionId=brandString<SessionId>('long')
+    const artifact:AthenaArtifactValue={
+      artifactId:'a',kind:'deliverable',fileId:'f',versionId:'v1',versionNumber:1,name:'draft.md',
+      mimeType:'text/markdown',sha256:'1',taskId:'t',executionId:'ex',createdAt:'2026-11-12T00:00:00Z',description:'Draft',
+    }
+    face.messageArtifactsBatchGet=async request=>{
+      requests.push(request)
+      if(request.messageSeqs.length>200)throw Error('too many message sequences')
+      return ok({items:[
+        ...request.messageSeqs.map(messageSeq=>({messageSeq,artifacts:[
+          {...artifact,messageSeq},{...artifact,messageSeq:999,versionId:'wrong'},
+        ]})),{messageSeq:999,artifacts:[{...artifact,messageSeq:999}]},
+      ]})
+    }
+    const store=new WorkStore(face)
+    await store.loadMessageArtifacts({sessionId,messageSeqs:[-3,0.2, ...Array.from({length:405},(_,i)=>i+1),405,4]})
+    expect(requests.map(r=>[r.messageSeqs[0],r.messageSeqs.at(-1)])).toEqual([[206,405],[6,205],[1,5]])
+    const {messageArtifacts,messageArtifactsSessionId}=store.getSnapshot()
+    expect(messageArtifactsSessionId).toBe(sessionId)
+    expect(Object.keys(messageArtifacts)).toHaveLength(405)
+    for(const id of [1,150,405])expect(messageArtifacts[id]).toEqual([{...artifact,messageSeq:id}])
+    expect(messageArtifacts[999]).toBeUndefined()
+  })
+
+  it('stops reading old pages and rejects both stale responses and late starts after changing sessions', async () => {
+    const requests:string[]=[]
+    let unblock!:()=>void
+    const waiting=new Promise<void>(resolve=>{unblock=resolve})
+    const face=remoteFace() as WorkRemoteFace
+    face.workConversationGet=async request=>ok({sessionId:String(request.sessionId),tasks:[],bindings:[],plans:[],results:[]})
+    face.messageArtifactsBatchGet=async request=>{
+      requests.push(String(request.sessionId))
+      if(request.sessionId==='old')await waiting
+      return ok({items:request.messageSeqs.map(messageSeq=>({messageSeq,artifacts:[]}))})
+    }
+    const store=new WorkStore(face)
+    const old=brandString<SessionId>('old')
+    const current=brandString<SessionId>('new')
+    store.followSession(old)
+    const previous=store.loadMessageArtifacts({sessionId:old,messageSeqs:Array.from({length:201},(_,i)=>i+1)})
+    store.followSession(current)
+    await store.loadMessageArtifacts({sessionId:current,messageSeqs:[42]})
+    unblock()
+    await previous
+    await store.loadMessageArtifacts({sessionId:old,messageSeqs:[4]})
+    expect(requests).toEqual(['old','new'])
+    expect(store.getSnapshot().messageArtifactsSessionId).toBe(current)
+    expect(store.getSnapshot().messageArtifacts).toEqual({'42':[]})
+    store.followSession(null)
+    await store.loadMessageArtifacts({sessionId:current,messageSeqs:[42]})
+    expect(requests).toEqual(['old','new'])
+    expect(store.getSnapshot().messageArtifacts).toEqual({})
+  })
+
   it('ignores a delayed relation artifact read after switching the selected target', async () => {
     const artifact = (taskId: string): AthenaArtifactValue => ({ artifactId: `artifact-${taskId}`, kind: 'deliverable',
       fileId: `file-${taskId}`, versionId: `version-${taskId}`, name: `${taskId}.docx`, mimeType: 'application/docx',
@@ -414,6 +480,21 @@ describe('Athena M2B work state', () => {
 })
 
 describe('cross-entry updates', () => {
+  for (const previous of ['select', 'clear'] as const) {
+    it('does not report an obsolete ' + previous + ' as ready for a new draft', async () => {
+      const gate = Promise.withResolvers<void>()
+      const store = new WorkStore({ ...remoteFace(), taskSelect: async ({ taskId }) => {
+        if (taskId !== 'next') await gate.promise
+        return ok({ focus: taskId ? { selectedTaskId: taskId } : {} })
+      } })
+      const stale = previous === 'select' ? store.selectDiscussionTask('old') : store.clearDiscussion()
+      expect(await store.selectDiscussionTask('next')).toBe(true)
+      gate.resolve()
+      expect(await stale).toBe(false)
+      expect(store.getSnapshot()).toMatchObject({ focus: { selectedTaskId: 'next' }, error: null, busy: false })
+    })
+  }
+
   const detail = (id: string) => ({ ...task(id), objective: id, requirements: [], plans: [], executions: [], results: [], bindings: [] })
   it('ignores a late detail refresh after switching and after closing a drawer', async () => {
     const late = Promise.withResolvers<void>()

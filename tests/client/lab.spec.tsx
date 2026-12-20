@@ -148,6 +148,22 @@ it('preserves two pending answers and their pinned modes when comparing is turne
   expect(queue.snapshot()).toHaveLength(0)
 })
 
+it('keeps unverified sessions isolated without treating old labels as comparable keys',()=>{
+  const chat={id:'one',sessionId:'s',title:'Φ',updatedAt:'',tasks:[],labCount:0,labGroup:'native'}
+  const view=render(<ComparisonNote t={t} chat={chat} empty={false}/>)
+  expect(view.container.textContent).toContain(t('lab.unverified'))
+  expect(view.container.textContent).toContain(t('lab.isolated'))
+  expect(view.container.textContent).not.toContain('undefined')
+  const labelled={...chat,labInput:'abcdef00'}
+  view.rerender(<ComparisonNote t={t} chat={labelled} empty={false}/>)
+  expect(view.container.textContent).toContain(t('lab.oldLabel')+' abcdef00')
+  const checked={...labelled,labCheck:{requestId:'secret-rpc',digest:'abcdef00'.repeat(8),guide:false}}
+  view.rerender(<ComparisonNote t={t} chat={checked} empty={false}/>)
+  expect(view.container.textContent).toContain('abcdef00')
+  for(const hidden of [checked.labCheck.requestId,checked.labCheck.digest,t('lab.oldLabel')])
+    expect(view.container.textContent).not.toContain(hidden)
+})
+
 it('sends only the explicit rating and its identifiers and lets the user undo it',async()=>{
   const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
   const preferences=vi.fn(async({value}:{value?:string})=>ok(value==='missed'?{
@@ -257,6 +273,35 @@ it('distinguishes everyday protections from optional features and comparison lim
   expect(set).not.toHaveBeenCalled()
 })
 
+it('separates comparison-only preferences, confirms them on the host and hides inactive controls',async()=>{
+  const daily={mode:'auto' as const,effective:'fewer' as const,votes:[]}
+  let value:AthenaLabSettings={...off,mode:'smart',guide:true,compareMode:'smart',compare:true,
+    preference:daily,compareQuestions:{choice:'follow',effective:'fewer'}}
+  const preferences=vi.fn()
+  const set=vi.fn(async({key}:AthenaLabUpdate)=>{
+    if(key==='more')value={...value,compareQuestions:{choice:'more',effective:'more'}}
+    if(key==='custom')value={...value,compareMode:key,compareQuestions:{choice:'more',effective:'model'}}
+    return ok(value)
+  })
+  render(<LabPage store={new LabStore({get:async()=>ok(value),set,preferences})} t={t}/>)
+  await screen.findByRole('group',{name:t('lab.preference')})
+  fireEvent.click(screen.getByRole('button',{name:t('lab.comparison')}))
+  const group=within(screen.getByRole('group',{name:t('lab.comparePreference')}))
+  expect(group.getByRole('button',{name:t('lab.follow'),pressed:true})).toBeTruthy()
+  expect(screen.getByText('当前采用 · 少打断')).toBeTruthy()
+  fireEvent.click(group.getByRole('button',{name:t('lab.more')}))
+  await group.findByRole('button',{name:t('lab.more'),pressed:true})
+  expect(set).toHaveBeenCalledExactlyOnceWith({key:'more',scope:'comparison',enabled:true})
+  expect(screen.getByText('当前采用 · 多确认')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio',{name:t('lab.custom')}))
+  await screen.findByText(t('lab.compareUnguided'))
+  expect(screen.queryByRole('group',{name:t('lab.comparePreference')})).toBeNull()
+  fireEvent.click(screen.getByRole('button',{name:t('lab.modes')}))
+  expect(screen.getByRole('button',{name:t('lab.auto'),pressed:true})).toBeTruthy()
+  expect(screen.getByText('当前采用 · 少打断')).toBeTruthy()
+  expect(preferences).not.toHaveBeenCalled()
+})
+
 it('keeps presets locked, explains every switch and scopes the next comparison separately',async()=>{
   vi.stubGlobal('ResizeObserver', class {
     constructor(readonly notify:ResizeObserverCallback){}
@@ -300,4 +345,61 @@ it('keeps presets locked, explains every switch and scopes the next comparison s
   await waitFor(()=>expect(set).toHaveBeenLastCalledWith({key:'native',enabled:true,scope:'comparison'}))
   fireEvent.click(screen.getByRole('button',{name:t('lab.modes')}))
   expect(screen.getByRole('radio',{name:t('lab.custom')})).toHaveProperty('checked',true)
+})
+
+it.each(['saved','unchanged','offline'])('checks a dropped rating only on its own row, %s',async condition=>{
+  const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[]}}
+  const saved={...base,preference:{...base.preference,votes:[
+    {sessionId:'s',requestId:'r',value:'missed' as const}]}}
+  const get=vi.fn(async():Promise<ReturnType<typeof ok>>=>ok(base))
+  const preferences=vi.fn(async()=>{throw new Error('lost acknowledgement')})
+  const store=new LabStore({get,set:vi.fn(),preferences})
+  render(<LabProvider store={store}>{[['s','r'],['second','r'],['s','other']].map(([session,request])=>
+    <section key={session+':'+request} aria-label={session+'-'+request}>
+      <QuestionFeedback t={t} sessionId={session!} requestId={request!}/>
+    </section>)}</LabProvider>)
+  const row=within(screen.getByRole('region',{name:'s-r'}))
+  const select=await row.findByRole('combobox')
+  if(condition==='offline')get.mockRejectedValueOnce(new Error('offline'))
+  if(condition==='saved')get.mockResolvedValueOnce(ok(saved))
+  fireEvent.change(select,{target:{value:'missed'}})
+  await waitFor(()=>expect(get).toHaveBeenCalledTimes(2))
+  if(condition==='offline'){
+    expect(await row.findByRole('alert')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(row.queryByRole('combobox')).toBeNull()
+    const read=Promise.withResolvers<ReturnType<typeof ok>>()
+    get.mockReturnValueOnce(read.promise)
+    const reload=row.getByRole('button',{name:t('lab.retry')})
+    fireEvent.click(reload)
+    fireEvent.click(reload)
+    expect(get).toHaveBeenCalledTimes(3)
+    read.resolve(ok(saved))
+  }
+  await waitFor(()=>expect(row.getByRole('combobox')).toHaveProperty('value',condition==='unchanged'?'':'missed'))
+  if(condition==='unchanged'){
+    expect(await row.findByRole('alert')).toBeTruthy()
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(store.getSnapshot().error).toBeUndefined()
+  } else expect(screen.queryByRole('alert')).toBeNull()
+  expect(preferences).toHaveBeenCalledTimes(1)
+  expect(screen.getAllByRole('combobox').slice(1).every(c=>(c as HTMLSelectElement).value==='')).toBe(true)
+})
+
+it.each([true,false])('does not count an unacknowledged undo as a new rating, undo committed %s',async removed=>{
+  const vote={sessionId:'s',requestId:'r',value:'missed' as const}
+  const second={...vote,sessionId:'another'}
+  const base={...off,guide:true,preference:{mode:'auto' as const,effective:'balanced' as const,votes:[vote,second]}}
+  const get=vi.fn(async()=>ok(base))
+  const preferences=vi.fn(async()=>{throw new Error('lost acknowledgement')})
+  const store=new LabStore({get,set:vi.fn(),preferences})
+  await store.load()
+  if(removed)get.mockResolvedValueOnce(ok({...base,preference:{...base.preference,votes:[second]}}))
+  const request={action:'rate' as const,...vote,value:'undo' as const}
+  await store.updatePreference(request)
+  expect(preferences).toHaveBeenCalledExactlyOnceWith(request)
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(store.getSnapshot().value?.preference?.votes).toEqual(removed?[second]:[vote,second])
+  expect(!!store.getSnapshot().ratingIssue).toBe(!removed)
+  expect(store.getSnapshot().error).toBeUndefined()
 })

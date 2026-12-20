@@ -7,7 +7,7 @@ import type { useQuickRoute } from './use-quick-route.tsx'
 import type { useQuickDetail } from './use-quick-detail.tsx'
 import type { useQuickActions } from './use-quick-actions.tsx'
 
-type Inputs = Pick<QuickPanelProps, 't' | 'work' | 'onRefresh' | 'state' | 'feed'>
+type Inputs = Pick<QuickPanelProps, 't' | 'work' | 'onRefresh' | 'state' | 'feed' | 'onReturnToQuestion'>
   & Pick<ReturnType<typeof useQuickRoute>, 'filter' | 'heading' | 'rows' | 'entering' | 'supplementing'>
   & Pick<ReturnType<typeof useQuickDetail>, 'showDetail'>
   & Pick<ReturnType<typeof useQuickActions>, 'primaryAction'>
@@ -19,7 +19,7 @@ function WorkSection({ kind, inputs }: { kind: 'pending' | 'active'; inputs: Inp
   const [expanded, setExpanded] = useGroupFlag('expanded:' + kind)
   if (!rows) return null
   const items = rows[kind]
-  if (!items.length && kind === 'active') return null
+  if (!items.length && (kind === 'active' || inputs.onReturnToQuestion)) return null
   const title = t(kind === 'pending' ? 'work.today.pending' : 'quick.inProgress')
   const preview = filter === 'quick.all' && !expanded && items.length > previewSize
   const label = <h2 className={css.listHeading} aria-label={title}>{title}<span className={css.count}>{items.length}</span></h2>
@@ -57,6 +57,9 @@ export function renderQuickList(inputs: Inputs) {
   const outputs = filter === 'quick.outputsFilter'
   return <>
     <h1 className={css.listTitle} ref={heading} tabIndex={-1} data-visible={outputs}>{t(filter)}</h1>
+    {!outputs && inputs.onReturnToQuestion && <button type="button" className={css.returnQuestion}
+      disabled={inputs.entering !== null || inputs.state.sending || inputs.supplementing}
+      onClick={inputs.onReturnToQuestion}>{t('question.return')}<Icon name="next" /></button>}
     {!outputs && (work.todayError ? <p className={css.notice} role="alert">{t('work.error.load')}
       <button type="button" className={css.secondaryButton} onClick={onRefresh}>{t('action.retry')}</button>
     </p> : !rows ? <p className={css.secondary} role="status">{t('work.list.loading')}</p> : <>

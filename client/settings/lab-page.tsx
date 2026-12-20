@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, useSyncExternalStore } from 'react'
-import type { AthenaLabMode, AthenaLabFeatures, AthenaQuestionPreference, AthenaQuestionUpdate } from '@athena/contracts'
+import type { AthenaComparisonChoice, AthenaLabMode, AthenaLabFeatures, AthenaLabSettings, AthenaQuestionPreference, AthenaQuestionUpdate } from '@athena/contracts'
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import type { AthenaKey } from '../locales.ts'
 import { labModeName, type LabStore } from '../state/lab.ts'
@@ -112,7 +112,7 @@ function QuestionPreference({t, preference, saving, update}: Labels & {
 export function LabPage({t, store}: Labels & { store: LabStore }) {
   const id = useId()
   const [section, setSection] = useState<typeof sections[number]>('modes')
-  const { value, saving, error } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const { value, saving, error, reloading } = useSyncExternalStore(store.subscribe, store.getSnapshot)
   useEffect(() => {
     const refresh = () => { void store.load() }
     refresh()
@@ -137,7 +137,9 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
       </nav>
       {error && <div className={css.error} role="alert">
         {t(error === 'read' ? 'lab.readError' : 'lab.writeError')}
-        <button className={ui.subtle} type="button" onClick={() => void store.load()}>{t('lab.retry')}</button>
+        <button className={ui.subtle} type="button" disabled={reloading} onClick={() => void store.load()}>
+          {t(reloading?'lab.loading':'lab.retry')}
+        </button>
       </div>}
       {!value && !error && <p role="status">{t('lab.loading')}</p>}
       {value && <div aria-busy={!!saving}>
@@ -179,6 +181,8 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
             <p className={css.hint}>{t('lab.compareScope')}</p>
             <ModeChoices comparison t={t} title={t('lab.compareMode')} selected={value.compareMode} saving={!!saving}
               choose={mode => void store.change(mode, 'comparison')} />
+            {value.compareQuestions && <CompareQuestions t={t} value={value.compareQuestions} saving={!!saving}
+              choose={choice=>void store.change(choice,'comparison')} />}
           </>}
           <section className={css.baseline} aria-labelledby={id+'-isolation'}>
             <h2 id={id+'-isolation'}>{t('lab.isolation')}</h2>
@@ -195,4 +199,25 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
       </div>}
     </section>
   )
+}
+
+function CompareQuestions({t,value,saving,choose}:Labels & {
+  value: NonNullable<AthenaLabSettings['compareQuestions']>
+  saving: boolean
+  choose: (choice:AthenaComparisonChoice)=>void
+}) {
+  const id=useId()
+  if (value.effective==='model') return <p className={css.note} role="status">{t('lab.compareUnguided')}</p>
+  return <section className={css.preference+' '+css.trial} aria-label={t('lab.comparePreference')}>
+    <div className={css.prefTitle}>
+      <strong>{t('lab.comparePreference')}</strong>
+      <span aria-live="polite" aria-atomic="true">{t('lab.effective')} · {t(`lab.${value.effective}`)}</span>
+    </div>
+    <div className={css.choices} role="group" aria-label={t('lab.comparePreference')} aria-describedby={id}>
+      {(['follow','fewer','balanced','more'] as const).map(choice=>
+        <button key={choice} type="button" disabled={saving} aria-pressed={value.choice===choice}
+          onClick={()=>{if (value.choice!==choice) choose(choice)}}>{t(`lab.${choice}`)}</button>)}
+    </div>
+    <p className={css.detail} id={id}>{t(`lab.preference.${value.effective}`)} {t('lab.comparePreferenceHint')}</p>
+  </section>
 }

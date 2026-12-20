@@ -1,7 +1,7 @@
 import type { AthenaArtifactValue, AthenaArtifactVersionValue, AthenaMessageArtifactsBatchGetRequest } from '@athena/contracts'
 import type { WorkStoreAccess } from '../work.ts'
 
-type Access = Pick<WorkStoreAccess, 'artifactRequestId' | 'disposed' | 'messageArtifactRequestId' | 'messageArtifactsSessionId' | 'patch' | 'relationArtifactRequestId' | 'remote' | 'state'>
+type Access = Pick<WorkStoreAccess, 'artifactRequestId' | 'disposed' | 'messageArtifactRequestId' | 'patch' | 'relationArtifactRequestId' | 'remote' | 'state'>
 
 /** Read the Host artifact page for the open task. */
 export async function loadTaskArtifacts(ctx: Access, taskId = ctx.state.drawerTaskId, cursor?: string): Promise<void> {
@@ -72,20 +72,31 @@ export async function loadArtifactVersions(ctx: Access, artifactId: string): Pro
   return versions
 }
 
-/** Batch-read artifact associations for durable assistant message sequences. */
+/** The Host accepts at most 200 sequences. Commit the window only if it still belongs to this view. */
 export async function loadMessageArtifacts(ctx: Access, request: AthenaMessageArtifactsBatchGetRequest): Promise<void> {
   const requestId = ++ctx.messageArtifactRequestId
-  if (ctx.messageArtifactsSessionId !== request.sessionId) {
-    ctx.messageArtifactsSessionId = request.sessionId
-    ctx.patch({ messageArtifacts: {} })
-  }
-  const result = await ctx.remote.messageArtifactsBatchGet(request)
-  if (requestId !== ctx.messageArtifactRequestId || ctx.disposed) return
-  if (!result.ok) {
-    console.warn('[athena-client] messageArtifactsBatchGet rejected', result.error.code)
-    return
-  }
+  const { sessionId } = request
+  if (ctx.state.messageArtifactsSessionId !== sessionId) ctx.patch({ messageArtifactsSessionId: sessionId, messageArtifacts: {} })
+  const current = () => requestId === ctx.messageArtifactRequestId && !ctx.disposed && ctx.state.messageArtifactsSessionId === sessionId
+  const seqs = [...new Set(request.messageSeqs)].filter(seq => Number.isSafeInteger(seq) && seq >= 0)
   const entries: Record<string, readonly AthenaArtifactValue[]> = {}
-  for (const item of result.value.items) entries[String(item.messageSeq)] = item.artifacts
-  ctx.patch({ messageArtifacts: { ...ctx.state.messageArtifacts, ...entries } })
+  try {
+    for (let end = seqs.length; end > 0; end -= 200) {
+      if (!current()) return
+      const messageSeqs = seqs.slice(Math.max(0, end - 200), end)
+      const result = await ctx.remote.messageArtifactsBatchGet({ sessionId, messageSeqs })
+      if (!current()) return
+      if (!result.ok) {
+        console.warn('[athena-client] messageArtifactsBatchGet rejected', result.error.code)
+        return
+      }
+      const rows = new Map(result.value.items.map(item => [item.messageSeq, item.artifacts]))
+      for (const seq of messageSeqs) {
+        entries[seq] = (rows.get(seq) ?? []).filter(file => file.messageSeq === undefined || file.messageSeq === seq)
+      }
+    }
+    if (current()) ctx.patch({ messageArtifacts: { ...ctx.state.messageArtifacts, ...entries } })
+  } catch {
+    if (current()) console.warn('[athena-client] messageArtifactsBatchGet unavailable')
+  }
 }

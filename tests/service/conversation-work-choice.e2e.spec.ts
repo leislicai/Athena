@@ -14,7 +14,7 @@ import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import UserQuestions from '../../../interaction/user-questions/src/index.ts'
 import * as AskUser from '../../../interaction/tool-ask-user/src/index.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { draftAnswer } from '../../contracts/clarification.ts'
+import { draftAnswer,unknownAnswer } from '../../contracts/clarification.ts'
 import { GoalStore } from '../../service/goal/store.ts'
 import { LibraryStore } from '../../service/library/store.ts'
 import { WorkRuntime } from '../../adapters/dsh/host/work/runtime.ts'
@@ -207,12 +207,12 @@ it('preserves independent work in the same request when the other item remains u
   expect(questions).toHaveLength(1)
 })
 
-it('revokes a queued action when the same request switches to chat drafts', async () => {
+it.each(['draft','unknown'])('revokes a queued action when the same request switches to chat only, %s', async kind => {
   const { ctx, create, send, dispatch, store, sessionId } = await setup()
   const task = create('核对清单', '核对预算')
-  ctx.on('user-questions/request', async () => ({ answers: [{ id: 'purpose', selected: [], custom: draftAnswer.zh }] }))
+  ctx.on('user-questions/request', async () => ({ answers: [{ id: 'purpose', selected: [], custom: kind==='draft'?draftAnswer.zh:unknownAnswer.zh }] }))
   await send('draft', advance('queue', task), toolCallResponse('ask','ask_user_question',{
-    questions:[{id:'purpose',question:'用途？',options:[{label:'甲'},{label:'乙'}]}],
+    questions:[{id:'purpose',question:'用途？',...(kind==='draft'?{options:[{label:'甲'},{label:'乙'}]}:{})}],
   }))
   expect(store.conversationActions(sessionId)).toMatchObject([{taskId:task,status:'failed'}])
   expect(dispatch).not.toHaveBeenCalled()

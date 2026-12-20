@@ -46,8 +46,8 @@ export async function loadProjectExecution(ctx: Access, executionId: string): Pr
 
 /** Set or clear the current discussion without opening the drawer. */
 export async function selectDiscussionTask(ctx: Access, taskId: string | null): Promise<boolean> {
-  return ctx.run(async () => {
-    const selection = ++ctx.selectionId
+  const selection = ++ctx.selectionId
+  const ok = await ctx.run(async () => {
     const selected = await ctx.remote.taskSelect({ taskId })
     if (ctx.disposed || selection !== ctx.selectionId) return true
     if (!selected.ok) return ctx.actionFailed(selected.error.code)
@@ -55,6 +55,8 @@ export async function selectDiscussionTask(ctx: Access, taskId: string | null): 
     ctx.patch({ focus: selected.value.focus })
     return true
   })
+  // Superseded selections should neither show a failure nor allow the caller to start a draft.
+  return ok && !ctx.disposed && selection === ctx.selectionId
 }
 
 /** Close the drawer without changing the discussion pointer. */
@@ -96,14 +98,15 @@ export async function workspaceAction(ctx: Access, taskId: string, action: Athen
  * @returns resolves after the Host accepted.
  */
 export async function clearDiscussion(ctx: Access): Promise<boolean> {
-  return ctx.run(async () => {
-    const selection = ++ctx.selectionId
+  const selection = ++ctx.selectionId
+  const ok = await ctx.run(async () => {
     const result = await ctx.remote.taskSelect({ taskId: null })
     if (ctx.disposed || selection !== ctx.selectionId) return true
     if (!result.ok) return false
     ctx.patch({ focus: result.value.focus })
     return true
   })
+  return ok && !ctx.disposed && selection === ctx.selectionId
 }
 
 /**

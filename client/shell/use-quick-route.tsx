@@ -44,18 +44,18 @@ export function useQuickRoute({ work, state }: Inputs) {
   const closed = leftOpenList || task?.status === 'confirmed' || task?.status === 'cancelled'
   const currentDetail = matching?.task.detailRevision === task?.detailRevision &&
     (!leftOpenList || task?.status === 'confirmed' || task?.status === 'cancelled') ? matching : undefined
-  const selected = work.index?.sessionId === state.sessionId
-  const indexedBindings = work.index?.bindings.filter(binding => binding.taskId === taskId) ?? NO_BINDINGS
-  const bindings = indexedBindings.length > 0 || taskId === undefined || task?.sourceDeleted ? indexedBindings
-    : currentDetail?.task.bindings.map(binding => ({ ...binding, taskId })) ?? NO_BINDINGS
+  // Detail contains work from multiple chats. Message and turn numbers only
+  // identify a row inside the index for the actual subscription.
+  const index = work.index?.sessionId === state.sessionId ? work.index : undefined
+  const selected = index !== undefined
+  const bindings = index?.bindings.filter(binding => binding.taskId === taskId) ?? NO_BINDINGS
+  const origin = task?.sourceDeleted ? undefined : index?.tasks.find(row => row.taskId === taskId)?.originUserSeq
   const newBindings = isNew ? newRequests.map(requestId => ({ requestId, taskId: NEW_DRAFT, origin: 'human' as const })) : NO_BINDINGS
-  const relatedMessages = isConversation ? quickWorkMessages(state.messages, isNew ? newBindings : bindings, task?.originUserSeq, work.index?.results) : []
-  const newTaskId = isNew ? work.index?.bindings.find(binding => newRequests.includes(binding.requestId))?.taskId : undefined
-  const workingHere = state.running && (isNew
-    ? state.activeTurnSeq !== undefined && relatedMessages.some(message => message.turnSeq === state.activeTurnSeq)
-    : state.activeTurnSeq === undefined
-      ? work.focus?.runningTaskId === taskId && taskId !== undefined
-      : bindings.some(binding => binding.turnSeq === state.activeTurnSeq))
+  const relatedMessages = isConversation ? quickWorkMessages(state.messages, isNew ? newBindings : bindings, origin, index?.results) : []
+  const newTaskId = isNew ? index?.bindings.find(binding => newRequests.includes(binding.requestId))?.taskId : undefined
+  const workingHere = state.running && state.activeTurnSeq !== undefined && (
+    (!isNew && bindings.some(binding => binding.turnSeq === state.activeTurnSeq)) ||
+    relatedMessages.some(message => message.role === 'user' && message.turnSeq === state.activeTurnSeq))
   const visibleReplies = finalReplyIds(relatedMessages, workingHere ? state.activeTurnSeq : undefined)
   const requestIds = requestByTurn(relatedMessages)
   const messages = relatedMessages.filter(message => message.role !== 'assistant' || visibleReplies.has(message.id))
@@ -65,7 +65,7 @@ export function useQuickRoute({ work, state }: Inputs) {
   const earliestSeq = bindings.reduce<number | undefined>((earliest, binding) => {
     const seq = binding.userSeq === undefined ? binding.turnSeq : Math.min(binding.turnSeq ?? binding.userSeq, binding.userSeq)
     return seq === undefined ? earliest : Math.min(earliest ?? seq, seq)
-  }, task?.originUserSeq)
+  }, origin)
   return {
     taskId, setLoadError, setDetail, detailRevision, leftOpenList, retry, route, task, currentDetail, setPlanError,
     setPlan, earliestSeq, isNew, newTaskId, newSubmitting, setRoute, scroll, listPosition,

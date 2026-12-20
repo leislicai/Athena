@@ -1,5 +1,6 @@
 import { usePendingQuestion } from './question-panel.tsx'
-import { ComparisonNote } from './consultation.tsx'
+import { useEffect } from 'react'
+import { ComparisonNote, useLab } from './consultation.tsx'
 import { SummaryPreview } from './summary-preview.tsx'
 import { PlanEditor } from './plan-editor.tsx'
 import { ConversationProgress } from './work-receipt.tsx'
@@ -30,7 +31,7 @@ export function ConversationPage({
     libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions, copied, setCopied,
+    messageResources, plans, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   } = useChatState({ state, work, companion, goals, library, conversation, memory })
@@ -55,6 +56,14 @@ export function ConversationPage({
   })
   const question = usePendingQuestion(state.sessionId)
   const comparison=workState.sideChats?.find(chat=>chat.sessionId===state.sessionId)
+  const lab = useLab()
+  const side = state.sideChatId
+  const required = lab?.store.requiredMode(side)
+  useEffect(()=>{
+    if (side && topicId==='side:'+side && required!==undefined && !state.sending &&
+      (state.phase==='draft' || state.phase==='subscribed') && state.draft==='' && !draftFiles.length)
+      lab?.store.releaseDraft(side)
+  },[side,topicId,required,state.phase,state.sending,state.draft,draftFiles.length,lab?.store])
   return (
     <section data-chat-page="" className={css.page} data-empty={!hasTranscript && !failed}>
       <div className={css.scroll} ref={scroll} onScroll={event => {
@@ -72,7 +81,7 @@ export function ConversationPage({
             <h1>{t('conversation.welcomeTitle')}</h1>
             <p className={css.welcomeHint}>{t(topicId === null ? 'conversation.welcomeHint' : 'topics.sideHint')}</p>
           </div>
-          {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty />}
+          {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty prepared={required!==undefined} />}
         </>) : (
           <div className={css.messages}>
             {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
@@ -82,10 +91,10 @@ export function ConversationPage({
             {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
             {renderTurnRow({
               metricsFor: comparisonRows(state, finalReplies, comparison),
-              state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+              state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
               resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
               onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
-              copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+              library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
               actions, finalTurns, shownOutputs, setEditing
             })}
             {!comparison?.labGroup && state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
@@ -102,12 +111,14 @@ export function ConversationPage({
         )}
       </div>
       {renderChatComposer({
-        above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state, notice,
+        above, stick, setAbove, scroll, t, failed, hasTranscript, failureText, onRetry, state,
+        comparisonBlocked:required===false,
+        notice: required && state.error==='prompt' ? t('pair.recheck') : notice,
         assistantTaskId: topicId === null && !companion
           ? workState.focus?.selectedTaskId ?? (workState.index?.discussionTaskIds?.length === 1 ? workState.index.discussionTaskIds[0] ?? null : null)
           : topicWorkId ?? null,
         library, memoryState, libraryState, messageResources, quote, setDraft, companion, conversation, topicWorkId, topicId,
-        onRequest, focusTick, blocked, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
+        onRequest, focusTick, blocked:blocked || required===false, draftFiles, openPicker, setDraftFiles, assistantChoice, assistants,
         onAssistantChoice
       })}
       {renderChatPicker({

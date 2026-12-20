@@ -11,6 +11,9 @@ import athena
 revisions = {
     'v6': '9c4a71cf87126f3f478316c82a851f7d03f100f3',
     'v7': 'f0153c50dabf3448a6361d2aa74ee3c16ae51a4b',
+    'before-recovery': '924a41fb294a1660ca20904d149ba43b6cc7ab04',
+    'before-choices': 'dc7f475c429cd88ea6d766bf2bca739aef338caa',
+    'before-chat-only': '0f0d23a781215f3e00b4669cc679b141a14d81a9',
 }
 version = sys.argv[1] if len(sys.argv) > 1 else 'v6'
 revision = revisions[version]

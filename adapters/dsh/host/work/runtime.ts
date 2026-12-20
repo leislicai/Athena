@@ -13,7 +13,7 @@ import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type EpochHeader, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -138,9 +138,17 @@ export class WorkRuntime {
       }),
       this.ctx.on('agent/step-setup', async (payload,next)=>{
         const session=payload.agent.session.id
+        let chatOnly=false
         if(payload.agent.session.header.origin!=='subagent' && !this.isScheduledTurn(session) && !this.isGoalTurn(session)){
           this.liveAgents.set(session,payload.agent)
-          const user=this.latestHuman([...payload.messages])
+          const claimed=[...payload.messages]
+          const user=this.latestHuman(claimed)
+          // Resolve the same live request before DSH assembles the prompt and
+          // dispatch set. A newly steered request must get its own capabilities.
+          const binding=this.bindingForTurn(session,payload.turn)
+          const incoming=this.latestWorkSource(claimed,user)?.requestId ?? user?.source.rpcId
+          if(binding && (incoming===undefined || incoming===binding.request_id))
+            chatOnly=this.translations.effectSignal(binding)?.aborted===true
           // Native clients can also enqueue a message without the resource-send RPC.
           const lab=this.store.translation.lab
           if(user){
@@ -151,6 +159,7 @@ export class WorkRuntime {
           this.translations.stage(session,user?.source.rpcId)
         }
         const setup=await next()
+        if(chatOnly)return {...setup,allowedToolNames:[]}
         const pinned=this.store.translation.lab.pinned(session)
         if(!pinned) {
           if (!this.agentRequest(payload.agent)) return setup
@@ -191,6 +200,18 @@ export class WorkRuntime {
     if (header.origin==='subagent' || this.liveAgents.get(id)!==agent || this.isGoalTurn(id) ||
       this.isScheduledTurn(id) || this.store.chatUnavailable(id)) return
     return this.translations.agentRequest(id)
+  }
+
+  /** A provider's call ID is only meaningful inside the assistant message that issued it. */
+  registrationMessage(agent: Agent, binding: BindingRow, callId: string): number | undefined {
+    const { session } = agent
+    const last = this.lastAssistant.get(session.id)
+    if (!last || binding.session_id !== session.id || last.turnSeq !== binding.turn_seq || !callId) return
+    const event = session.eventAt(SessionSeq(last.seq))
+    if (event?.type !== 'assistant/message' || event.data.message.id !== last.messageId) return
+    const calls = event.data.message.content.filter(block => block.type === 'tool-call' && block.id === callId)
+    const call = calls[0]
+    if (calls.length === 1 && call?.type === 'tool-call' && call.name === 'athena_artifact_register') return last.seq
   }
 
   guardIntent(sessionId: string, name: string, args: unknown): string | undefined {
@@ -378,7 +399,7 @@ export class WorkRuntime {
     }
   }
 
-  private track(sessionId: string, event: { type: string; seq: number; data?: unknown }): void {
+  private track(sessionId: string, event: { type: string; seq: number; data?: unknown; surfaceOp?: unknown; sourceEventSeqs?: readonly number[] }): void {
     if (event.type === 'turn/end') this.liveAgents.delete(sessionId)
     if (this.store.isDeletedChat(sessionId)) return
     if (event.type === 'turn/end') {
@@ -393,6 +414,11 @@ export class WorkRuntime {
     // Goal generation owns the whole turn, including tool and assistant events.
     // Do not let a stale work binding absorb its progress or lifecycle signals.
     if (this.isGoalTurn(sessionId)) return
+    if (event.type === 'request/header') {
+      const data = event.data as { reason: string; header: EpochHeader }
+      if (data.reason === 'initial') this.translations.header(sessionId, data.header)
+      return
+    }
     if (event.type === 'compaction/end') {
       // Compaction rewrites the visible transcript; the next accepted step must
       // receive the current plan and requirements even inside the same turn.
@@ -408,8 +434,13 @@ export class WorkRuntime {
       return
     }
     if (event.type === 'user/message') {
-      const message = event.data as { source?: { kind?: string; rpcId?: string } } | undefined
+      const message = event.data as { id?: string; source?: { kind?: string; rpcId?: string; sourceCommandId?: string } } | undefined
       const source = message?.source
+      if (source?.kind === 'compact-checkpoint' && source.sourceCommandId === undefined &&
+          (event.surfaceOp as { op?: string } | undefined)?.op === 'replace' && event.sourceEventSeqs) {
+        this.translations.checkpoint(sessionId, event.sourceEventSeqs)
+      }
+      if (source?.kind === 'plugin:athena-work' && message?.id) this.translations.snapshot(sessionId, message.id, event.seq)
       if (source?.kind !== 'user' || typeof source.rpcId !== 'string') return
       const content = (event.data as { content?: { type: string; text?: string }[] }).content
       if (Array.isArray(content)) this.store.nameSideChat(sessionId, content.filter(part => part.type === 'text').map(part => part.text).join(' '))
@@ -435,15 +466,10 @@ export class WorkRuntime {
       if (message?.id === undefined) return
       this.lastAssistant.set(sessionId, { seq: event.seq, messageId: message.id,
         turnSeq: turn === undefined ? 0 : this.turnSeq.get(sessionId)?.get(turn) ?? 0 })
-      const callIds = (message.content ?? []).flatMap((block) => {
-        if (typeof block !== 'object' || block === null || !('type' in block) || block.type !== 'tool-call' || !('id' in block) || typeof block.id !== 'string') return []
-        return [block.id]
-      })
       this.translations.assistant(this.current.get(sessionId), message.content ?? [])
-      this.store.recordToolCallMessages(sessionId, event.seq, callIds)
       return
     }
-    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data)
+    if (event.type==='tool/result') this.translations.result(this.current.get(sessionId),event.data,event.seq)
     if (event.type === 'tool/call') {
       const binding = this.current.get(sessionId)
       const execution = binding?.execution_id === null || binding?.execution_id === undefined
@@ -598,13 +624,15 @@ export class WorkRuntime {
     const libraryDecision = this.libraryRuntime === undefined ? workDecision
       : await this.libraryRuntime.augmentContext(binding, workDecision)
     const translated = human && !payload.signal.aborted
-      ? this.translations.prepare(binding,libraryDecision,payload.modelSelection)
+      ? this.translations.prepare(binding,libraryDecision)
       : this.translations.resume(binding,libraryDecision)
     const prepared = isolated || this.contextRuntime === undefined ? translated
       : await this.contextRuntime.augmentContext(binding, translated,
         { modelSelection: payload.modelSelection, signal: payload.signal, turn: payload.turn, step: payload.step })
-    // Seal comparisons and record the full effective snapshot before avoiding a duplicate append.
-    return !human && !source && payload.step > 0 ? reuseLibraryContext(payload.agent.session, prepared) : prepared
+    // Prepare comparison inputs and record the full effective snapshot before avoiding a duplicate append.
+    if (human || source || payload.step === 0 || payload.signal.aborted) return prepared
+    // A restored quote belongs only to the session, not the work context database.
+    return this.translations.restore(binding, reuseLibraryContext(payload.agent.session, prepared))
   }
 
   private async routeWorkingDirectory(agent: Agent, binding: BindingRow, task: TaskRow | undefined, signal: AbortSignal): Promise<void> {

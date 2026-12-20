@@ -1,5 +1,8 @@
 import type { ComparisonMetrics } from './metrics.ts'
 import type { AgentBatch } from '../../../contracts/delegation.ts'
+import type { activeQuestionOf } from './active-question.ts'
+import type { submittedSourceOf } from './submitted-source.ts'
+import type { QuestionDecision } from '../../../contracts/clarification.ts'
 import { type TurnWork } from '../turn-work.ts'
 import type { ISessions } from '@athena/platform/api-session-controller/client'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
@@ -46,6 +49,8 @@ export interface SessionRemoteFace {
 
 /** Services the conversation reads. */
 export interface SharedConversationServices {
+  /** Keep a prepared first comparison isolated across both workspace panes. */
+  readonly lab?: Pick<import('../lab.ts').LabStore, 'requiredMode' | 'releaseDraft' | 'load' | 'getSnapshot'>
   /** Official Client session service. */
   readonly sessions: ISessions
   /** Generated Athena Remote face. */
@@ -64,7 +69,7 @@ export interface ConversationMessage {
   readonly text: string
   readonly toolCallId?: string
   readonly delegation?: AgentBatch | 'pending' | 'cancelled' | 'unconfirmed'
-  readonly decision?: {question:string;answer:string}
+  readonly decision?: QuestionDecision
   readonly labPlan?: {action:'direct'|'assume'|'ask';detail?:string}
   readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
   readonly labReview?: {outcome:string;detail?:string}
@@ -106,6 +111,8 @@ export interface ConversationState {
   readonly sideChatId?: string | null
   readonly messages: readonly ConversationMessage[]
   readonly comparisonMetrics?: ((seq: number) => ComparisonMetrics | undefined) | undefined
+  readonly activeQuestion?: ReturnType<typeof activeQuestionOf>
+  readonly submittedSource?: ReturnType<typeof submittedSourceOf> | undefined
   readonly messageTimes?: ReadonlyMap<string, number>
   readonly activity: ConversationActivity | null
   readonly approvalIssue?: { readonly tool: string; readonly reason: string; readonly unavailable: boolean } | undefined

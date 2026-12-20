@@ -3,7 +3,7 @@ import type { AthenaLibraryFileValue, AthenaWorkingDirectoryRelocateValue } from
 import type { LibraryStoreAccess } from '../library.ts'
 import { isLibraryVersionSelectable, type LibraryDraftResource, type LibraryFolderSource } from './contracts.ts'
 
-type Access = Pick<LibraryStoreAccess, 'fail' | 'invalidateStaleVersionCaches' | 'loadLocation' | 'loadRoots' | 'patch' | 'queryTimer' | 'reloadCurrent' | 'remote' | 'setDraftResources' | 'state'>
+type Access = Pick<LibraryStoreAccess, 'draftSignal' | 'fail' | 'invalidateStaleVersionCaches' | 'loadLocation' | 'loadRoots' | 'patch' | 'queryTimer' | 'reloadCurrent' | 'remote' | 'setDraftResources' | 'state'>
 
 /** Attach one directory returned by the existing native directory picker. */
 export async function attachRoot(ctx: Access, sourcePath: string, reconnectId?:string): Promise<boolean> {
@@ -32,24 +32,30 @@ export async function importFile(ctx: Access, sourcePath: string, destination?:s
 
 /** Import explicitly dropped files and attach their current versions to the conversation draft. */
 export async function stageDroppedFiles(ctx: Access, paths: readonly string[]): Promise<void> {
+  const scope = ctx.draftSignal
+  const before = new Map(ctx.state.draftResources.map(item => [item.ref.fileId, item]))
   const staged: LibraryDraftResource[] = []
   for (const sourcePath of paths) {
     try {
       const result = await ctx.remote.libraryFilePickImport({ sourcePath, origin: 'chat' })
-      if (!result.ok) { ctx.fail('action', result.error.code); continue }
+      if (!result.ok) { if (!scope.aborted) ctx.fail('action', result.error.code); continue }
       const { file, version } = result.value
-      if (!isLibraryVersionSelectable(file, version)) { ctx.fail('action', 'unsupported-file'); continue }
+      if (!isLibraryVersionSelectable(file, version)) { if (!scope.aborted) ctx.fail('action', 'unsupported-file'); continue }
       staged.push({ fileName: file.name, versionNumber: version.versionNumber,
         ref: { fileId: file.fileId, versionId: version.versionId, purpose: 'conversation-message' } })
     } catch (error: unknown) {
-      ctx.fail('action', error)
+      if (!scope.aborted) ctx.fail('action', error)
     }
   }
   if (staged.length === 0) return
-  const draft = new Map(ctx.state.draftResources.map(item => [item.ref.fileId, item]))
-  for (const item of staged) draft.set(item.ref.fileId, item)
+  // Imports already in the library remain available even when the draft is gone.
   ctx.patch({ catalogRevision: ctx.state.catalogRevision + 1 })
-  ctx.setDraftResources([...draft.values()])
+  if (scope.aborted) return
+  const current = new Map(ctx.state.draftResources.map(item => [item.ref.fileId, item]))
+  const keep = staged.filter(item => current.get(item.ref.fileId) === before.get(item.ref.fileId))
+  if (!keep.length) return
+  for (const item of keep) current.set(item.ref.fileId, item)
+  ctx.setDraftResources([...current.values()])
 }
 
 /** Register one file selected from the currently attached external root. */

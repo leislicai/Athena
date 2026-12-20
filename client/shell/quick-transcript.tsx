@@ -1,4 +1,6 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import { RetryDraft } from '../conversation/retry-draft.tsx'
+import { QuestionRecap } from '../conversation/question-panel.tsx'
 import { Fragment } from 'react'
 import { WorkActionCard } from '../conversation/work-action-card.tsx'
 import { ConversationProgress, WorkReceipt } from '../conversation/work-receipt.tsx'
@@ -13,9 +15,11 @@ type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadRec
   & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere' | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies'>
   & Pick<ReturnType<typeof useQuickDetail>, 'tail'>
   & Pick<ReturnType<typeof useQuickActions>, 'draftId' | 'draft'>
+  & { answering: boolean; closed: boolean; library: QuickPanelProps['library'] }
 
 /** quick transcript. */
 export function renderQuickTranscript({
+  answering, closed, library,
   task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
   onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
   newSubmitting, visibleReplies
@@ -27,17 +31,19 @@ export function renderQuickTranscript({
         <p className={css.secondary}>{task.nextText}</p>
       </section>}
       {messages.length === 0 && !workingHere ? <p className={css.empty}>{t(isNew ? 'quick.newWorkPrompt' : 'quick.noMessages')}</p> : null}
-      {messages.map(message => message.role === 'reply-failed'
+      {messages.map(message => message.role === 'tool'
+        ? message.decision && <QuestionRecap key={message.id} decision={message.decision} t={t} compact/>
+        : message.role === 'reply-failed'
         ? <article key={message.id} className={css.reply}>
           {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
           <p className={css.notice}><ReplyFailure t={t} latest={message === messages.at(-1)} stopped={message.stopped} /></p>
-          {draftId === undefined || message !== messages.at(-1) ? null : (
-            <button type="button" className={css.secondaryButton} disabled={draft.text !== '' || busyElsewhere || state.sending}
-              onClick={() => {
-                const prompt = messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
-                if (prompt !== undefined) onDraftChange(draftId, { text: prompt.text })
-              }}>{t('messages.editRetry')}</button>
-          )}
+          {!closed && draftId !== undefined && message === messages.at(-1) &&
+            <RetryDraft key={draftId} t={t} library={library} sessionId={state.sessionId} messages={messages}
+              disabled={draft.text!=='' || busyElsewhere || state.sending || state.running || answering || newSubmitting}
+              hasFiles={draft.resources.length>0} className={css.secondaryButton}
+              restore={(text,resources)=>onDraftChange(draftId,current=>
+                current.text!=='' || (resources && current.resources.length>0) ? {} :
+                  resources ? {text,resources} : {text})} />}
         </article>
         : <Fragment key={message.id}><article className={message.role === 'user' ? `${css.reply} ${css.replyUser}` : css.reply}>
           <span className={css.label}>{t(message.role === 'user' ? 'role.user' : message.supplemental ? 'messages.followUp' : 'role.assistant')}</span>
@@ -51,7 +57,8 @@ export function renderQuickTranscript({
             })()}
           </> : <p className={css.text}>{message.text}</p>}
           {message.role !== 'assistant' ? null : (() => {
-            const outputs = currentDetail?.artifacts?.filter(file => file.messageSeq === Number(message.id)) ?? []
+            // Details contain the latest versions for the whole task, including other chats.
+            const outputs = work.messageArtifacts?.[message.id]?.filter(file => file.taskId === task?.taskId) ?? []
             return outputs.length === 0 ? null : <section className={css.detailCard}>
               <h3>{t('reply.outputs')}</h3>
               <ul className={css.files}>{outputs.map(file => <li key={`${file.artifactId}:${file.versionId}`}>
@@ -64,7 +71,7 @@ export function renderQuickTranscript({
           <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => onOpenInWorkspace(card.taskId, false)} onOpenFile={onOpenFile} />
         ))}
         </Fragment>)}
-      {tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
+      {answering ? null : tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
         <span className={css.label}>{t('role.assistant')}</span>
         <ReplyContent t={t} text={tail} streaming />
       </article> : (workingHere || (isNew && newSubmitting)) && !state.approvalIssue

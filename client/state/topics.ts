@@ -3,9 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConversationState, SharedConversation } from './shared-conversation.ts'
 import type { LibraryStore, LibraryState } from './library.ts'
+import type { AssistantChoice } from './assistants.ts'
 
 type Topic = { id: string; requests: string[] }
-export type Draft = { text: string; files: LibraryState['draftResources'] }
+export type Draft = {
+  text: string
+  files: LibraryState['draftResources']
+  /** Only set while an unsent companion has no Host session. Never persisted. */
+  local?: { number: number; assistant: AssistantChoice | null }
+}
 
 function readTopics(key: string): Topic[] {
   try {
@@ -46,30 +52,51 @@ export function useTopics(state: ConversationState, conversation: SharedConversa
   const key = 'athena.topics.' + (state.mainSessionId ?? state.sessionId ?? '')
   const [topics, setTopics] = useState<Topic[]>(() => readTopics(key))
   const [selected, select] = useState<string | null>(() => lastTopic(key, topics))
+  const active = useRef(selected)
+  const ownerKey = useRef(key)
   const drafts = useRef(new Map<string | null, Draft>())
   const positions = useRef(new Map<string | null, number>())
   useEffect(() => {
     const saved = readTopics(key)
     setTopics(saved)
     const last = lastTopic(key, saved)
-    select(last)
-    if (last?.startsWith('side:')) conversation.selectSideChat(last.slice(5))
+    const firstBinding = ownerKey.current === 'athena.topics.'
+    const replaced = ownerKey.current !== key && !firstBinding
+    ownerKey.current = key
     drafts.current.clear()
     positions.current.clear()
-  }, [key, conversation])
+    if (firstBinding && active.current !== last) {
+      // The user can type before the host tells us which topic to restore.
+      drafts.current.set(active.current, { text: conversation.getSnapshot().draft, files: library.getSnapshot().draftResources })
+    }
+    if (replaced || active.current !== last) {
+      library.switchDraft([])
+      conversation.setDraft('')
+    }
+    active.current = last
+    select(last)
+    if (last?.startsWith('side:')) conversation.selectSideChat(last.slice(5))
+  }, [key, conversation, library])
   const choose = useCallback((id: string | null) => {
-    if (selected === id || conversation.getSnapshot().sending) return
-    drafts.current.set(selected, { text: conversation.getSnapshot().draft, files: library.getSnapshot().draftResources })
+    const previous = active.current
+    if (previous === id) return true
+    if (conversation.getSnapshot().sending) return false
+    // A second navigation may run before React commits the first one.
+    active.current = id
+    drafts.current.set(previous, { text: conversation.getSnapshot().draft, files: library.getSnapshot().draftResources })
     const saved = drafts.current.get(id)
+    // Full chat owns the session from now on. Its ordinary draft remains shared.
+    if (saved?.local) drafts.current.set(id, { text:saved.text, files:saved.files })
+    library.switchDraft(saved?.files ?? [])
     conversation.setDraft(saved?.text ?? '')
-    library.setDraftResources(saved?.files ?? [])
     select(id)
-    if (id?.startsWith('side:') || selected?.startsWith('side:')) conversation.selectSideChat(id?.startsWith('side:') ? id.slice(5) : null)
+    if (id?.startsWith('side:') || previous?.startsWith('side:')) conversation.selectSideChat(id?.startsWith('side:') ? id.slice(5) : null)
     try {
       if (id === null) localStorage.removeItem(key + '.selected')
       else localStorage.setItem(key + '.selected', id)
     } catch { /* Unavailable storage only affects future visits. */ }
-  }, [conversation, key, library, selected])
+    return true
+  }, [conversation, key, library])
   const attach = useCallback((id: string, requestId: string) => {
     if (id.startsWith('side:')) return
     setTopics(previous => {

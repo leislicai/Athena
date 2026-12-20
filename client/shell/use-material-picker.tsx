@@ -3,7 +3,7 @@ import { citationFields, resourceRef } from '../../contracts/resource-reference.
 import { useCallback } from 'react'
 import { type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
 import { type LibraryDraftResource } from '../state/library.ts'
-import { EMPTY_QUICK_DRAFT, type QuickWorkDraft } from './quick-panel.tsx'
+import { EMPTY_QUICK_DRAFT, type QuickPanelProps } from './quick-panel.tsx'
 import { type AthenaRootProps } from './root-types.tsx'
 import type { useWorkspaceNavigation } from './use-workspace-navigation.tsx'
 import type { useQuickDrafts } from './use-quick-drafts.tsx'
@@ -21,8 +21,12 @@ export function useMaterialPicker({
 }: Inputs) {
   const readQuickPlan = useCallback((taskId: string, version: number) => work.readPlan(taskId, version), [work])
   const readQuickDetail = useCallback((taskId: string) => work.readQuickDetail(taskId), [work])
-  const patchQuickDraft = useCallback((taskId: string, patch: Partial<QuickWorkDraft>) => {
-    setQuickDrafts(previous => ({ ...previous, [taskId]: { ...(previous[taskId] ?? EMPTY_QUICK_DRAFT), ...patch } }))
+  const patchQuickDraft = useCallback<QuickPanelProps['onDraftChange']>((taskId, patch) => {
+    setQuickDrafts(previous => {
+      const current = previous[taskId] ?? EMPTY_QUICK_DRAFT
+      const updates = typeof patch === 'function' ? patch(current) : patch
+      return { ...previous, [taskId]: { ...current, ...updates } }
+    })
   }, [])
   const openQuickPicker = (taskId: string): void => {
     setPickerGoalId(null)

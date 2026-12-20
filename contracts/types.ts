@@ -30,6 +30,8 @@ export interface AthenaQuestionUpdate {
 }
 
 export type AthenaLabMode = 'smart' | 'native' | 'custom'
+export type AthenaComparisonChoice = 'follow' | 'fewer' | 'balanced' | 'more'
+export type AthenaQuestionPolicy = 'model' | 'fewer' | 'balanced' | 'more'
 export interface AthenaLabFeatures {
   readonly guide: boolean
   readonly audit: boolean
@@ -39,12 +41,14 @@ export interface AthenaLabSettings extends AthenaLabFeatures {
   readonly mode: AthenaLabMode
   readonly compareMode: AthenaLabMode
   readonly compare: boolean
+  /** Absent when off. The model decides on its own if guidance is disabled. */
+  readonly compareQuestions?: { readonly choice: AthenaComparisonChoice; readonly effective: AthenaQuestionPolicy }
   readonly preference?: AthenaQuestionPreference
 }
 
 export interface AthenaLabUpdate {
   readonly scope?: 'comparison'
-  readonly key: AthenaLabMode | keyof AthenaLabFeatures | 'compare' | 'reset'
+  readonly key: AthenaLabMode | keyof AthenaLabFeatures | 'compare' | 'reset' | AthenaComparisonChoice
   readonly enabled: boolean
 }
 
@@ -651,6 +655,8 @@ export interface AthenaResourceLinkValue {
   readonly linkId: string
   /** Set on a transcript lookup only when the link exactly matches this submitted attachment. */
   readonly submittedRequestId?: string
+  /** Zero-based position in the original request, never the order of editable links. */
+  readonly submission?: { readonly index: number; readonly count: number }
   readonly fileId: string
   readonly fileName: string
   readonly versionId: string
@@ -1017,6 +1023,10 @@ export interface AthenaExecutionFileInputsValue {
 }
 /** Send user text and separately persisted file references in one session prompt. */
 export interface AthenaLibrarySendWithResourcesRequest {
+  /** Require this mode in an empty, isolated comparison. Never select or enable it. */
+  readonly expectedComparison?: AthenaLabMode
+  /** Only valid with expectedComparison. Check the resolved policy before accepting. */
+  readonly expectedQuestions?: AthenaQuestionPolicy
   /** Duration only, never compare wall clocks across processes. */
   readonly elapsedMs?: number
   readonly sessionId: SessionId
@@ -1120,6 +1130,8 @@ export type AthenaSideChatChange = {
 export interface AthenaSideChat {
   readonly labGroup?: string
   readonly labInput?: string
+  /** Full local comparison key and the exact first request. The short label is display-only. */
+  readonly labCheck?: { readonly digest: string; readonly requestId: string; readonly guide: boolean }
   readonly labCount?: number
   readonly labStyle?: 'balanced' | 'more' | 'fewer'
   readonly labLegacy?: boolean

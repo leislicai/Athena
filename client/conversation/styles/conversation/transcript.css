@@ -67,6 +67,18 @@
   padding: 8px 12px 16px;
 }
 
+/* The first-turn table and the companion header can both reduce the height
+   available to a question. Keep its footer in the pane, even on short screens. */
+.page:has(.footArea > [data-question-panel]) { container-type: size; }
+.footArea:has(> [data-question-panel]) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  max-height: 100cqh;
+  overflow-y: auto;
+}
+.footArea > [data-question-panel] { min-height: 136px; }
+
 .footArea > .error,
 .footArea > .activity {
   max-width: 720px;

@@ -1,9 +1,11 @@
 import { ReplyFailure } from '../conversation/reply-failure.tsx'
+import { RetryDraft } from './retry-draft.tsx'
 import type { comparisonRows } from './turn-presentation.ts'
 import { ComparisonStats } from './comparison-metrics.tsx'
 import { DelegationCard } from './delegation-card.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
+import { QuestionRecap } from './question-panel.tsx'
 import { ClarificationOptions } from './clarification-options.tsx'
 import { ScheduleCard } from '../schedules/context.tsx'
 import { Fragment } from 'react'
@@ -16,6 +18,7 @@ import { hasVisibleAssistantContent } from './message-visibility.ts'
 import { WorkReceipt } from './work-receipt.tsx'
 import { WorkActionCard } from './work-action-card.tsx'
 import { ReplyContent } from './reply-content.tsx'
+import { ReplyCopy } from './reply-copy.tsx'
 import css from './conversation.module.css'
 import { planKeyOf, MemoryProposalActions, reactionsForChat, type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
@@ -24,19 +27,25 @@ import type { useTranscript } from './use-transcript.tsx'
 import type { useTurnCards } from './use-turn-cards.tsx'
 
 type Inputs = { metricsFor: ReturnType<typeof comparisonRows>; companion: ConversationPageProps['companion'] }
+  & Pick<ReturnType<typeof useChatState>, 'draftFiles' | 'setDraftFiles'>
   & { receiptButtons: ConversationPageProps['receiptButtons'] }
-  & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId'>
+  & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId' | 'library'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
-  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'copied' | 'setCopied' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
+  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
   & Pick<ReturnType<typeof useTranscript>, 'attachmentOwners' | 'finalReplies' | 'requestIds' | 'indexedTurns' | 'finalTurns' | 'shownOutputs'>
   & Pick<ReturnType<typeof useTurnCards>, 'resultsFor'>
 
+/** Keep the popup in view even when a long reply is only partly visible. */
+function revealReactions(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+}
+
 /** turn row. */
 export function renderTurnRow({
-  state, t, blocked, setDraft, memory, messageResources, workState, attachmentOwners, cards, plans,
+  state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
   resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
   onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
-  copied, setCopied, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+  library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
   actions, finalTurns, shownOutputs, setEditing, metricsFor
 }: Inputs) {
   return (
@@ -44,26 +53,28 @@ export function renderTurnRow({
     {state.messages.map((message) => {
       const metrics = metricsFor?.(message)
       if (message.role === 'reply-failed') {
-        const prompt = state.messages.findLast(row => row.role === 'user' && row.turnSeq === message.turnSeq)
         return <article key={message.id} className={css.assistantMessage}>
         {message.text === '' ? null : <ReplyContent t={t} text={message.text} />}
         <p className={css.error}><ReplyFailure t={t} latest={message === state.messages.at(-1)} stopped={message.stopped} /></p>
-        {prompt === undefined || message !== state.messages.at(-1) ? null : (
-          <button type="button" className={css.retry} disabled={state.draft !== '' || blocked || state.sending}
-            onClick={() => setDraft(prompt.text)}>{t('messages.editRetry')}</button>
-        )}
+        {message === state.messages.at(-1) && <RetryDraft key={JSON.stringify([state.sessionId,topicId])}
+          t={t} library={library} page={messageResources} messages={state.messages} sessionId={state.sessionId}
+          disabled={state.draft!=='' || blocked || state.sending || state.running} hasFiles={draftFiles.length>0}
+          className={css.retry} restore={(text,files)=>{
+            const latest = conversation.getSnapshot()
+            if (latest.sessionId!==state.sessionId || latest.sideChatId!==state.sideChatId ||
+              latest.sending || latest.running || latest.draft!=='') return
+            if (files && (companion ? companion.getFiles() : library.getSnapshot().draftResources).length) return
+            setDraft(text)
+            if (files) setDraftFiles(files)
+            scroll.current?.parentElement?.querySelector('textarea')?.focus()
+          }} />}
         {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
       }
       if (message.role === 'tool' && message.delegation) {
         return <DelegationCard key={message.id} t={t} report={message.delegation} />
       }
-      if(message.role==='tool' && message.decision)return (
-        <aside key={message.id} className={questionCss.recap}>
-          <span>{message.decision.question}</span>
-          <div><small>{t('question.result')}</small>{message.decision.answer}</div>
-        </aside>
-      )
+      if(message.role==='tool' && message.decision)return <QuestionRecap key={message.id} decision={message.decision} t={t}/>
       const proposal = message.role === 'tool' && message.toolCallId !== undefined
         ? memory.proposalForToolCall(message.toolCallId)
         : undefined
@@ -98,6 +109,7 @@ export function renderTurnRow({
           <article
             id={`${companion ? "alongside-" : ""}message-${message.id}`}
             className={message.role === 'user' ? css.userMessage : css.assistantMessage}
+            data-comparison-stats={metrics ? true : undefined}
           >
             {!showBody || message.supplemental ? null : <span className={css.role}>{message.role === 'user' ? t('role.user') : message.role === 'tool' ? t('memory.proposalTitle') : t('role.assistant')}</span>}
             {!showBody ? null : message.role === 'tool' && proposal !== undefined
@@ -203,11 +215,8 @@ export function renderTurnRow({
                 {responseRequestId && state.sessionId && (!state.sideChatId ||
                   workState.sideChats?.some(chat=>chat.sessionId===state.sessionId && !chat.labGroup)) &&
                   <QuestionFeedback t={t} sessionId={state.sessionId} requestId={responseRequestId} />}
-                <button type="button" aria-label={t(copied === message.id ? 'topics.copied' : 'topics.copy')}
-                  title={t(copied === message.id ? 'topics.copied' : 'topics.copy')} onClick={() => {
-                  void navigator.clipboard?.writeText(message.text).then(() => setCopied(message.id), () => setCopied(undefined))
-                }}><svg viewBox="0 0 20 20" aria-hidden="true">{copied === message.id ? <path d="m3 10 5 5 9-10"/> :
-                  <><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 13H3V3h10v1"/></>}</svg></button>
+                <ReplyCopy key={JSON.stringify([state.sessionId, message.id, message.turnSeq, responseRequestId])}
+                  t={t} message={message} state={state} library={library} messageResources={messageResources} />
                 <button type="button" title={t('topics.quote')} aria-label={t('topics.quote')} onClick={() => {
                   const draft = conversation.getSnapshot().draft
                   setDraft(message.text.split('\n').map(line => '> ' + line).join('\n') + '\n\n' + draft)
@@ -217,7 +226,7 @@ export function renderTurnRow({
                   onClick={() => setReactionMenu(previous => previous === message.id ? undefined : message.id)}>
                   {reactions[message.id] ?? <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M7 8h.1m5.9 0h.1M7 12q3 4 6 0"/></svg>}
                 </button>
-                {reactionMenu !== message.id ? null : <div className={css.reactions}>
+                {reactionMenu !== message.id ? null : <div className={css.reactions} ref={revealReactions}>
                   {reactionsForChat.map(mark => <button key={mark} type="button"
                     aria-pressed={reactions[message.id] === mark} onClick={() => {
                       const next = { ...reactions }

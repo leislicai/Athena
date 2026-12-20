@@ -3,6 +3,7 @@ import { createAssistantMessage, createUserMessage, ToolCallId } from '@deepseek
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { SessionBinding, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { SharedConversation, messagesOf, type ConversationState } from '../../client/state/shared-conversation.ts'
+import { LabStore } from '../../client/state/lab.ts'
 import type { AssistantChoice } from '../../client/state/assistants.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
 import { hasVisibleAssistantContent } from '../../client/conversation/message-visibility.ts'
@@ -87,6 +88,57 @@ describe('assistant selection on resource prompts', () => {
     expect(librarySendWithResources).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-a', requestId, text: 'use this source', refs, elapsedMs: expect.any(Number) }))
     expect(prompt).not.toHaveBeenCalled()
   })
+})
+
+it('keeps the comparison requirement until acceptance and never downgrades during a settings change',async()=>{
+  const config={mode:'smart' as const,compareMode:'native' as const,compare:true,guide:true,audit:false,
+    compareQuestions:{choice:'follow' as const,effective:'model' as const}}
+  const lab=new LabStore({get:async()=>({ok:true,value:{...config}}),set:vi.fn()})
+  await lab.load()
+  expect(lab.protectDraft('side')).toBe(true)
+  const abandon=vi.fn()
+  const beginSubmission=vi.fn(()=>({requestId:'try',abandon}))
+  const send=vi.fn().mockResolvedValueOnce({ok:false,error:{code:'changed'}}).mockResolvedValue({ok:true})
+  const conversation=new SharedConversation({lab,sessions:{} as never,remoteSession:{} as never,
+    athena:{librarySendWithResources:send} as never})
+  const mutable=conversation as unknown as {state:ConversationState;binding:SessionBinding}
+  mutable.state={...conversation.getSnapshot(),draft:'prepared',phase:'subscribed',sessionId:'chat',sideChatId:'side'}
+  mutable.binding={sessionId:'chat',session:{beginSubmission}} as unknown as SessionBinding
+  config.compare=false
+  await lab.load()
+  expect(await conversation.send('prepared')).toBe(false)
+  expect(beginSubmission).not.toHaveBeenCalled()
+  expect(lab.requiredMode('side')).toBe(false)
+  config.compare=true
+  await lab.load()
+  config.compare=false
+  expect(await conversation.send('prepared')).toBe(false)
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({expectedComparison:'native',expectedQuestions:'model',text:'prepared'}))
+  expect(abandon).toHaveBeenCalledOnce()
+  expect(conversation.getSnapshot().draft).toBe('prepared')
+  expect(lab.requiredMode('side')).toBe(false)
+  config.compare=true
+  await lab.load()
+  expect(await conversation.send('prepared')).toBe(true)
+  expect(lab.requiredMode('side')).toBeUndefined()
+  expect(send.mock.calls[1]![0].expectedComparison).toBe('native')
+  expect(send.mock.calls[1]![0].expectedQuestions).toBe('model')
+  await conversation.send('later')
+  expect(send.mock.calls[2]![0]).not.toHaveProperty('expectedComparison')
+  expect(send.mock.calls[2]![0]).not.toHaveProperty('expectedQuestions')
+})
+
+it('never stops the replacement session when a question control outlives its chat', async () => {
+  const cancel = vi.fn(async () => ({ ok: true }))
+  const conversation = new SharedConversation({} as never)
+  const mutable = conversation as unknown as { binding: SessionBinding }
+  expect(await conversation.stop('first')).toBe(false)
+  mutable.binding = { sessionId: 'second', session: { cancel } } as unknown as SessionBinding
+  expect(await conversation.stop('first')).toBe(false)
+  expect(cancel).not.toHaveBeenCalled()
+  expect(await conversation.stop('second')).toBe(true)
+  expect(await conversation.stop()).toBe(true)
+  expect(cancel).toHaveBeenCalledTimes(2)
 })
 
 it('reconnects the same conversation after its history stream fails, keeping history and draft', async () => {
@@ -182,6 +234,59 @@ it('retains only the last side chat on a rapid switch and restores the main sess
   expect(requests).toEqual([undefined, 'a', 'b', undefined])
   expect(retain.mock.calls.map(row => row[0])).toEqual(['main', 'b', 'main'])
   await store.dispose()
+})
+
+it('drops submitted source text across switches and when a replacement history opens empty', async () => {
+  const ref = { fileId: 'f', versionId: 'v', fileName: 'a.txt', versionNumber: 1, purpose: 'conversation-message' }
+  const link = { ...ref, linkId: 'l', createdAt: '', submittedRequestId: 'r', targetKind: 'message' as const, targetId: 'main:3' }
+  const entries = (session: string) => [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { role: 'user',
+      source: { kind: 'plugin:athena-library', form: 'message-references', requestId: 'r', refs: [ref] },
+      content: [{ type: 'text', text: '### a.txt · v1 · conversation-message\n' + session }] } },
+    { type: 'user/message', data: createUserMessage({ source: { kind: 'user', rpcId: 'r' },
+      content: [{ type: 'text', text: 'Review' }] }) },
+  ].map((event,index) => ({ type: 'event', event: { ...event, seq: index + 1, time: index } }))
+  let empty = false
+  const retain = (sessionId: string) => ({
+    ready: Promise.resolve({
+      sessionId, session: {
+        getSnapshot: () => ({ openState: 'open', running: false }),
+        subscribe: () => () => undefined, projections: { faceOf: () => ({ getSnapshot: () => undefined, subscribe: () => () => undefined }) },
+      },
+      eventSource: { getSnapshot: () => ({ entries: empty ? [] : entries(sessionId) }), subscribe: () => () => undefined },
+    }),
+    release: vi.fn(),
+  })
+  const store = new SharedConversation({
+    sessions: { retain, refresh: async () => undefined } as never,
+    athena: { currentConversation: async ({ sideChatId }: { sideChatId?: string }) =>
+      ({ ok: true, value: { sessionId: sideChatId ?? 'main' } }) } as never,
+    remoteSession: {} as never,
+  })
+  try {
+    await store.open()
+    const main = store.getSnapshot()
+    expect(main.submittedSource?.(main.messages[0]!, link)).toBe('main')
+    store.setDraft('unsent')
+    empty = true
+    await store.open()
+    expect(store.getSnapshot().draft).toBe('unsent')
+    expect(store.getSnapshot().messages).toEqual([])
+    expect(store.getSnapshot().submittedSource?.(main.messages[0]!, link)).toBeUndefined()
+    empty = false
+    await store.open()
+    expect(store.getSnapshot().submittedSource?.(main.messages[0]!, link)).toBe('main')
+    store.selectSideChat('other')
+    expect(store.getSnapshot().submittedSource).toBeUndefined()
+    expect(await store.whenReady()).toBe(true)
+    const other = store.getSnapshot()
+    const sideLink = { ...link, targetId: 'other:3' }
+    expect(other.submittedSource?.(other.messages[0]!, link)).toBeUndefined()
+    expect(other.submittedSource?.(other.messages[0]!, sideLink)).toBe('other')
+  } finally {
+    await store.dispose()
+  }
 })
 
 it('shows a delivered side summary once at inbox insertion, before or after model admission', () => {

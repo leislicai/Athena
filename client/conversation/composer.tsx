@@ -34,14 +34,17 @@ export interface ComposerProps {
   readonly compact?: boolean
   /** A work-specific draft can override the workspace conversation draft. */
   readonly draft?: string
-  readonly onDraftChange?: (text: string) => void
+  /** An accepted submission clears its text only if this value is still current. */
+  readonly onDraftChange?: (text: string, submitted?: string) => void
   /** Prevent submitting to a different work while the shared conversation is busy. */
   readonly sendBlocked?: boolean
+  /** Filtered views may share the session without owning the pending turn. */
+  readonly questionOwner?: boolean
   readonly selectedResources?: readonly ComposerResourceView[]
   /** Original versions and passages verified against this chat's last submitted message. */
   readonly previousResources?: readonly LibraryDraftResource[]
   readonly resources?: readonly AthenaResourceRef[]
-  readonly library?: Pick<LibraryStore,'catalog'|'importChatFile'>
+  readonly library?: Pick<LibraryStore,'catalog'|'importChatFile'> & Partial<Pick<LibraryStore,'messageResourcesBatch'>>
   readonly onAttach?: (resource:LibraryDraftResource) => void
   readonly onAddResources?: () => void
   readonly onRemoveResource?: (fileId: string) => void
@@ -50,7 +53,7 @@ export interface ComposerProps {
   readonly assistantTaskId?: string | null
   readonly assistantChoice: AssistantChoice | null
   readonly assistants: readonly AthenaAssistantSummary[]
-  readonly onAssistantChoice: (choice: AssistantChoice | null) => void
+  readonly onAssistantChoice: (choice: AssistantChoice | null, submitted?: AssistantChoice) => void
 }
 
 const iconPaths = {
@@ -106,8 +109,9 @@ type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[
 
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
-  const question=usePendingQuestion(props.state.sessionId)
-  if(question)return <QuestionPanel key={question.token} item={question} t={props.t} stop={()=>props.conversation.stop()} />
+  const question=usePendingQuestion(props.questionOwner === false ? null : props.state.sessionId)
+  if(question)return <QuestionPanel key={question.token} item={question} t={props.t}
+    state={props.state} library={props.library} stop={()=>props.conversation.stop(question.session)} />
   return <MessageComposer {...props}/>
 }
 
@@ -159,9 +163,12 @@ function MessageComposer(props: ComposerProps) {
     if (focusTick > 0) input.current?.focus()
   }, [focusTick])
 
-  const updateDraft = useCallback((text: string) => {
+  // Identical text can be typed again while the previous submission is pending.
+  const editNumber = useRef(0)
+  const updateDraft = useCallback((text: string, submitted?: string) => {
+    editNumber.current++
     if (onDraftChange === undefined) conversation.setDraft(text)
-    else onDraftChange(text)
+    else onDraftChange(text, submitted)
   }, [conversation, onDraftChange])
 
   const mention = useMentions(input, props, updateDraft, () => files.show(false))
@@ -170,11 +177,19 @@ function MessageComposer(props: ComposerProps) {
 
   const send = useCallback(() => {
     if (!canSend) return
-    void sendComposerDraft({ send: (...args) => conversation.send(...args), setDraft: updateDraft },
-      draft.trim(), resources, onClearResources, selectedAssistant === undefined ? undefined : {
-        assistantId: selectedAssistant.assistantId, versionId: selectedAssistant.headVersionId,
-      }, () => onAssistantChoice(null))
-  }, [selectedAssistant, canSend, conversation, draft, onAssistantChoice, onClearResources, resources, updateDraft])
+    const sendingEdit = editNumber.current
+    const selection = selectedAssistant && {
+      assistantId: selectedAssistant.assistantId, versionId: selectedAssistant.headVersionId,
+    }
+    void sendComposerDraft({
+      send: (...args) => conversation.send(...args),
+      setDraft: () => {
+        if (sendingEdit === editNumber.current) updateDraft('', draft)
+      },
+    }, draft.trim(), resources, onClearResources, selection, () => {
+      if (assistantChoice) onAssistantChoice(null, assistantChoice)
+    })
+  }, [selectedAssistant, canSend, conversation, draft, assistantChoice, onAssistantChoice, onClearResources, resources, updateDraft])
 
   const originals = props.previousResources ?? []
   const previous = props.onAttach && !compact && state.phase==='subscribed' && !sendBlocked && !state.running && !state.sending && !files.busy
@@ -316,7 +331,7 @@ function MessageComposer(props: ComposerProps) {
         </div>
         <div className={css.composerSubmit}>
           {state.running ? (
-            <button type="button" className={css.stop} aria-label={t('composer.stop')} title={t('composer.stop')} onClick={() => { void conversation.stop() }}>
+            <button type="button" className={css.stop} aria-label={t('composer.stop')} title={t('composer.stop')} onClick={() => { if (state.sessionId) void conversation.stop(state.sessionId) }}>
               <ComposerIcon name="stop" />
             </button>
           ) : null}

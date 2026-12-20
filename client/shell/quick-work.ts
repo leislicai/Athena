@@ -38,7 +38,8 @@ export function quickWorkMessages(
     if (row.turnSeq !== undefined && isBoundUser(row)) turnSeqs.add(row.turnSeq)
   }
   return messages.filter(row => {
-    if (row.role === 'tool' || (row.role === 'assistant' && row.text === '')) return false
+    if (row.role === 'tool') return !!row.decision && row.turnSeq !== undefined && turnSeqs.has(row.turnSeq)
+    if (row.role === 'assistant' && row.text === '') return false
     if (row.supplemental) return results.some(result =>
       result.messageSeq === Number(row.id) && bindings.some(binding => binding.taskId === result.taskId))
     return row.role === 'user' ? isBoundUser(row) : row.turnSeq !== undefined && turnSeqs.has(row.turnSeq)

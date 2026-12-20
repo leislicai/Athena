@@ -36,19 +36,26 @@ export function useSplitView({
   const leftId = topic?.startsWith('side:') ? topic : null
   const split = sideBySide && (!parallel || (other.id !== undefined && other.id !== leftId))
   const rightId = parallel ? other.id ?? null : topic
-  const choices = [{ id: null, title: t('topics.main') }, ...sideTitles.filter(chat => !chat.archived || chat.id === rightId)]
+  const hosted = new Set(sideTitles.map(chat => chat.id))
+  const local = parallel ? other.localDrafts().filter(item => !hosted.has(item.id)) : []
+  const choices = [{ id: null, title: t('topics.main') },
+    ...local.map(({id,number,files}) => ({id, title:t('topics.unsent')
+      .replace('{number}', String(number)).replace('{files}', String(files))})),
+    ...sideTitles.filter(chat => !chat.archived || chat.id === rightId)]
     .filter(item => !parallel || item.id !== leftId)
+  const isLocal = (id: string | null) => !!id && !hosted.has(id) &&
+    ((other.id === id && other.state.phase === 'draft') || local.some(item => item.id === id))
   const toggleSplit = () => {
     setOverview(false)
     if (!split && parallel) {
       const target = other.id !== undefined && other.id !== leftId ? other.id : choices[0]?.id
-      other.choose(target === undefined ? 'side:' + crypto.randomUUID() : target, target === undefined)
+      other.choose(target === undefined ? 'side:' + crypto.randomUUID() : target, target === undefined || isLocal(target))
     }
     setSideBySide(!split)
   }
   const openRight = (choice: string | null) => {
     const id = choice === '@new' ? 'side:' + crypto.randomUUID() : choice
-    if (parallel) other.choose(id, choice === '@new')
+    if (parallel) other.choose(id, choice === '@new' || isLocal(id))
     else chooseTopic(id)
   }
   const sibling = parallel && split ? <ConversationPage
@@ -57,8 +64,9 @@ export function useSplitView({
     onRequest={attach} topicWorkId={other.state.sessionId === null ? null : other.index?.discussionTaskIds?.at(-1) ?? null}
     blocked={false} t={t} state={other.state} companion={{ ...other, onRead: () => { readingAlongside.current = true } }}
     conversation={other.chat} work={work} goals={goals} library={library} memory={memory}
-    assistantChoice={other.assistant} assistants={assistantState.assistants} onAssistantChoice={other.setAssistant}
-    focusTick={1} onRetry={() => { void other.chat.open() }}
+    assistantChoice={other.assistant} assistants={assistantState.assistants}
+    onAssistantChoice={other.setAssistant}
+    focusTick={other.focusTick} onRetry={() => { void other.chat.open() }}
     onStartNewWorkFromArtifact={startNewWorkFromArtifact} onContinueArtifactWork={continueArtifactWork}
   /> : null
   return {

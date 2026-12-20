@@ -41,6 +41,7 @@ const INITIAL_STATE: WorkState = {
   relationArtifacts: [],
   relationArtifactsLoading: false,
   artifactVersionsById: {},
+  messageArtifactsSessionId: null,
   messageArtifacts: {},
   projectExecutions: {},
   artifactRevision: 0,
@@ -101,8 +102,6 @@ export class WorkStore implements WorkStoreFace {
       loadWorkspace: owner.loadWorkspace.bind(owner),
       get messageArtifactRequestId() { return owner.messageArtifactRequestId },
       set messageArtifactRequestId(value: WorkStore['messageArtifactRequestId']) { owner.messageArtifactRequestId = value },
-      get messageArtifactsSessionId() { return owner.messageArtifactsSessionId },
-      set messageArtifactsSessionId(value: WorkStore['messageArtifactsSessionId']) { owner.messageArtifactsSessionId = value },
       patch: owner.patch.bind(owner),
       readDetail: owner.readDetail.bind(owner),
       refresh: owner.refresh.bind(owner),
@@ -133,7 +132,8 @@ export class WorkStore implements WorkStoreFace {
   private projectReadbackTaskId: string | null = null
   private disposed = false
   private refreshId = 0
-  private activeConversation: string | null = null
+  // undefined before a view attaches, null after it explicitly detaches.
+  private activeConversation: string | null | undefined
 
   /** Message sequence numbers start over in each DSH session. */
   selectConversation(session: string | null): void {
@@ -141,8 +141,7 @@ export class WorkStore implements WorkStoreFace {
     this.activeConversation = session
     this.refreshId++
     this.messageArtifactRequestId++
-    this.messageArtifactsSessionId = session
-    this.patch({ index: null, messageArtifacts: {} })
+    this.patch({ index: null, messageArtifactsSessionId: session, messageArtifacts: {} })
     if (session !== null) void this.refresh()
   }
 
@@ -151,8 +150,7 @@ export class WorkStore implements WorkStoreFace {
     if (session !== this.activeConversation) {
       this.activeConversation = session
       this.messageArtifactRequestId++
-      this.messageArtifactsSessionId = session
-      this.patch({ index: null, messageArtifacts: {} })
+      this.patch({ index: null, messageArtifactsSessionId: session, messageArtifacts: {} })
     } else if (!refresh) return
     const request = ++this.refreshId
     if (session === null) return
@@ -176,7 +174,6 @@ export class WorkStore implements WorkStoreFace {
   private workspaceRequestId = 0
   private artifactRequestId = 0
   private messageArtifactRequestId = 0
-  private messageArtifactsSessionId: string | null = null
   private relationArtifactRequestId = 0
   private memoryEventHandler: ((event: AthenaWorkEventFrame) => void) | undefined
 
@@ -273,7 +270,7 @@ export class WorkStore implements WorkStoreFace {
     const [today, focus, index, recent, pinned] = await Promise.all([
       this.remote.workToday({}),
       this.remote.workFocusGet({}),
-      this.remote.workConversationGet(this.activeConversation === null ? {} : { sessionId: brandString<SessionId>(this.activeConversation) }),
+      this.remote.workConversationGet(this.activeConversation == null ? {} : { sessionId: brandString<SessionId>(this.activeConversation) }),
       this.remote.taskQuery({ scope: 'recent' }),
       this.remote.taskQuery({ scope: 'pinned' }),
     ])
@@ -404,6 +401,7 @@ export class WorkStore implements WorkStoreFace {
 
   /** Batch-read artifact associations for durable assistant message sequences. */
   loadMessageArtifacts(request: AthenaMessageArtifactsBatchGetRequest): Promise<void> {
+    if (this.disposed || (this.activeConversation !== undefined && request.sessionId !== this.activeConversation)) return Promise.resolve()
     return artifacts.loadMessageArtifacts(this.access, request)
   }
 
