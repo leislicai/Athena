@@ -150,6 +150,9 @@ it('never starts for presets, comparisons, or a direct answer in enabled custom 
   expect(names(0)).not.toContain(delegationTool)
   expect(names(1)).not.toContain(delegationTool)
   expect(names(2)).toContain(delegationTool)
+  const hint = '仅本轮开启多 Agent 协作'
+  const hasHint = (index:number) => JSON.stringify(adapter.requests[index]?.messages).includes(hint)
+  expect([0,1,2].map(hasHint)).toEqual([false,false,true])
   expect(children).toHaveLength(0)
   expect(adapter.requests).toHaveLength(3)
   const side = await setup([answer],{side:true})
@@ -157,6 +160,7 @@ it('never starts for presets, comparisons, or a direct answer in enabled custom 
   side.lab.set('compare',true)
   await side.send('compare')
   expect(side.names(0)).not.toContain(delegationTool)
+  expect(JSON.stringify(side.adapter.requests[0]?.messages)).not.toContain(hint)
   expect(side.children).toHaveLength(0)
 })
 

@@ -5,7 +5,7 @@ import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
-import { delegationGuidance } from '../../../../service/delegation/assignments.ts'
+import { delegationDecision, delegationGuidance } from '../../../../service/delegation/assignments.ts'
 import { workMessage } from '../work/message.ts'
 import { ClarificationRecovery } from './recovery.ts'
 import { canDraft, draftAnswer, unknownAnswer, singleQuestion, submittedResponse, questionKey, type QuestionDecision, type SingleChoice } from '../../../../contracts/clarification.ts'
@@ -126,6 +126,7 @@ export class TranslationRuntime {
     const body=[
       config.compare?'以本对话和随消息选择的资料为依据。':'',
       config.guide && config.style ? styleHint(config.style) : '',
+      config.agents && !config.compare ? delegationDecision : '',
     ].filter(Boolean).join('\n')
     if(!body)return step
     const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),
