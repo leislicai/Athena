@@ -2,6 +2,7 @@ import { ReplyFailure } from '../conversation/reply-failure.tsx'
 import { RetryDraft } from './retry-draft.tsx'
 import type { comparisonRows } from './turn-presentation.ts'
 import { ComparisonStats } from './comparison-metrics.tsx'
+import { DelegationCard } from './delegation-card.tsx'
 import { QuestionFeedback } from './consultation.tsx'
 import questionCss from './question-panel.module.css'
 import { QuestionRecap } from './question-panel.tsx'
@@ -69,6 +70,9 @@ export function renderTurnRow({
           }} />}
         {metrics && <ComparisonStats t={t} metrics={metrics} />}
       </article>
+      }
+      if (message.role === 'tool' && message.delegation) {
+        return <DelegationCard key={message.id} t={t} report={message.delegation} />
       }
       if(message.role==='tool' && message.decision)return <QuestionRecap key={message.id} decision={message.decision} t={t}/>
       const proposal = message.role === 'tool' && message.toolCallId !== undefined

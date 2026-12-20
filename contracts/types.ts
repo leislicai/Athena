@@ -35,6 +35,7 @@ export type AthenaQuestionPolicy = 'model' | 'fewer' | 'balanced' | 'more'
 export interface AthenaLabFeatures {
   readonly guide: boolean
   readonly audit: boolean
+  readonly agents: boolean
 }
 export interface AthenaLabSettings extends AthenaLabFeatures {
   readonly mode: AthenaLabMode

@@ -23,6 +23,7 @@ import { workConstraints } from '../../../../service/translation/collaboration.t
 import { describeRequirements } from '../../../../service/translation/dialogue.ts'
 import { summaryLabels } from '../../../../service/translation/expression.ts'
 import { humanText, TranslationRuntime } from '../translation/runtime.ts'
+import { isLabPreset } from '../translation/delegation.ts'
 import { includeDeliveredSummaries, mainSummaryPrompt } from './main-summary.ts'
 import { isWorkSource, workMessage, type AthenaWorkSource } from './message.ts'
 import { conversationGuidance } from '../../../../service/assistant/communication.ts'
@@ -37,6 +38,9 @@ import type { ContextRuntime } from '../../../../service/work/context.ts'
 export const WORK_TOOL_NAMES = new Set(['athena_work_start', 'athena_work_plan', 'athena_step_update', 'athena_work_report'])
 /** Task statuses that still accept discussion from the user. */
 const OPEN_STATUSES = new Set(['awaiting_start', 'planning', 'plan_pending', 'running', 'paused', 'blocked', 'interrupted', 'awaiting_confirm'])
+// Keep the bounded Lab operation as the only delegation route in an opted-in step.
+const nativeDelegation = new Set(['subagent', 'subagent_fork', 'workflow', 'send_message', 'interrupt_agent',
+  'list_agents', 'wait_agent', 'list_subagent_models', 'team_task_create', 'team_task_update', 'team_task_list', 'team_task_get'])
 
 /** Per-session binding and message positions observed from real session events. */
 export class WorkRuntime {
@@ -157,12 +161,17 @@ export class WorkRuntime {
         const setup=await next()
         if(chatOnly)return {...setup,allowedToolNames:[]}
         const pinned=this.store.translation.lab.pinned(session)
-        if(!pinned)return setup
+        if(!pinned) {
+          if (!this.agentRequest(payload.agent)) return setup
+          const visible = setup.allowedToolNames ?? this.ctx.tools.definitions(payload.agent).map(tool=>tool.name)
+          return {...setup,allowedToolNames:visible.filter(name=>!nativeDelegation.has(name))}
+        }
         const allowed=['ask_user_question']
         return {...setup,allowedToolNames:allowed.filter(name=>!setup.allowedToolNames || setup.allowedToolNames.includes(name))}
       }),
       this.ctx.on('session/event', (session, event) => {
-        this.track(session.id, event)
+        // A transient analysis has no Athena work binding. Leave other DSH sessions unchanged.
+        if (!isLabPreset(session.header?.agentPreset)) this.track(session.id, event)
       }),
       this.ctx.on('agent/pre-step', async (payload, next) => this.preStep(payload, next)),
       this.ctx.on('agent/created', ({ agent }) => {
@@ -184,6 +193,14 @@ export class WorkRuntime {
   }
 
   deferredActionSignal(binding: BindingRow) { return this.translations.effectSignal(binding) }
+
+  /** Only the exact live top-level Agent preparing a human request may see the Lab tool. */
+  agentRequest(agent: Agent): string | undefined {
+    const {id,header}=agent.session
+    if (header.origin==='subagent' || this.liveAgents.get(id)!==agent || this.isGoalTurn(id) ||
+      this.isScheduledTurn(id) || this.store.chatUnavailable(id)) return
+    return this.translations.agentRequest(id)
+  }
 
   /** A provider's call ID is only meaningful inside the assistant message that issued it. */
   registrationMessage(agent: Agent, binding: BindingRow, callId: string): number | undefined {

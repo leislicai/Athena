@@ -5,6 +5,7 @@ import type { BindingRow, WorkStore } from '../../../../service/work/store.ts'
 import type { Prepared } from '../../../../service/translation/ledger.ts'
 import { guidance, isolation, styleHint } from '../../../../service/translation/guidance.ts'
 import type { LabConfig } from '../../../../service/translation/lab.ts'
+import { delegationDecision, delegationGuidance } from '../../../../service/delegation/assignments.ts'
 import { workMessage } from '../work/message.ts'
 import { ClarificationRecovery } from './recovery.ts'
 import { canDraft, draftAnswer, unknownAnswer, singleQuestion, submittedResponse, questionKey, type QuestionDecision, type SingleChoice } from '../../../../contracts/clarification.ts'
@@ -81,7 +82,13 @@ export class TranslationRuntime {
     const lab=this.store.translation.lab
     const pinned=lab.pinned(session)
     const config=request ? lab.get(session,request) : pinned
-    return [pinned?isolation:'',config?.guide?guidance:''].filter(Boolean).join('\n')
+    return [pinned?isolation:'',config?.guide?guidance:'',request && !pinned && config?.agents ? delegationGuidance : ''].filter(Boolean).join('\n')
+  }
+
+  /** The prompt is staged before tool resolution and cleared on turn end. */
+  agentRequest(session:string) {
+    const request = this.prompts.get(session)
+    return request && this.store.translation.lab.get(session,request).agents ? request : undefined
   }
 
   prepare(binding:BindingRow,step:PreStepDecision):PreStepDecision {
@@ -119,6 +126,7 @@ export class TranslationRuntime {
     const body=[
       config.compare?'以本对话和随消息选择的资料为依据。':'',
       config.guide && config.style ? styleHint(config.style) : '',
+      config.agents && !config.compare ? delegationDecision : '',
     ].filter(Boolean).join('\n')
     if(!body)return step
     const msg=workMessage({form:'snapshot',requestId:request,...(task?{taskId:task}:{}),

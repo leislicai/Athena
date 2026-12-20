@@ -168,6 +168,8 @@ export function LabPage({t, store}: Labels & { store: LabStore }) {
             </div>
             <FeatureSwitch t={t} feature="audit" checked={value.audit}
               disabled={!!saving || value.mode !== 'custom'} change={() => void store.change('audit')} />
+            <FeatureSwitch t={t} feature="agents" checked={value.agents}
+              disabled={!!saving || value.mode !== 'custom'} change={() => void store.change('agents')} />
           </div>
         </> : <>
           <div className={css.list}>

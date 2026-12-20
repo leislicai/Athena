@@ -46,6 +46,7 @@ import { deleteSideChat } from './work/side-chat.ts'
 import { installScheduleDelivery } from './work/schedule-delivery.ts'
 import { ScheduleNotices } from '../../../service/work/schedule-notices.ts'
 import { summaryReview } from './translation/preview-api.ts'
+import { DelegationRuntime } from './translation/delegation.ts'
 import { installMainSummary } from './work/main-summary.ts'
 import { chatExcerpts, containsChatText } from '../../../service/work/chat-search.ts'
 import { WorkRuntime } from './work/runtime.ts'
@@ -212,6 +213,8 @@ export interface Config {
   workingDirectory?: string
   /** Time limit for one short model connection probe. */
   connectionCheckTimeoutMs?: number
+  /** Cooperative time budget for each text-only Lab child, including startup. */
+  delegationTimeoutMs?: number
 }
 
 /**
@@ -232,6 +235,7 @@ export class AthenaAppApi extends TypertRemoteService {
   ]
 
   static Config: z<Config> = z.object({
+    delegationTimeoutMs: z.number().min(1000).max(120000).default(45000),
     connectionCheckTimeoutMs: z.number().min(1000).default(15000).description(
       'Time limit in milliseconds for one short model connection probe.'),
     workingDirectory: z.string().description('Absolute initial working directory for a data set that has not recorded one.'),
@@ -256,7 +260,7 @@ export class AthenaAppApi extends TypertRemoteService {
   private workingDirectory: AthenaWorkingDirectory | undefined
   private dshHome: string | undefined
 
-  /** @returns the four current experiment settings for this profile. */
+  /** @returns the current experiment settings for this profile. */
   @Remote('labGet')
   labGet(): M3B.AthenaLabSettings { return this.work().translation.lab.view() }
 
@@ -589,6 +593,7 @@ export class AthenaAppApi extends TypertRemoteService {
         if (adoption !== undefined) store.updateExecutionBaselineAssistant(binding.execution_id, adoption)
       }
     })
+    new DelegationRuntime(this.ctx, store, runtime, currentMain, this.config.delegationTimeoutMs ?? 45000).install()
     installWorkTools(this.ctx, store, runtime, library, async () => (await this.ensureOfficeRuntime()).python.executable)
     installMainSummary(this.ctx, store, runtime, currentMain)
     installConversationCreationTools(this.ctx, goals, runtime)

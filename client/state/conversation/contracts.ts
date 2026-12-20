@@ -1,4 +1,5 @@
 import type { ComparisonMetrics } from './metrics.ts'
+import type { AgentBatch } from '../../../contracts/delegation.ts'
 import type { activeQuestionOf } from './active-question.ts'
 import type { submittedSourceOf } from './submitted-source.ts'
 import type { QuestionDecision } from '../../../contracts/clarification.ts'
@@ -67,6 +68,7 @@ export interface ConversationMessage {
   readonly role: 'user' | 'assistant' | 'tool' | 'reply-failed'
   readonly text: string
   readonly toolCallId?: string
+  readonly delegation?: AgentBatch | 'pending' | 'cancelled' | 'unconfirmed'
   readonly decision?: QuestionDecision
   readonly labPlan?: {action:'direct'|'assume'|'ask';detail?:string}
   readonly labReader?: 'applied' | 'skipped' | 'timeout' | 'failed' | 'invalid' | 'oversized'
