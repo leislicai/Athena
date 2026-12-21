@@ -253,6 +253,7 @@ const DDL: readonly string[] = [
     created_at TEXT NOT NULL, PRIMARY KEY(artifact_id,version_id),
     FOREIGN KEY(artifact_id) REFERENCES athena_artifacts(artifact_id),
     FOREIGN KEY(version_id) REFERENCES library_file_versions(version_id))`,
+  'CREATE INDEX IF NOT EXISTS athena_artifact_page ON athena_artifact_versions(task_id,created_at,artifact_id)',
   `CREATE TABLE IF NOT EXISTS message_artifact_versions (
     session_id TEXT NOT NULL, message_seq INTEGER NOT NULL, artifact_id TEXT NOT NULL, version_id TEXT NOT NULL,
     PRIMARY KEY(session_id,message_seq,artifact_id),

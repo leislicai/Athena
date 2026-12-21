@@ -218,7 +218,13 @@ export class WorkStore implements WorkStoreFace {
             if (frame.event.type === 'memory/proposal' || frame.event.type === 'memory/changed') this.memoryEventHandler?.(frame.event)
             if (frame.event.type === 'artifact.registered' || frame.event.type === 'artifact.message-linked'
               || frame.event.type === 'workspace.ready' || frame.event.type === 'library.extraction.ready') {
-              this.patch({ artifactRevision: this.state.artifactRevision + 1 })
+              const id = frame.event.payload.artifactId
+              const revision = this.state.artifactRevision + 1
+              if (id && this.state.artifactVersionsById[id]) {
+                const versions = { ...this.state.artifactVersionsById }
+                delete versions[id]
+                this.patch({ artifactRevision: revision, artifactVersionsById: versions })
+              } else this.patch({ artifactRevision: revision })
             }
             if (frame.event.type === 'library.extraction.ready') {
               const { fileId, versionId, extractionId } = frame.event.payload

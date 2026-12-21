@@ -141,6 +141,37 @@ describe('Athena library versions, execution manifests, and message bindings', (
     }
   })
 
+  it('binds artifact cursors to their owner and continues past concurrent inserts without repeats', async () => {
+    const taskId = work.createTask({ title: 'Files', objective: 'Files', complex: false, sessionId: 'main' }).task_id
+    const executionId = work.startExecution({ taskId, sessionId: 'main' }).execution_id
+    const add = async (name: string, content = name) => {
+      const path = join(directory, name + '.txt')
+      writeFileSync(path, content)
+      const { file, version } = await library.importFile(path)
+      return work.registerArtifact({ taskId, executionId, kind: 'deliverable',
+        fileId: file.fileId, versionId: version.versionId, description: name })
+    }
+    const ids = [await add('one'), await add('two'), await add('three')]
+    db.exec("UPDATE athena_artifact_versions SET created_at='2026-01-01'")
+    const first = work.taskArtifactRecords(taskId, undefined, 1)
+    expect(first.nextCursor).toBeTruthy()
+    await add('newer')
+    const rest = work.taskArtifactRecords(taskId, first.nextCursor, 2)
+    expect([...first.rows, ...rest.rows].map(item => item.artifact_id)).toEqual(ids.sort().reverse())
+    expect(rest.nextCursor).toBeUndefined()
+    expect(() => work.taskArtifactRecords('other', first.nextCursor)).toThrow(/cursor/)
+    expect(() => work.artifactVersionRecords(ids[0]!, first.nextCursor)).toThrow(/cursor/)
+    const id = await add('one', 'v2')
+    const versionPage = work.artifactVersionRecords(id, undefined, 1)
+    expect(versionPage.rows[0]?.version_number).toBe(2)
+    await add('one', 'v3')
+    const second = work.artifactVersionRecords(id, versionPage.nextCursor)
+    expect(second.rows.map(item => item.version_number)).toEqual([1])
+    expect(() => work.artifactVersionRecords('other', versionPage.nextCursor)).toThrow(/cursor/)
+    expect(() => work.artifactVersionRecords(id, 'bad-token')).toThrow(/cursor/)
+    for (const size of [0, -1, 1.5, 101]) expect(() => work.taskArtifactRecords(taskId, undefined, size)).toThrow(/page size/)
+  })
+
   it('keeps different source identities separate and reads the old immutable version after an update', async () => {
     const sourceA = join(directory, 'source-a', 'notes.md')
     const sourceB = join(directory, 'source-b', 'notes.md')

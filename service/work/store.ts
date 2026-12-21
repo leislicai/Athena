@@ -9,6 +9,7 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
 
 import { TranslationStore } from '../translation/store.ts'
 import { queryTasks } from './list-query.ts'
+import { artifactPage } from './artifact-query.ts'
 import { conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -495,13 +496,7 @@ export class WorkStore {
   }
 
   artifactVersionRecords(artifactId: string, cursor?: string, limit = 50): { rows: ArtifactRecordRow[]; nextCursor?: string } {
-    const offset = artifactCursor('versions', cursor)
-    const rows = this.db.prepare(`SELECT a.artifact_id,av.kind,a.file_id,v.version_id,f.name,v.version_number,v.mime_type,v.sha256,av.task_id,
-      av.execution_id,av.plan_id,av.plan_version,av.step_id,av.request_id,av.request_series,av.request_snapshot_id,av.baseline_id,
-      av.tool_call_id,av.message_seq,av.created_at,av.description FROM athena_artifact_versions av JOIN athena_artifacts a USING(artifact_id)
-      JOIN library_files f ON f.file_id=a.file_id JOIN library_file_versions v ON v.version_id=av.version_id
-      WHERE av.artifact_id=? ORDER BY v.version_number DESC`).all(artifactId) as unknown as ArtifactRecordRow[]
-    return artifactPage('versions', rows, offset, limit)
+    return artifactPage(this.db, 'versions', artifactId, cursor, limit)
   }
 
   /**
@@ -529,14 +524,7 @@ export class WorkStore {
   }
 
   taskArtifactRecords(taskId: string, cursor?: string, limit = 50): { rows: ArtifactRecordRow[]; nextCursor?: string } {
-    const offset = artifactCursor('task', cursor)
-    const rows = this.db.prepare(`SELECT a.artifact_id,av.kind,a.file_id,v.version_id,f.name,v.version_number,v.mime_type,v.sha256,av.task_id,
-      av.execution_id,av.plan_id,av.plan_version,av.step_id,av.request_id,av.request_series,av.request_snapshot_id,av.baseline_id,
-      av.tool_call_id,av.message_seq,av.created_at,av.description FROM athena_artifacts a
-      JOIN athena_artifact_versions av ON av.artifact_id=a.artifact_id AND av.version_id=a.current_version_id
-      JOIN library_files f ON f.file_id=a.file_id JOIN library_file_versions v ON v.version_id=a.current_version_id
-      WHERE a.task_id=? ORDER BY av.created_at DESC,a.artifact_id DESC`).all(taskId) as unknown as ArtifactRecordRow[]
-    return artifactPage('task', rows, offset, limit)
+    return artifactPage(this.db, 'task', taskId, cursor, limit)
   }
 
   /**
@@ -1866,22 +1854,6 @@ export class WorkStore {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-}
-
-function artifactCursor(scope: 'task' | 'versions', cursor?: string): number {
-  if (cursor === undefined) return 0
-  try {
-    const value = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { scope: string; offset: number }
-    if (value.scope !== scope || !Number.isSafeInteger(value.offset) || value.offset < 0) throw new Error()
-    return value.offset
-  } catch { throw new Error('athena-work: invalid or mismatched artifact cursor') }
-}
-
-function artifactPage(scope: 'task' | 'versions', rows: ArtifactRecordRow[], offset: number, limit: number): { rows: ArtifactRecordRow[]; nextCursor?: string } {
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('athena-work: invalid artifact page size')
-  const items = rows.slice(offset, offset + limit)
-  return { rows: items, ...(offset + items.length < rows.length
-    ? { nextCursor: Buffer.from(JSON.stringify({ scope, offset: offset + items.length })).toString('base64url') } : {}) }
 }
 
 /**

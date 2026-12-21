@@ -496,6 +496,105 @@ describe('cross-entry updates', () => {
   }
 
   const detail = (id: string) => ({ ...task(id), objective: id, requirements: [], plans: [], executions: [], results: [], bindings: [] })
+  const artifact = (artifactId: string, taskId = 'A'): AthenaArtifactValue => ({
+    artifactId, taskId, kind: 'deliverable', fileId: artifactId, versionId: artifactId + '-v1', versionNumber: 1,
+    mimeType: 'text/plain', name: artifactId, description: '', createdAt: '2026', sha256: 'sha', executionId: 'e',
+  })
+
+  it('reads as far as the pinned review file, without loading unrelated later pages or losing expanded pages', async () => {
+    const calls: (string | undefined)[] = []
+    const store = new WorkStore({
+      ...remoteFace(), taskGet: async ({ taskId }) => ok({ ...detail(taskId), status: 'awaiting_confirm', results: [{
+        executionId: 'e', messageSeq: 1, messageId: '1', at: '2026', report: { status: 'done', summary: 'done',
+          artifactVersions: [{ artifactId: 'report', versionId: 'report-v1' }] },
+      }] }),
+      taskWorkspaceGet: async ({ taskId }) => ok({ taskId, state: 'ready', rootId: 'test', relativePath: taskId,
+        displayPath: taskId, folders: { input: 'in', process: 'tmp', deliverable: 'out' } }),
+      taskArtifactsList: async ({ cursor }) => {
+        calls.push(cursor)
+        if (cursor === 'more') return ok({ items: [artifact('end')] })
+        if (cursor === 'second') return ok({ items: [artifact('report')], nextCursor: 'more' })
+        return ok({ items: [artifact('prep')], nextCursor: 'second' })
+      },
+    })
+    await store.openTask('A', false)
+    expect(calls).toEqual([undefined, 'second'])
+    expect(store.getSnapshot().artifacts.map(item => item.name)).toEqual(['prep', 'report'])
+    await store.loadTaskArtifacts('A', 'more')
+    expect(store.getSnapshot().artifacts).toHaveLength(3)
+    await store.refresh()
+    expect(store.getSnapshot().artifacts.map(item => item.name)).toEqual(['prep', 'report', 'end'])
+    expect(calls).toEqual([undefined, 'second', 'more', undefined, 'second', 'more'])
+    store.dispose()
+  })
+
+  it('never caches another artifact or endlessly follows a duplicate cursor, and retries after failure', async () => {
+    const versions = vi.fn<WorkRemoteFace['artifactVersionsGet']>()
+      .mockResolvedValueOnce(ok({ items: [artifact('other')] }))
+      .mockResolvedValueOnce(ok({ items: [artifact('report')], nextCursor: 'loop' }))
+      .mockResolvedValueOnce(ok({ items: [artifact('report')], nextCursor: 'loop' }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(ok({ items: [artifact('report')] }))
+    const store = new WorkStore({ ...remoteFace(), artifactVersionsGet: versions })
+    try {
+      for (let n = 0; n < 3; n++) expect(await store.loadArtifactVersions('report')).toEqual([])
+      expect(store.getSnapshot().artifactVersionsById).toEqual({})
+      expect(await store.loadArtifactVersions('report')).toEqual([artifact('report')])
+      expect(await store.loadArtifactVersions('report')).toEqual([artifact('report')])
+      expect(versions).toHaveBeenCalledTimes(5)
+    } finally { store.dispose() }
+  })
+
+  it('bounds relation reads and stops requesting every later page once the user switches target', async () => {
+    const gate = Promise.withResolvers<void>()
+    const requested: string[] = []
+    const store = new WorkStore({ ...remoteFace(), taskArtifactsList: async ({ taskId, cursor }) => {
+      requested.push(taskId)
+      if (taskId === 'new') return ok({ items: [artifact('document', taskId)] })
+      await gate.promise
+      return ok({ items: [artifact(taskId, taskId)], ...(cursor ? {} : { nextCursor: 'next' }) })
+    } })
+    const previous = store.loadRelationArtifacts(Array.from({ length: 50 }, (_, i) => String(i)))
+    const firstWave = requested.length
+    await store.loadRelationArtifacts(['new'])
+    gate.resolve()
+    await previous
+    expect(firstWave).toBeGreaterThan(0)
+    expect(firstWave).toBeLessThanOrEqual(6)
+    expect(requested).toHaveLength(firstWave + 1)
+    expect(store.getSnapshot().relationArtifacts).toEqual([artifact('document', 'new')])
+    store.dispose()
+  })
+
+  it('invalidates only the changed version history and ignores a stale in-flight page', async () => {
+    let push!: (frame: AthenaWorkStreamFrame) => void
+    const gate = Promise.withResolvers<void>()
+    let latest = 1
+    const read = vi.fn<WorkRemoteFace['artifactVersionsGet']>(async ({ artifactId }) => {
+      const versionNumber = latest
+      if (artifactId === 'slow' && versionNumber === 1) await gate.promise
+      return ok({ items: [{ ...artifact(artifactId), versionNumber, versionId: artifactId + versionNumber }] })
+    })
+    const store = new WorkStore({ ...remoteFace({ onWorkEventPush: callback => { push = callback } }), artifactVersionsGet: read })
+    store.start()
+    await store.loadArtifactVersions('report')
+    const keep = await store.loadArtifactVersions('notes')
+    const slow = store.loadArtifactVersions('slow')
+    latest++
+    for (const [i, artifactId] of ['report', 'slow'].entries()) {
+      push({ type: 'event', event: { seq: i + 1, type: 'artifact.registered', at: '2026', payload: { artifactId } } })
+    }
+    await new Promise(resolve => setTimeout(resolve, 0))
+    gate.resolve()
+    expect(await slow).toEqual([])
+    expect(store.getSnapshot().artifactVersionsById).toEqual({ notes: keep })
+    expect(await store.loadArtifactVersions('notes')).toBe(keep)
+    expect((await store.loadArtifactVersions('report'))[0]?.versionNumber).toBe(2)
+    expect((await store.loadArtifactVersions('slow'))[0]?.versionNumber).toBe(2)
+    expect(read).toHaveBeenCalledTimes(5)
+    store.dispose()
+  })
+
   it('keeps good snapshots on an isolated transport failure and recovers without exposing diagnostics', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     let round = 0
