@@ -109,9 +109,6 @@
 .preference button:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: 2px; }
 .preference .detail { margin: 8px 0 0; }
 .preference.trial { margin: 16px 0; }
-.explainer { margin-top: 8px; }
-.explainer summary { cursor: pointer; width: fit-content; color: var(--athena-marker); }
-.explainer summary:focus-visible { outline-offset: 2px; }
 .prefActions { margin-top: 6px; font-size: 12px; }
 .prefActions p { flex-basis: 100%; color: var(--athena-text); }
 .prefActions div { display: flex; flex-wrap: wrap; margin-inline-start: auto; justify-content: flex-end; }

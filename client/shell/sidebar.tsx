@@ -4,8 +4,10 @@ import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'reac
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import type { ConversationMessage } from '../state/shared-conversation.ts'
 import type { AthenaKey } from '../locales.ts'
-import type { AthenaSideChatChange, AthenaSideChatChangeValue, AthenaSideDeleteImpact, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
+import type { AthenaSideChatChange, AthenaSideChatChangeValue, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
 import { statusLabelKey } from '../state/work-status.ts'
+import { ChatActions } from './chat-actions.tsx'
+import modal from '../theme/modal.module.css'
 import { AppearanceToggle } from '../theme/toggle.tsx'
 import {
   IconActivity,
@@ -92,6 +94,7 @@ export function Sidebar({
   const [folded, setFolded] = useState(false)
   const [showWork, setShowWork] = useState(false)
   const search = useRef<HTMLDialogElement>(null)
+  const resultList = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const needle = query.trim().toLocaleLowerCase()
   const [matchingSessions, setMatchingSessions] = useState<readonly string[]>([])
@@ -99,6 +102,7 @@ export function Sidebar({
   const [searching, setSearching] = useState(false)
   useEffect(() => {
     setPartial(false)
+    if (resultList.current) resultList.current.scrollTop = 0
     setMatchingSessions([])
     if (!needle) { setSearching(false); return }
     const abort = new AbortController()
@@ -115,6 +119,7 @@ export function Sidebar({
     setMobileOpen(false)
     setQuery('')
     search.current?.showModal()
+    if (resultList.current) resultList.current.scrollTop = 0
     search.current?.querySelector('input')?.focus()
   }
   useEffect(() => {
@@ -133,15 +138,20 @@ export function Sidebar({
   }, [inert, mobileOpen])
   const pinnedIds = new Set(pinned.map(task => task.taskId))
   const recentWithoutPinned = recent.filter(task => !pinnedIds.has(task.taskId))
+  // Transcript hits can arrive while a title match already has keyboard focus.
   const results = [
-    ...(!needle || !mainSessionId || !matchingSessions.includes(mainSessionId) ? [] : [{ label: t('topics.all'), type: t('nav.conversation'), open: onConversation }]),
-    ...topics.filter(chat => matches(chat.title) || (chat.sessionId && matchingSessions.includes(chat.sessionId))).map(chat => ({ label: chat.title, type: t('topics.recent'), open: () => onTopic(chat.id) })),
+    ...(!needle || !mainSessionId || !matchingSessions.includes(mainSessionId) ? [] : [{
+      key: 'main', label: t('topics.all'), type: t('nav.conversation'), open: onConversation,
+    }]),
+    ...topics.filter(chat => matches(chat.title) || (chat.sessionId && matchingSessions.includes(chat.sessionId))).map(chat => ({
+      key: 'topic:' + chat.id, label: chat.title, type: t(chat.archived ? 'topics.archived' : 'topics.recent'), open: () => onTopic(chat.id),
+    })),
     ...[...pinned, ...recentWithoutPinned].filter(row => matches(row.title)).map(row => ({
-      label: row.title, type: t('work.sidebar.recent'), open: () => onOpenTask(row.taskId),
+      key: 'work:' + row.taskId, label: row.title, type: t('work.sidebar.recent'), open: () => onOpenTask(row.taskId),
     })),
     ...(needle === '' ? [] : messages.filter(message => (message.role === 'user' || message.role === 'assistant')
       && !message.intermediate && matches(message.text)).reverse().map(message => ({
-      label: message.text, type: t('nav.conversation'), open: () => {
+      key: 'message:' + message.id, label: message.text, type: t('nav.conversation'), open: () => {
         if (selectedTopic === null) onConversation()
         else onTopic(selectedTopic)
         requestAnimationFrame(() => {
@@ -239,16 +249,34 @@ export function Sidebar({
             label={t('nav.settings')} onClick={() => launch(onSettings)}><IconSettings size={23} /></SidebarButton>
         </div>
       </nav>
-      <dialog className={css.search} ref={search} onClose={() => setQuery('')} aria-label={t('topics.search')} onClick={event => {
+      <dialog className={modal.native+' '+css.search} ref={search} onClose={() => setQuery('')} aria-label={t('topics.search')} onClick={event => {
         if (event.target === event.currentTarget) event.currentTarget.close()
+      }} onKeyDown={event => {
+        event.stopPropagation()
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        const items = Array.from(resultList.current?.querySelectorAll('button') ?? [])
+        if (items.length === 0) return
+        const input = event.currentTarget.querySelector('input')
+        const index = items.indexOf(event.target as HTMLButtonElement)
+        if (index < 0 && event.target !== input) return
+        event.preventDefault()
+        if (event.key === 'ArrowUp' && index === 0) input?.focus()
+        else if (event.key === 'ArrowDown') items[Math.min(index + 1, items.length - 1)]?.focus()
+        else items[index === -1 ? items.length - 1 : index - 1]?.focus()
       }}>
-        <div><header>{glass(18)}<input value={query} maxLength={256} aria-label={t('topics.query')} placeholder={t('topics.query')}
+        <header>{glass(18)}<input value={query} maxLength={256} aria-label={t('topics.query')} placeholder={t('topics.query')}
           onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && results[0]) { search.current?.close(); results[0].open() }
+            if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing && event.keyCode !== 229 && results[0]) {
+              event.preventDefault()
+              search.current?.close()
+              results[0].open()
+            }
           }} />
           <button type="button" onClick={() => search.current?.close()} aria-label={t('topics.close')}>Esc</button></header>
-          {partial ? <p role="status">{t('topics.partialSearch')}</p> : results.length === 0 ? <p>{t(searching ? 'context.loading' : 'topics.empty')}</p> : null}
-          {results.map((row, i) => <button key={i} type="button" onClick={() => { search.current?.close(); row.open() }}>
+        <div ref={resultList}>
+          {partial ? <p role="status">{t('topics.partialSearch')}</p> : results.length === 0 ? <p role="status">{t(searching ? 'context.loading' : 'topics.empty')}</p> : null}
+          {results.map(row => <button key={row.key} type="button" onClick={() => { search.current?.close(); row.open() }}>
             <small>{row.type}</small><span>{row.label}</span>
           </button>)}
         </div>
@@ -310,94 +338,4 @@ export function Sidebar({
       </div>
     </aside>
   )
-}
-
-/** Keep editing and destructive confirmation within the same keyboard focus boundary. */
-function ChatActions({ topic, t, change, close }: {
-  topic: SidebarProps['topics'][number]
-  t: SidebarProps['t']
-  change: NonNullable<SidebarProps['onChangeTopic']>
-  close: () => void
-}) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const originalTitle=topic.editTitle ?? topic.title
-  const [title, setTitle] = useState(originalTitle)
-  const [confirm, setConfirm] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [impact, setImpact] = useState<AthenaSideDeleteImpact>()
-  const [error, setError] = useState<AthenaKey>()
-  const stopping = impact && (impact.processing || impact.active > 0 || impact.pending > 0 || impact.pauseSchedules > 0)
-  useEffect(() => {
-    const node = dialog.current!
-    node.showModal()
-    return () => node.close()
-  }, [])
-  const apply = async (action: AthenaSideChatChange['action']) => {
-    if (busy || (action === 'delete' && !impact)) return
-    setBusy(true)
-    setError(undefined)
-    if (action === 'previewDelete') setConfirm(true)
-    try {
-      const result = await change({ id: topic.id.slice(5), action,
-        ...(action === 'rename' ? { title: title.trim() } : {}),
-        ...(action === 'delete' && impact ? { revision: impact.revision } : {}) })
-      if (result.changed) { close(); return }
-      setImpact(result.impact)
-      if (result.reason === 'changed') setError('topics.changed')
-      else if (result.reason === 'stop_failed') setError('topics.stopFailed')
-      else if (!result.impact) setError('topics.failed')
-    } catch {
-      setImpact(undefined)
-      setError('topics.failed')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return <dialog ref={dialog} className={css.chatEditor} data-review={confirm} aria-label={t(confirm ? 'topics.confirmDelete' : 'topics.manage')}
-    onCancel={event => { event.preventDefault(); if (!busy) close() }}
-    onClick={event => { if (!busy && event.target === event.currentTarget) close() }}>
-    <form onSubmit={event => { event.preventDefault(); if (!confirm && title.trim()) void apply('rename') }}>
-      <strong>{t(confirm ? 'topics.confirmDelete' : 'topics.manage')}</strong>
-      {confirm ? <>
-        <span>{topic.title}</span>
-        {impact ? <>
-          <p>{t('topics.keepWork')}</p>
-          <DeletionSummary t={t} impact={impact} />
-          {stopping && !topic.archived && <p>{t('topics.archiveHint')}</p>}
-        </> : busy && <p role="status">{t('topics.preview')}</p>}
-      </> : <>
-        <input value={title} maxLength={80} aria-label={t('topics.rename')} disabled={busy} onChange={event => setTitle(event.target.value)} />
-        <div>
-          <button type="button" disabled={busy} onClick={() => void apply(topic.archived ? 'restore' : 'archive')}>
-            {t(topic.archived ? 'topics.restore' : 'topics.archive')}
-          </button>
-          <button type="button" disabled={busy} data-danger onClick={() => void apply('previewDelete')}>{t('topics.delete')}</button>
-        </div>
-      </>}
-      {error && <p role="alert">{t(error)}</p>}
-      <footer>
-        <button type="button" disabled={busy} onClick={close}>{t('topics.cancel')}</button>
-        {confirm && stopping && !topic.archived && <button type="button" disabled={busy} onClick={() => void apply('archive')}>{t('topics.archive')}</button>}
-        {confirm ? impact ? <button type="button" data-danger disabled={busy} onClick={() => void apply('delete')}>
-          {t(busy ? 'topics.deleting' : stopping ? 'topics.stopDelete' : 'topics.delete')}
-        </button> : !busy && <button type="button" onClick={() => void apply('previewDelete')}>{t('action.retry')}</button>
-          : <button type="submit" disabled={busy || !title.trim() || title.trim() === originalTitle}>{t('topics.rename')}</button>}
-      </footer>
-    </form>
-  </dialog>
-}
-
-function DeletionSummary({ t, impact }: { t: SidebarProps['t']; impact: AthenaSideDeleteImpact }) {
-  const rows: [AthenaKey, number][] = [
-    ['topics.stopActive', impact.active], ['topics.withdrawPending', impact.pending],
-    ['topics.pauseSchedules', impact.pauseSchedules], ['topics.shared', impact.shared],
-    ['topics.keepSchedules', impact.keepSchedules], ['topics.files', impact.files], ['topics.reports', impact.reports]
-  ]
-  const items = rows.filter(([, n]) => n > 0)
-  const turn = impact.processing && !impact.active
-  if (!turn && !items.length) return null
-  return <ul>
-    {turn && <li>{t('topics.stopTurn')}</li>}
-    {items.map(([key, n]) => <li key={key}>{t(key).replace('{n}', String(n))}</li>)}
-  </ul>
 }

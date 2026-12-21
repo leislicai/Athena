@@ -179,10 +179,7 @@ it('keeps archived side chats accessible and asks before removing a conversation
     request.action === 'previewDelete' ? { changed: false, impact: { active: 0, pending: 0, files: 0,
       reports: 0, processing: false, shared: 0, keepSchedules: 0, pauseSchedules: 0, revision: 'current' } }
       : { changed: true })
-  const prototype = HTMLDialogElement.prototype
-  const saved = Object.getOwnPropertyDescriptors(prototype)
-  prototype.showModal = function () { this.open = true }
-  prototype.close = function () { this.open = false }
+  const restore = withNativeDialogs()
   try {
     render(sidebar({ topics: [{ id: 'side:known', title, archived: true }], onChangeTopic: change }))
     const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
@@ -193,24 +190,21 @@ it('keeps archived side chats accessible and asks before removing a conversation
     await act(async () => { click(zh['topics.delete']) })
     expect(screen.getByText(zh['topics.keepWork'])).toBeTruthy()
     click(zh['topics.cancel'])
+    expect(screen.getByRole('dialog', { name: zh['topics.manage'] })).toBeTruthy()
+    click(zh['topics.cancel'])
     expect(change).toHaveBeenCalledExactlyOnceWith({ id: 'known', action: 'previewDelete' })
     click(manage)
     await act(async () => { click(zh['topics.restore']) })
     expect(change).toHaveBeenCalledWith({ id: 'known', action: 'restore' })
     click(manage)
-    fireEvent.change(screen.getByLabelText(zh['topics.rename']), { target: { value: '  新主题 ' } })
+    fireEvent.change(screen.getByLabelText(zh['topics.name']), { target: { value: '  新主题 ' } })
     await act(async () => { click(zh['topics.rename']) })
     expect(change).toHaveBeenCalledWith({ id: 'known', action: 'rename', title: '新主题' })
     click(manage)
     await act(async () => { click(zh['topics.delete']) })
     await act(async () => { click(zh['topics.delete']) })
     expect(change).toHaveBeenLastCalledWith({ id: 'known', action: 'delete', revision: 'current' })
-  } finally {
-    for (const name of ['showModal', 'close'] as const) {
-      if (saved[name]) Object.defineProperty(prototype, name, saved[name])
-      else Reflect.deleteProperty(prototype, name)
-    }
-  }
+  } finally { restore() }
 })
 
 it('has a single work destination that opens today while the recent menu deep-links to all', () => {
@@ -238,10 +232,7 @@ it('reviews the live impact and requires a fresh decision after a concurrent cha
     if (request.revision === 'initial') return { changed: false, reason: 'changed', impact: { ...impact, revision: 'next', pending: 3 } }
     return { changed: true }
   })
-  const proto = HTMLDialogElement.prototype
-  const saved = Object.getOwnPropertyDescriptors(proto)
-  proto.showModal = function () { this.open = true }
-  proto.close = function () { this.open = false }
+  const restore = withNativeDialogs()
   try {
     render(sidebar({ onChangeTopic: change }))
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
@@ -255,14 +246,148 @@ it('reviews the live impact and requires a fresh decision after a concurrent cha
     await click(zh['topics.stopDelete'])
     expect(screen.getByRole('alert').textContent).toBe(zh['topics.changed'])
     expect(screen.getByText('将取消 3 项待处理事项')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', {name:zh['topics.cancel']}))
     expect(change).toHaveBeenCalledTimes(2)
     await click(zh['topics.stopDelete'])
     expect(change).toHaveBeenLastCalledWith({ id: 'known', action: 'delete', revision: 'next' })
     expect(screen.queryByRole('dialog')).toBeNull()
-  } finally {
+  } finally { restore() }
+})
+
+function withNativeDialogs() {
+  const proto = HTMLDialogElement.prototype
+  const saved = Object.getOwnPropertyDescriptors(proto)
+  proto.showModal = function () { this.open = true }
+  proto.close = function () { this.open = false }
+  return () => {
     for (const key of ['showModal', 'close'] as const) {
       if (saved[key]) Object.defineProperty(proto, key, saved[key])
       else Reflect.deleteProperty(proto, key)
     }
   }
+}
+
+it.each([zh,en])('edits a wrapped chat name without leaking a comparison prefix or committing a composition', async labels => {
+  const restore = withNativeDialogs()
+  try {
+    const change = vi.fn<NonNullable<SidebarProps['onChangeTopic']>>(async () => ({changed:true}))
+    const long = '客运通知的推送安排和准备工作'.repeat(5)
+    const displayed = '[C] ' + long
+    render(sidebar({topics:[{id:'side:known',title:displayed,editTitle:long}],onChangeTopic:change,t:key=>labels[key]}))
+    const button = (name:string) => screen.getByRole('button',{name})
+    fireEvent.click(button(labels['topics.manage']+' · '+displayed))
+    const input = screen.getByRole('textbox',{name:labels['topics.name']})
+    expect(input.tagName).toBe('TEXTAREA')
+    expect(input).toHaveProperty('value',long)
+    expect(document.activeElement).toBe(input)
+    const save = button(labels['topics.rename'])
+    fireEvent.keyDown(input,{key:'Enter'})
+    for (const value of ['  ',long+' ', 'a'.repeat(81)]) {
+      fireEvent.change(input,{target:{value}})
+      expect(save).toHaveProperty('disabled',true)
+      fireEvent.keyDown(input,{key:'Enter'})
+    }
+    expect(screen.getByRole('alert').textContent).toBe(labels['topics.tooLong'])
+    expect(screen.queryByRole('button',{name:labels['topics.delete']})).toBeNull()
+    fireEvent.click(button(labels['topics.revert']))
+    expect(input).toHaveProperty('value',long)
+    expect(button(labels['topics.archive'])).toBeTruthy()
+    fireEvent.change(input,{target:{value:'  新的\n  标题 '}})
+    fireEvent.keyDown(input,{key:'Enter',isComposing:true})
+    fireEvent.keyDown(input,{key:'Enter',keyCode:229})
+    expect(change).not.toHaveBeenCalled()
+    await act(async()=>{ fireEvent.keyDown(input,{key:'Enter'}) })
+    expect(change).toHaveBeenCalledExactlyOnceWith({id:'known', action:'rename', title:'新的 标题'})
+  } finally { restore() }
+})
+
+it('cancels a pending deletion preview and ignores its late result even on a second attempt',async()=>{
+  const restore = withNativeDialogs()
+  const impact = { revision:'new',active:0,pending:0,files:0,reports:0,processing:false,shared:0,pauseSchedules:0,keepSchedules:0 }
+  const old = Promise.withResolvers<{changed:false;impact:typeof impact}>()
+  try {
+    const change = vi.fn<NonNullable<SidebarProps['onChangeTopic']>>(async request =>
+      request.action==='previewDelete' ? {changed:false,impact} : {changed:true})
+      .mockReturnValueOnce(old.promise)
+    render(sidebar({onChangeTopic:change}))
+    const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}))
+    click(zh['topics.manage']+' · '+title)
+    click(zh['topics.delete'])
+    expect(screen.getByRole('status').textContent).toBe(zh['topics.preview'])
+    expect(document.activeElement).toBe(screen.getByRole('button',{name:zh['topics.cancel']}))
+    fireEvent(screen.getByRole('dialog'),new Event('cancel',{cancelable:true}))
+    expect(document.activeElement).toBe(screen.getByRole('textbox',{name:zh['topics.name']}))
+    await act(async()=>{click(zh['topics.delete'])})
+    await act(async()=>{old.resolve({changed:false,impact:{...impact,revision:'old',active:2}})})
+    await act(async()=>{click(zh['topics.delete'])})
+    expect(change).toHaveBeenLastCalledWith({id:'known',action:'delete', revision:'new'})
+  } finally {restore()}
+})
+
+it('only validates a proposed change to a legacy name that already exceeds the limit', () => {
+  const restore = withNativeDialogs()
+  const long = 'Monthly review notes '.repeat(5).trim()
+  try {
+    render(sidebar({topics:[{id:'side:legacy',title:long}],onChangeTopic:vi.fn()}))
+    fireEvent.click(screen.getByRole('button',{name:zh['topics.manage']+' · '+long}))
+    const field=screen.getByLabelText(zh['topics.name'])
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button',{name:zh['topics.archive']})).toHaveProperty('disabled',false)
+    fireEvent.change(field,{target:{value:long+'a'}})
+    expect(screen.getByRole('alert').textContent).toBe(zh['topics.tooLong'])
+    fireEvent.click(screen.getByRole('button',{name:zh['topics.revert']}))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(field).toHaveProperty('value',long)
+  } finally { cleanup(); restore() }
+})
+
+it('keeps focus on the same chat when transcript matches arrive ahead of it', async () => {
+  const restore = withNativeDialogs()
+  const onTopic = vi.fn()
+  const transcript = Promise.withResolvers<string[]>()
+  try {
+    render(sidebar({ onTopic, mainSessionId:'main', searchSessions:()=>transcript.promise }))
+    fireEvent.keyDown(window,{key:'k',ctrlKey:true})
+    const search=within(screen.getByRole('dialog',{name:zh['topics.search']}))
+    const field=search.getByLabelText(zh['topics.query'])
+    fireEvent.change(field,{target:{value:'梧桐'}})
+    fireEvent.keyDown(field,{key:'ArrowDown'})
+    const current=search.getByRole('button',{name:/梧桐/})
+    expect(document.activeElement).toBe(current)
+    await act(async()=>{vi.advanceTimersByTime(180); transcript.resolve(['main'])})
+    expect(search.getByText(zh['topics.all'])).toBeTruthy()
+    expect(document.activeElement?.textContent).toContain(title)
+    fireEvent.click(document.activeElement!)
+    expect(onTopic).toHaveBeenCalledExactlyOnceWith('side:known')
+  } finally {cleanup();restore()}
+})
+
+it('navigates active and archived search results by keyboard without submitting a composition', () => {
+  const restore=withNativeDialogs()
+  const onTopic=vi.fn()
+  try {
+    render(sidebar({onTopic,topics:[{id:'side:1',title:'开会时间'},{id:'side:2',title:'会后纪要',archived:true}]}))
+    fireEvent.keyDown(window,{key:'k',metaKey:true})
+    const search=within(screen.getByRole('dialog',{name:zh['topics.search']}))
+    const field=search.getByRole('textbox',{name:zh['topics.query']})
+    expect(document.activeElement).toBe(field)
+    fireEvent.change(field,{target:{value:'会'}})
+    fireEvent.keyDown(field,{key:'Enter',isComposing:true})
+    fireEvent.keyDown(field,{key:'ArrowDown',keyCode:229})
+    expect(document.activeElement).toBe(field)
+    expect(onTopic).not.toHaveBeenCalled()
+    const first=search.getByRole('button',{name:/开会时间/})
+    const second=search.getByRole('button',{name:/会后纪要/})
+    expect(second.textContent).toContain(zh['topics.archived'])
+    fireEvent.keyDown(field,{key:'ArrowDown'})
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first,{key:'ArrowDown'})
+    expect(document.activeElement).toBe(second)
+    fireEvent.keyDown(second,{key:'ArrowUp'})
+    fireEvent.keyDown(first,{key:'ArrowUp'})
+    expect(document.activeElement).toBe(field)
+    fireEvent.keyDown(field,{key:'Enter'})
+    expect(onTopic).toHaveBeenCalledExactlyOnceWith('side:1')
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally { cleanup(); restore() }
 })

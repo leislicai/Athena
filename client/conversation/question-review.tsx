@@ -7,6 +7,7 @@ import type { LibraryStore } from '../state/library.ts'
 import { References } from './submitted-references.tsx'
 import { SourceReview, type ReplySource } from './reply-source.tsx'
 import css from './reply-copy.module.css'
+import modal from '../theme/modal.module.css'
 import panel from './question-panel.module.css'
 
 export type ReviewInputs={
@@ -47,10 +48,11 @@ function ReviewDialog({t,state,library,context,title,close}:ReviewInputs & {clos
       else exit.current?.focus()
     }
   },[source])
-  return createPortal(<dialog ref={dialog} className={css.dialog+' '+css.questionReview} aria-labelledby={heading}
+  return createPortal(<dialog ref={dialog} className={[modal.native,css.dialog,css.questionReview].join(' ')} aria-labelledby={heading}
     onKeyDown={event=>{
       event.stopPropagation()
-      if(event.key==='Escape' && source && !event.nativeEvent.isComposing){
+      if(event.key==='Escape' && event.repeat) event.preventDefault()
+      if(event.key==='Escape' && source && !event.repeat && !event.nativeEvent.isComposing && event.keyCode!==229){
         event.preventDefault()
         show(undefined)
       }

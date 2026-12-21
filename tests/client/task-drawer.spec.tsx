@@ -48,6 +48,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear() })
 it('loads the shared moon and sun outlines in the standalone profile and switches the target label', () => {
   const dispose = installTokens()
   try {
+    for (const glyph of ['archive', 'archive-off', 'trash', 'warning', 'close']) {
+      expect(document.getElementById('dsw-icon-' + glyph + '-outline-regular')?.childElementCount).toBeGreaterThan(0)
+    }
     render(<AppearanceToggle sidebar t={t} />)
     for (const [name, icon, next] of [
       ['appearance.switchDark', 'dark', 'dark'], ['appearance.switchLight', 'light', 'light'],
@@ -117,6 +120,34 @@ it('prioritizes nested dialogs and cancellation over closing details and restore
   view.unmount()
   expect(document.activeElement).toBe(trigger)
   trigger.remove()
+})
+
+it('owns Tab and Escape only in the topmost layer of a modal work drawer', async () => {
+  const props = fixture()
+  const trigger = document.createElement('button')
+  document.body.append(trigger)
+  trigger.focus()
+  const view=render(<TaskDrawer {...props} modal />)
+  try {
+    const panel=screen.getByRole('dialog')
+    const close=within(panel).getByRole('button',{name:t('work.drawer.close')})
+    expect(document.activeElement).toBe(close)
+    const prompt=await openCancelPrompt()
+    const cancel=within(prompt).getByText(t('work.drawer.endCancel'))
+    expect(document.activeElement).toBe(cancel)
+    fireEvent.keyDown(cancel,{key:'Tab',shiftKey:true})
+    expect(document.activeElement).toBe(within(prompt).getByText(t('work.drawer.end')))
+    fireEvent.keyDown(prompt,{key:'Escape'})
+    const more=within(panel).getByRole('button',{name:t('work.drawer.more')})
+    expect(document.activeElement).toBe(more)
+    expect(props.onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(more,{key:'Tab',shiftKey:true})
+    expect(panel.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(panel,{key:'Escape'})
+    expect(props.onClose).toHaveBeenCalledOnce()
+    view.unmount()
+    expect(document.activeElement).toBe(trigger)
+  } finally { trigger.remove() }
 })
 
 it('distinguishes loading from failure and retries the same work without switching the active chat', () => {

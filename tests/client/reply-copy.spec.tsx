@@ -329,6 +329,26 @@ it('keeps unsaved edits on Escape, allows a deliberate discard, and restores the
   expect(writeText).not.toHaveBeenCalled()
 })
 
+it('keeps one clipboard write alive across cancel and repeated clicks', async () => {
+  const result=Promise.withResolvers<void>()
+  writeText.mockReturnValueOnce(result.promise)
+  render(conversation().view('chat',[reply]))
+  open()
+  edit('new')
+  const copy=button(zh['reply.copyAll'])
+  fireEvent.click(copy)
+  fireEvent.click(copy)
+  const dialog=screen.getByRole('dialog')
+  fireEvent(dialog,new Event('cancel',{cancelable:true}))
+  expect(button('关闭')).toHaveProperty('disabled',true)
+  expect(editor().readOnly).toBe(true)
+  expect(writeText).toHaveBeenCalledExactlyOnceWith('new')
+  await act(async()=>{ result.resolve() })
+  expect(button('关闭')).toHaveProperty('disabled',false)
+  close()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('falls back to manual copying and preserves new edits after a failed clipboard operation', async () => {
   const { view } = conversation()
   writeText.mockRejectedValueOnce(new Error('blocked')).mockRejectedValueOnce(new Error('blocked'))

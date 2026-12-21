@@ -57,6 +57,8 @@ export const zh = {
   'settings.workingDirectory.error.picker': '没能打开选择文件夹的窗口',
   'settings.workingDirectory.error.containsProgram': '当前工作目录里有 Athena 程序或内部数据，不能移动',
   'action.retry': '重试',
+  'action.working': '正在处理…',
+  'action.failed': '操作未完成，请重试。',
   'error.conversation': '会话暂不可用，请稍后重试。',
   'error.prompt': '发送未成功，请稍后重试。',
   'error.observe': '对话连接中断，Athena 会自动重连。',
@@ -122,6 +124,8 @@ export const en = {
   'settings.workingDirectory.error.containsProgram':
     'The current folder contains Athena’s program or internal data and can’t be moved.',
   'action.retry': 'Retry',
+  'action.working': 'Working…',
+  'action.failed': 'Could not complete the action. Please try again.',
   'error.conversation': 'The conversation is unavailable. Try again later.',
   'error.prompt': 'The request was not sent. Try again.',
   'error.observe': 'The conversation disconnected. Athena will reconnect automatically.',

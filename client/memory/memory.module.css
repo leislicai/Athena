@@ -72,8 +72,6 @@
 .notice { font-size: 13px; color: var(--athena-success); padding-top: 10px; }
 .empty { display: grid; justify-items: center; gap: 10px; padding: clamp(44px, 12vh, 110px) 0; color: var(--athena-text-secondary); }
 .empty p { font-size: 14px; }
-.danger { color: var(--athena-danger); }
-.danger:enabled:hover { background: var(--athena-danger-soft); }
 @container (max-width: 630px) {
   .filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; }
   .search { order: 0; margin: 0; }

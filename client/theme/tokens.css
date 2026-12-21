@@ -31,6 +31,8 @@ body {
   --athena-accent-text: #e2d8f5;
   /* Text placed on an accent or danger fill. */
   --athena-on-accent: #16131c;
+  --athena-action: #91c2ff;
+  --athena-action-hover: #add1ff;
 
   /* Status. The `-soft` fills are 14% washes, so status text sits on them
      without a second, darker ink. */
@@ -152,6 +154,8 @@ html[data-athena-theme='light'] body {
   --athena-accent-soft: rgb(119 88 158 / 10%);
   --athena-accent-text: #614480;
   --athena-on-accent: #ffffff;
+  --athena-action: #2864ad;
+  --athena-action-hover: #1e5397;
   --athena-danger: #b43547;
   --athena-danger-soft: rgb(180 53 71 / 9%);
   --athena-success: #26784c;

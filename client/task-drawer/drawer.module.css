@@ -74,9 +74,6 @@
   margin-top: 10px;
 }
 .taskMenu[role=menu] { background:var(--athena-panel); border-radius:14px; box-shadow:var(--athena-shadow-popover); }
-.cancelDialog.cancelDialog { width:min(406px, 100%); }
-.cancelDialog > div:first-of-type { margin:14px 0 22px; }
-.cancelDialog p { margin-top:6px; color:var(--athena-text-secondary); line-height:1.65; }
 .primary, .secondary, .danger, .link {
   min-height: 34px;
   box-sizing: border-box;

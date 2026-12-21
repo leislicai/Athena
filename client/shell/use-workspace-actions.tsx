@@ -60,11 +60,12 @@ export function useWorkspaceActions({
     })
   }, [conversation, library, startNewWork])
 
-  // The active modal consumes Escape at the document before it reaches the window.
+  // Native dialogs receive their cancel event after keydown has bubbled to the window.
   useEffect(() => {
     if (mode !== 'quick') return
     const hidePanel = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat ||
+        document.querySelector('dialog[open], [aria-modal="true"]')) return
       event.preventDefault()
       panel.hide()
     }

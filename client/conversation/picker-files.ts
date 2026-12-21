@@ -34,7 +34,7 @@ export function pickerLabels(t: (key: AthenaKey) => string, scope: ResourcePicke
   const canImport = typeof window !== 'undefined' && window.__DSH_FILE_PICKER__ !== undefined
   const related = scope === 'work' || scope === 'goal'
   return {
-    libraryLabel: t('library.title'), closeLabel: t('library.pickerClose'), confirmLabel: t('library.pickerConfirm'),
+    libraryLabel: t('library.title'), closeLabel: t('library.pickerClose'), dismissLabel: t('reply.close'), confirmLabel: t('library.pickerConfirm'),
     searchLabel: t(scope === 'folders' ? 'library.searchFolder' : scope === 'recent' ? 'library.recentSearch' : 'library.pickerSearch'),
     emptyLabel: t(related ? 'library.emptyRelations' : query.trim() ? 'library.noMatches' : !managed
       ? 'library.emptyFiles' : canImport ? 'library.managedDesktop' : 'library.managedWeb'),

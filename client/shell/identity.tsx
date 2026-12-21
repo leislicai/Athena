@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IconChevronLeftOutlineRegular, useModalLayer } from '@athena/platform/client-ui-primitives'
 import type { AthenaIdentity } from '@athena/contracts'
@@ -82,6 +82,10 @@ function IdentitySheet({ t, profile, close }: { t: Translate; profile: Profile; 
   const [failure, setFailure] = useState<AthenaKey | null>(null)
   const [memories, setMemories] = useState(false)
   const [discard, setDiscard] = useState(false)
+  const memoryLink = useRef<HTMLButtonElement>(null)
+  const resume = useRef<HTMLButtonElement>(null)
+  const name = useRef<HTMLInputElement>(null)
+  const previous = useRef({ memories, discard })
   const current = draft ?? value
   const dirty = current.name.trim() !== value.name || current.avatar !== value.avatar || current.style.trim() !== value.style
   const change = (patch: Partial<AthenaIdentity>) => {
@@ -96,6 +100,12 @@ function IdentitySheet({ t, profile, close }: { t: Translate; profile: Profile; 
     else close()
   }
   useModalLayer(dialog, true, back)
+  useLayoutEffect(() => {
+    if (discard) resume.current?.focus()
+    else if (previous.current.memories && !memories) memoryLink.current?.focus()
+    else if (previous.current.discard) name.current?.focus()
+    previous.current = { memories, discard }
+  }, [discard, memories])
   const upload = async (file: File) => {
     setBusy(true)
     try { change({ avatar: await avatarFromFile(file) }) }
@@ -123,8 +133,8 @@ function IdentitySheet({ t, profile, close }: { t: Translate; profile: Profile; 
       <p>{t(error ? 'identity.unavailable' : 'identity.loading')}</p>
       {error && <button type="button" onClick={() => void store.load()}>{t('identity.retry')}</button>}
     </div> : discard ? <div className={css.notice}>
-      <p>{t('identity.discardHint')}</p>
-      <button type="button" onClick={() => setDiscard(false)}>{t('identity.resume')}</button>
+      <p role="alert">{t('identity.discardHint')}</p>
+      <button type="button" ref={resume} onClick={() => setDiscard(false)}>{t('identity.resume')}</button>
       <button type="button" className={css.danger} onClick={close}>{t('identity.discard')}</button>
     </div> : <div className={css.body}>
       <div className={css.photo}>
@@ -140,7 +150,7 @@ function IdentitySheet({ t, profile, close }: { t: Translate; profile: Profile; 
         </div>
       </div>
       {failure && <p role="alert" className={css.danger}>{t(failure)}</p>}
-      <label>{t('identity.name')}<input type="text" value={current.name} disabled={busy} required maxLength={32}
+      <label>{t('identity.name')}<input type="text" ref={name} value={current.name} disabled={busy} required maxLength={32}
         onChange={event => change({ name: event.target.value })} /></label>
       <div className={css.style}>
         <label>{t('identity.style')}<textarea rows={4} placeholder={t('identity.example')} value={current.style}
@@ -152,7 +162,7 @@ function IdentitySheet({ t, profile, close }: { t: Translate; profile: Profile; 
         })}</div>
         <small>{t('identity.hint')}</small>
       </div>
-      <button className={css.link} type="button" disabled={busy} onClick={() => { setMemories(true); void memory.load() }}>
+      <button ref={memoryLink} className={css.link} type="button" disabled={busy} onClick={() => { setMemories(true); void memory.load() }}>
         <IconMemory size={20}/><span>{t('identity.memories')}<small>{t('identity.memoryHint')}</small></span>
         <IconChevronLeftOutlineRegular size={16}/>
       </button>

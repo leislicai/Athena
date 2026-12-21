@@ -1,4 +1,4 @@
-.dialog[role=dialog] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: min(580px, 100%); }
+.dialog[role=dialog] { width: min(580px, 100%); }
 .version, .index { color: var(--athena-muted); font-size: 12px; }
 .field, .stepFields, .steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .field textarea { resize: vertical; }
@@ -7,3 +7,11 @@
 .index { line-height: 36px; }
 .remove { width: 32px; height: 32px; padding: 0; background: transparent; }
 .remove:enabled:hover { color: var(--athena-danger); background: var(--athena-danger-soft); }
+
+.stepFields textarea { field-sizing: content; min-height: 36px; max-height: 10lh; padding-block: 7px; }
+.stepFields textarea:first-child { font-weight: 500; }
+.add { color: var(--athena-choice-ink); background: transparent; }
+@container (max-width: 400px) {
+  .step { grid-template-columns: 16px minmax(0, 1fr) 28px; gap: 4px; }
+  .remove { width: 28px; }
+}

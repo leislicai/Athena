@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { IconCloseOutlineRegular } from '@athena/platform/client-ui-primitives'
 import { References } from './submitted-references.tsx'
 import type { AthenaKey } from '../locales.ts'
 import type { LibraryStore } from '../state/library.ts'
@@ -7,6 +8,7 @@ import type { ConversationMessage, ConversationState } from '../state/shared-con
 import type { useMessageResources } from './use-message-resources.ts'
 import { SourceReview, type ReplySource } from './reply-source.tsx'
 import css from './reply-copy.module.css'
+import modal from '../theme/modal.module.css'
 
 type Inputs = {
   t: (key: AthenaKey) => string
@@ -93,6 +95,7 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
   }, [source])
 
   function requestClose() {
+    if (busy) return
     if (confirm) {
       setConfirm(false)
       input.current?.focus()
@@ -119,19 +122,27 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
     setStatus(await copy(draft) ? 'copied' : 'failed')
   }
 
-  return createPortal(<dialog ref={panel} className={css.dialog} aria-labelledby={title} aria-describedby={hint}
+  return createPortal(<dialog ref={panel} className={modal.native+' '+css.dialog} aria-labelledby={title} aria-describedby={hint}
     onKeyDown={event => {
-      if (event.key !== 'Escape') return
       event.stopPropagation()
-      if (source && !confirm && !event.nativeEvent.isComposing) {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return
+      if (busy || event.repeat) { event.preventDefault(); return }
+      if (source && !confirm) {
         event.preventDefault()
         setSource(undefined)
       }
     }}
-    onCancel={event => { event.preventDefault(); if (source && !confirm) setSource(undefined); else requestClose() }}>
+    onCancel={event => {
+      event.preventDefault()
+      if (busy) return
+      if (source && !confirm) setSource(undefined)
+      else requestClose()
+    }}>
     <header>
       <div><h2 id={title}>{t('reply.editCopy')}</h2><p id={hint}>{t('reply.copyHint')}</p></div>
-      <button type="button" className={css.close} aria-label={t('reply.close')} onClick={requestClose}>×</button>
+      <button type="button" className={css.close} aria-label={t('reply.close')} disabled={busy} onClick={requestClose}>
+        <IconCloseOutlineRegular size={18}/>
+      </button>
     </header>
     <div className={css.body}>
       {inputs.length > 0 && <aside data-reading={!!source}>
@@ -180,7 +191,7 @@ function CopyEditor(props: Inputs & { failed: boolean; dismiss: () => void }) {
       {status === 'failed' ? <span role="alert">{t('reply.manualCopy')}</span> :
         <span role="status">{status === 'copied' ? t('topics.copied') : ''}</span>}
       <button type="button" className={css.primary} disabled={!draft.trim() || busy}
-        onClick={() => void write()}>{t('reply.copyAll')}</button>
+        onClick={() => void write()}>{t(busy?'action.working':'reply.copyAll')}</button>
     </>}</footer>
   </dialog>, document.body)
 }

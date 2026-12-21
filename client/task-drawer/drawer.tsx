@@ -35,10 +35,10 @@ export function TaskDrawer({
     setInspected, inspected, executionInputs, wide, sizeLabel, setWide, editing
   } = useDrawerState({ library, state, onReadPlan, t })
   const {
-    setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
+    panel, setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
     setPickerSelection
   } = useDrawerInputs({
-    closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
+    modal, closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
     work, onReloadContext, libraryState, setCurrentPlan, readPlanRef
   })
   const { latest, outputs, renderFile, missing, previous, other, process } = useDrawerArtifacts({ detail, state, t, library })
@@ -51,7 +51,7 @@ export function TaskDrawer({
   return (
     <>
       {modal && <button type="button" aria-hidden="true" tabIndex={-1} className={css.scrim} onClick={onClose} />}
-      <aside className={`${pane.pane} ${css.drawer}`} data-status={detail?.status} data-work-details={wide ? 'wide' : 'normal'}
+      <aside ref={panel} className={`${pane.pane} ${css.drawer}`} data-status={detail?.status} data-work-details={wide ? 'wide' : 'normal'}
         role={modal ? 'dialog' : 'complementary'} aria-modal={modal || undefined} aria-label={t('work.drawer.title')}>
         <DetailHeader title={t('work.drawer.title')} icon={<IconChecklistOutlineRegular size={19} />}
           closeLabel={t('work.drawer.close')} closeRef={closeButton} onClose={onClose}>

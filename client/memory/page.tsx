@@ -4,7 +4,8 @@ import { useRef, useState, useSyncExternalStore } from 'react'
 import type { AthenaMemoryRow, AthenaMemoryState } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import type { MemoryStore } from '../state/memory.ts'
-import { IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, IconSearchOutlineRegular, Menu, useModalLayer } from '@athena/platform/client-ui-primitives'
+import { IconChevronLeftOutlineRegular, IconEllipsisOutlineRegular, IconSearchOutlineRegular, Menu } from '@athena/platform/client-ui-primitives'
+import { ConfirmDialog } from '../theme/confirm-dialog.tsx'
 import { IconMemory } from '../shell/nav-icons.tsx'
 import ui from '../theme/page.module.css'
 import css from './memory.module.css'
@@ -22,6 +23,7 @@ const GROUPS: readonly AthenaMemoryState[] = ['active', 'pending', 'archived']
 export function MemoryPage({ t, store, onOpenTask, onBack }: Props) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
   const [menuId, setMenuId] = useState<string | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement | null>(null)
   const filtered = Boolean(state.query.trim())
   const [adding, setAdding] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -29,9 +31,6 @@ export function MemoryPage({ t, store, onOpenTask, onBack }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<AthenaMemoryRow | null>(null)
-
-  const dialog = useRef<HTMLElement>(null)
-  useModalLayer(dialog, deleteTarget !== null, () => setDeleteTarget(null))
 
   const submit = async (): Promise<void> => {
     const text = content.trim()
@@ -65,7 +64,7 @@ export function MemoryPage({ t, store, onOpenTask, onBack }: Props) {
   return (
     <section className={`${ui.page} ${css.page} ${onBack ? css.compact : ''}`}>
       {onBack ? <header className={css.top}>
-        <button type="button" className={css.back} aria-label={t('identity.back')} onClick={onBack}><IconChevronLeftOutlineRegular size={19}/></button>
+        <button type="button" autoFocus className={css.back} aria-label={t('identity.back')} onClick={onBack}><IconChevronLeftOutlineRegular size={19}/></button>
         <h1>{t('identity.memories')}</h1>
         {add}
       </header> : <header className={ui.heading}>
@@ -145,25 +144,28 @@ export function MemoryPage({ t, store, onOpenTask, onBack }: Props) {
                 if (action === 'edit') beginEdit(row)
                 if (action === 'archive') void store.archive(row)
                 if (action === 'restore') void store.restore(row)
-                if (action === 'delete') setDeleteTarget(row)
+                if (action === 'delete') {
+                  menuTrigger.current?.focus({ preventScroll: true })
+                  setDeleteTarget(row)
+                }
               }}
               anchor={<button type="button" className={css.more} disabled={busy || adding || editingId !== null}
                 aria-label={t('catalog.more')} aria-haspopup="menu" aria-expanded={menuId === identity}
-                onClick={() => setMenuId(menuId === identity ? null : identity)}><IconEllipsisOutlineRegular size={18}/></button>}/>}
+                onClick={event => {
+                  menuTrigger.current = event.currentTarget
+                  setMenuId(menuId === identity ? null : identity)
+                }}><IconEllipsisOutlineRegular size={18}/></button>}/>}
           </article>
         })}
       </div>
       {state.nextCursor !== undefined ? <button className={ui.more} type="button" disabled={state.loading} onClick={() => void store.load(true)}>{state.loading ? t('memory.loading') : t('memory.more')}</button> : null}
 
-      {deleteTarget !== null ? <div className={ui.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null) }}>
-        <section ref={dialog} className={ui.dialog} role="alertdialog" aria-modal="true" aria-labelledby="memory-delete-title">
-          <h2 id="memory-delete-title">{t('memory.deleteTitle')}</h2><p>{t('memory.deleteWarning')}</p>
-          <div className={ui.actions}>
-            <button data-modal-autofocus type="button" onClick={() => setDeleteTarget(null)}>{t('memory.cancel')}</button>
-            <button type="button" className={css.danger} disabled={state.busyId !== null} onClick={() => { const row = deleteTarget; setDeleteTarget(null); void store.permanentlyDelete(row) }}>{t('memory.deleteConfirm')}</button>
-          </div>
-        </section>
-      </div> : null}
+      {deleteTarget && <ConfirmDialog t={t} title={t('memory.deleteTitle')} target={deleteTarget.content}
+        cancel={t('memory.cancel')} confirm={t('memory.deleteConfirm')} disabled={state.busyId !== null}
+        failure={t('memory.actionError')} onClose={() => setDeleteTarget(null)}
+        onConfirm={() => store.permanentlyDelete(deleteTarget)}>
+        <p>{t('memory.deleteWarning')}</p>
+      </ConfirmDialog>}
     </section>
   )
 }

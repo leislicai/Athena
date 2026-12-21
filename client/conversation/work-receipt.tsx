@@ -1,10 +1,12 @@
 /** Visible progress while work runs and an optional account of what was used afterwards. */
 
 import { useEffect, useRef, useState } from 'react'
+import { IconCloseOutlineRegular } from '@athena/platform/client-ui-primitives'
 import type { AthenaContextRequestSnapshotValue } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import type { TurnWork } from '../state/turn-work.ts'
 import { PagePreview } from '../library/artifact-card.tsx'
+import modal from '../theme/modal.module.css'
 import css from './work-receipt.module.css'
 
 type Translate = (key: AthenaKey) => string
@@ -90,7 +92,8 @@ export function WorkReceipt({ t, requestId, trace, onRead, onOpenFile, output, r
       setOpen(!open)
       if (!open && data === undefined) load()
     }}>{t(open ? 'reply.record.hide' : 'reply.record.show')}</button>
-    {!open ? null : <dialog ref={panel} className={css.recordBody} aria-label={t('reply.record.show')}
+    {!open ? null : <dialog ref={panel} className={modal.native+' '+css.recordBody} aria-label={t('reply.record.show')}
+      onKeyDown={event => event.stopPropagation()}
       onClose={() => setOpen(false)} onClick={event => {
         if (event.target !== panel.current) return
         const bounds = event.currentTarget.getBoundingClientRect()
@@ -98,8 +101,11 @@ export function WorkReceipt({ t, requestId, trace, onRead, onOpenFile, output, r
       }}>
       <header>
         <div><small>{t('topics.runDone')}</small><strong>{title || t('chat.expandRuns')}</strong></div>
-        <button type="button" className={css.close} aria-label={t('reply.record.hide')} onClick={() => panel.current?.close()}>×</button>
+        <button type="button" className={css.close} aria-label={t('reply.record.hide')} onClick={() => panel.current?.close()}>
+          <IconCloseOutlineRegular size={18}/>
+        </button>
       </header>
+      <div className={css.contents}>
       <section className={css.timeline}>
         <ol>
           <li>{t('topics.runStart')} <time>{(run?.startedAt ?? snapshots[0]?.createdAt) ?
@@ -136,6 +142,7 @@ export function WorkReceipt({ t, requestId, trace, onRead, onOpenFile, output, r
         <ul>{memories.map((row, index) => <li key={index}>{row.content}</li>)}</ul>
       </section>}
       {data != null && !run && !output?.length && snapshots.length === 0 && files.length === 0 && memories.length === 0 && actions.length === 0 ? <p>{t('reply.record.empty')}</p> : null}
+      </div>
       </div>
     </dialog>}
   </div>

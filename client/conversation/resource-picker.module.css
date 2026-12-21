@@ -1,10 +1,6 @@
 .dialog[role=dialog] {
-  display: flex;
-  flex-direction: column;
   width: min(818px, 100%);
   height: min(566px, 100%);
-  padding: 0;
-  overflow: hidden;
   --rule: 1px solid var(--athena-chat-line);
 }
 .header, .sidebar button, .path, .directory, .fileRow, .fileLabel, .footer, .actions, .selected, .chip {
@@ -44,8 +40,9 @@
 }
 .body {
   flex: 1;
-  min-height: 0;
+  min-height: 110px;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: 168px minmax(0, 1fr);
 }
 .sidebar, .fileList, .selected {
@@ -177,17 +174,17 @@
 .version option { background: var(--athena-panel); color: var(--athena-text); }
 .notice { flex: none; padding: 8px 20px; border-top: var(--rule); }
 .notice[role=alert] { color: var(--athena-danger); }
-.footer {
+.dialog .footer {
   flex: none;
+  justify-content: flex-start;
   border-top: var(--rule);
   padding: 14px 20px 14px 24px;
   gap: 14px;
   color: var(--athena-text-secondary);
   font-size: 13px;
 }
-.footer > span { flex: none; font-variant-numeric: tabular-nums; }
-.actions { flex: none; gap: 6px; margin-left: auto; }
-.actions button:last-child { min-width: 80px; }
+.footer > span { font-variant-numeric: tabular-nums; }
+.footer .actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .selected { flex: 1; flex-wrap: wrap; gap: 6px; max-height: 70px; }
 .chip {
   flex: none;
@@ -214,7 +211,7 @@
 }
 .chip button:enabled:hover { background: var(--athena-active); color: var(--athena-text); }
 @media (max-width: 760px) {
-  .body { display: flex; flex-direction: column; }
+  .body { display: flex; flex-direction: column; min-height: 150px; }
   .sidebar {
     flex: none;
     flex-direction: row;
@@ -239,12 +236,14 @@
   .fileLabel { gap: 6px; }
   .fileLabel svg { width: 20px; }
   .preview { padding-inline: 6px; }
-  .footer { padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
-  .selected { order: -1; flex: 0 0 100%; max-height: 32px; }
+  .dialog .footer { padding: 10px 14px; flex-wrap: wrap; gap: 8px; }
+  .selected { order: -1; flex: 0 0 100%; flex-wrap: nowrap; scrollbar-width: none; }
+  .chip { max-width: 76%; }
+  .notice { padding: 6px 14px; }
 }
 @media (max-height: 500px) {
   .header { padding-block: 7px; }
-  .footer { padding-block: 7px; }
+  .dialog .footer { padding-block: 7px; }
   .selected { max-height: 32px; }
   .path { height: 36px; }
 }

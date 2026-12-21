@@ -46,12 +46,13 @@ function FeatureSwitch({t, feature, checked, disabled, change}: Labels & {
       <div className={css.title}><span id={id}>{label}</span>
         <span aria-hidden="true" className={css.state} data-active={checked}>{t(checked ? 'lab.on' : 'lab.off')}</span>
       </div>
-      <p className={css.detail} id={id+'-detail'}>{t(`lab.${feature}Detail`)}</p>
-      {feature === 'guide' && !checked && <p className={css.detail} id={id+'-off'}>{t('lab.guideOff')}</p>}
+      <p className={css.detail} id={id+'-detail'}>
+        {t(feature === 'guide' && !checked ? 'lab.guideOff' : `lab.${feature}Detail`)}
+      </p>
     </div>
     <div className={css.controls}>
       <button type="button" className={css.toggle} role="switch" aria-checked={checked}
-        aria-labelledby={id} aria-describedby={feature === 'guide' && !checked ? id+'-detail '+id+'-off' : id+'-detail'}
+        aria-labelledby={id} aria-describedby={id+'-detail'}
         disabled={disabled} onClick={change}>
         <span className={css.switch} aria-hidden="true" />
       </button>
@@ -78,22 +79,17 @@ function QuestionPreference({t, preference, saving, update}: Labels & {
   return <section className={css.preference} aria-label={t('lab.preference')}>
     <div className={css.prefTitle}>
       <strong>{t('lab.preference')}</strong>
-      <span aria-live="polite" aria-atomic="true">{t('lab.effective')} · {t(`lab.${effective}`)}</span>
+      {mode === 'auto' && <span aria-live="polite" aria-atomic="true">{t('lab.effective')} · {t(`lab.${effective}`)}</span>}
     </div>
-    <div className={css.choices} role="group" aria-label={t('lab.preference')} aria-describedby={id}>
+    <div className={css.choices} role="group" aria-label={t('lab.preference')}>
       {(['auto', 'fewer', 'balanced', 'more'] as const).map(choice =>
         <button key={choice} type="button" disabled={saving} aria-pressed={mode === choice}
+          aria-description={t(`lab.preference.${choice}`)}
           onClick={() => {
             setConfirm(false)
             if (choice !== mode) update({action:'set', mode:choice})
           }}>{t(`lab.${choice}`)}</button>)}
     </div>
-    <p className={css.detail} id={id}>{t(`lab.preference.${mode}`)}</p>
-    <details className={css.explainer}>
-      <summary>{t('lab.ratingHelp')}</summary>
-      <p className={css.detail}>{t('lab.how')}</p>
-      <p className={css.detail}>{t('lab.manual')}</p>
-    </details>
     {(votes.length > 0 || mode !== 'auto') && <div className={css.prefActions}>
       {votes.length > 0 && <span>{(['missed', 'right', 'excess'] as const).map(key =>
         t(`lab.${key}`) + ' ' + votes.filter(v => v.value === key).length).join(' · ')}</span>}

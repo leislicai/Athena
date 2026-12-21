@@ -22,6 +22,3 @@
 .more { width: 30px; height: 30px; background: transparent; padding: 0; color: var(--athena-text-secondary); }
 .more:is(:enabled:hover, [aria-expanded=true]) { background: var(--athena-panel); color: var(--athena-text); }
 .menu[role=menu] { background: var(--athena-panel); border-radius: 14px; box-shadow: var(--athena-shadow-popover); }
-.dialog > p { margin-block: 12px 22px; }
-.danger { color: var(--athena-danger); }
-.danger:enabled:hover { background: var(--athena-danger-soft); }

@@ -249,7 +249,9 @@ it('closes the preview on Escape without invoking any file action', () => {
     linesLabel="行" continueLabel="继续" closeLabel="关闭" openSourceLabel="打开" downloadLabel="下载"
     revealLabel="查看位置" extractingLabel="解析中" extractionErrorLabel="未完成解析" text="样例"
     loading={false} readable hasMore={false} onClose={close} onReadMore={action} onOpenSource={action} />)
-  fireEvent.keyDown(screen.getByRole('button', { name: '关闭' }), { key: 'Escape' })
+  const exit = screen.getByRole('button', { name: '关闭' })
+  expect(document.activeElement).toBe(exit)
+  fireEvent.keyDown(exit, { key: 'Escape' })
   expect(close).toHaveBeenCalledOnce()
   expect(action).not.toHaveBeenCalled()
 })
@@ -272,7 +274,7 @@ it('reuses Markdown for headings, GFM tables and tasks, switching to literal sou
   expect(screen.getByText('核对清单').tagName).toBe('STRONG')
   expect(screen.getByRole('checkbox')).toHaveProperty('checked',true)
   fireEvent.click(screen.getByRole('button', {name:'源码'}))
-  expect(view.container.querySelector('pre')?.textContent).toBe(props.text)
+  expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(props.text)
   expect(screen.queryByRole('table')).toBeNull()
   fireEvent.click(screen.getByRole('button', {name:'预览'}))
   fireEvent.click(screen.getByRole('button', {name:'下载'}))
@@ -280,7 +282,7 @@ it('reuses Markdown for headings, GFM tables and tasks, switching to literal sou
   expect(props.onReadMore).not.toHaveBeenCalled()
   view.rerender(<ResourceReader {...props} fileName="样例.txt" identity="other" />)
   expect(screen.queryByRole('button', {name:'源码'})).toBeNull()
-  expect(view.container.querySelector('pre')?.textContent).toBe(props.text)
+  expect(screen.getByRole('dialog').querySelector('pre')?.textContent).toBe(props.text)
 })
 
 it('quotes a literal source slice across formatting and drops it when the reader changes modes', async () => {
@@ -307,7 +309,7 @@ it('quotes only the selected characters across Office paragraphs and never quote
   const blocks = ['前言甲乙','丙丁','戊己附注'].map((text, ordinal) => ({
     text, ordinal, blockId:String(ordinal), kind:'paragraph' as const, location:{kind:'docx-paragraph' as const,paragraph:ordinal},
   }))
-  const view = render(<ResourceReader {...props} blocks={blocks} fileName="sample.docx"/>)
+  render(<ResourceReader {...props} blocks={blocks} fileName="sample.docx"/>)
   const range = document.createRange()
   range.setStart(screen.getByText('前言甲乙').firstChild!,2)
   range.setEnd(screen.getByText('戊己附注').firstChild!,2)
@@ -318,7 +320,7 @@ it('quotes only the selected characters across Office paragraphs and never quote
   const quote = screen.getByRole('button',{name:props.quoteLabel})
   fireEvent.click(quote)
   expect(props.onQuote).toHaveBeenCalledWith('甲乙\n丙丁\n戊己',{blockIds:['0','1','2'],location:blocks[0]!.location})
-  const label = view.container.querySelector('article small')!
+  const label = screen.getByRole('dialog').querySelector('article small')!
   selection.selectAllChildren(label)
   fireEvent.mouseUp(label)
   expect(quote.hasAttribute('disabled')).toBe(true)
@@ -356,5 +358,5 @@ it('retains rendered content on pagination and never injects raw HTML', () => {
   expect(screen.getByRole('heading',{name:'第一页'})).toBeTruthy()
   view.rerender(<ResourceReader {...props} hasMore={false} text={props.text+'\n\n## 第二页'}/>)
   expect(screen.getByRole('heading',{name:'第二页'})).toBeTruthy()
-  expect(view.container.querySelector('script')).toBeNull()
+  expect(screen.getByRole('dialog').querySelector('script')).toBeNull()
 })

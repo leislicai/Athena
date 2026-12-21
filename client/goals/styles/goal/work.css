@@ -57,7 +57,3 @@ button.more[aria-expanded=true] { background:var(--soft); }
 }
 .workFoot button:hover:enabled { background:var(--athena-choice); }
 .menu[role=menu] { background:var(--athena-panel); border-radius:14px; box-shadow:var(--athena-shadow-popover); }
-.confirmDialog.confirmDialog { width:min(420px,100%); display:grid; gap:16px; overflow-wrap:anywhere; }
-.confirmDialog p { margin:6px 0 0; color:var(--athena-text-secondary); line-height:1.65; }
-.confirmDialog .danger { background:var(--athena-danger); color:white; }
-.confirmDialog .danger:enabled:hover { background:color-mix(in srgb,var(--athena-danger) 86%,black); }

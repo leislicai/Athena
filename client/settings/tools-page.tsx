@@ -97,7 +97,7 @@ export function ToolsPage({ t, store, state }: {
         </>}
       </section>
     </div>
-    {sourcesOpen ? <ToolSources state={state} store={store} close={() => setSourcesOpen(false)} /> : null}
+    {sourcesOpen ? <ToolSources t={t} state={state} store={store} close={() => setSourcesOpen(false)} /> : null}
   </section>
 }
 

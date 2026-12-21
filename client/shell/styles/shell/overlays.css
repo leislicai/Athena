@@ -102,27 +102,6 @@
 @media (hover: hover) {
   .chatRow:not(:hover, :focus-within, :has([aria-current])) .chatAction { opacity: 0; }
 }
-.chatEditor {
-  width: min(360px, 90vw); box-sizing: border-box; padding: 0;
-  color: var(--athena-text); background: var(--athena-panel); border: 1px solid var(--athena-border);
-  box-shadow: var(--athena-shadow-dialog); border-radius: var(--athena-radius-xl);
-}
-.chatEditor[data-review=true] { width: min(424px, 92vw); }
-.chatEditor ul { margin: 0; padding: 12px 14px 12px 32px; border-radius: 12px; background: var(--athena-chat-hover); line-height: 1.65; }
-.chatEditor li + li { margin-top: 4px; }
-.chatEditor[data-review=true] button[data-danger] { color: white; background: var(--athena-danger, #c24e43); }
-.chatEditor::backdrop { background: var(--athena-scrim); }
-.chatEditor form { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: 20px; font-size: 14px; overflow-wrap: anywhere; }
-.chatEditor strong { font-size: 16px; }
-.chatEditor input { min-width: 0; border: 1px solid var(--athena-border); border-radius: 10px; padding: 10px; font: inherit; color: inherit; background: transparent; }
-.chatEditor p { margin: 0; color: var(--athena-text-secondary); line-height: 1.6; }
-.chatEditor :is(footer, div) { display: flex; gap: 6px; flex-wrap: wrap; }
-.chatEditor footer { justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--athena-border); }
-.chatEditor button { border: 0; border-radius: 10px; padding: 8px 12px; cursor: pointer; color: inherit; background: var(--athena-chat-hover); font: inherit; }
-.chatEditor button:disabled { opacity: .5; cursor: default; }
-.chatEditor button[data-danger], .chatEditor p[role=alert] { color: var(--athena-danger, #c24e43); }
-.chatEditor :focus-visible { outline: 2px solid var(--athena-marker); }
-
 .quickOpen { position: relative; }
 :is(.quickOpen, .identity)[data-pending]::before,
 :is(.quickOpen, .identity)[data-unread]::after {

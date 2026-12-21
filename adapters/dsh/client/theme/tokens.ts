@@ -22,6 +22,7 @@ const glyphs: readonly IconSymbolId[] = [
   'dsw-icon-pin-outline-regular', 'dsw-icon-pin-fill-regular', 'dsw-icon-check-circle-outline-regular',
   'dsw-icon-deliver-doc-regular', 'dsw-icon-folder-open-outline-regular', 'dsw-icon-refresh-outline-regular',
   'dsw-icon-plus-outline-regular', 'dsw-icon-goal-outline-regular',
+  'dsw-icon-archive-outline-regular', 'dsw-icon-archive-off-outline-regular',
   // The shared schedule manager also renders controls inside portals.
   'dsw-icon-clock-outline-regular',
   'dsw-icon-ellipsis-outline-regular', 'dsw-icon-pause-outline-regular', 'dsw-icon-play-outline-regular',

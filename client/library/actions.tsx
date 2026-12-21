@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useModalLayer } from '@athena/platform/client-ui-primitives'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { IconCloseOutlineRegular, useModalLayer } from '@athena/platform/client-ui-primitives'
 import type { AthenaLibraryFileValue as File } from '@athena/contracts'
 import type { LibraryPageProps, LibraryRootView } from './types.ts'
 import { formatSize, type Translate } from './records.tsx'
+import { ConfirmDialog } from '../theme/confirm-dialog.tsx'
+import { EditorDialog } from '../theme/editor-dialog.tsx'
 import ui from '../theme/page.module.css'
+import modal from '../theme/modal.module.css'
 import css from './library.module.css'
 
 export type Action = {kind:'create';files:readonly File[]}
@@ -16,15 +20,24 @@ export type Action = {kind:'create';files:readonly File[]}
   | {kind:'drop';items:{name:string;path:string;folder:boolean}[]}
   | {kind:'save';root:LibraryRootView;path:string;name:string}
 
-function Dialog({title,close,children,t}:{title:string;close:()=>void;children:ReactNode;t:Translate}) {
+function Dialog({title,close,children,t,actions}:{title:string;close:()=>void;children:ReactNode;t:Translate;actions?:ReactNode}) {
   const ref = useRef<HTMLElement>(null)
+  const heading = useId()
   useModalLayer(ref,true,close)
-  return <div className={ui.backdrop} role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
-    <section role="dialog" aria-modal="true" aria-label={title} ref={ref} className={ui.dialog+' '+css.dialog}>
-      <div className={css.heading}><h2>{title}</h2><button type="button" aria-label={t('library.cancel')} onClick={close}>×</button></div>
-      {children}
+  return createPortal(<div className={ui.backdrop} onClick={e=>{if(e.target===e.currentTarget)close()}}>
+    <section role="dialog" aria-modal="true" aria-labelledby={heading} ref={ref} className={ui.dialog+' '+modal.frame}>
+      <header className={modal.header}>
+        <h2 id={heading}>{title}</h2>
+        {!actions&&<button type="button" aria-label={t('reply.close')} className={modal.close} onClick={close}>
+          <IconCloseOutlineRegular size={18}/></button>}
+      </header>
+      <div className={modal.body+' '+css.choices}>{children}</div>
+      {actions&&<footer className={modal.footer}>
+        <button type="button" data-modal-autofocus onClick={close}>{t('library.cancel')}</button>
+        {actions}
+      </footer>}
     </section>
-  </div>
+  </div>,document.body)
 }
 
 export function Actions({p,t,action,set,run,join,organize}:{
@@ -36,12 +49,16 @@ export function Actions({p,t,action,set,run,join,organize}:{
   const local=p.roots.find(root=>root.kind==='managed')
   const target=p.mode==='folders'&&local&&p.selectedRootId===local.rootId&&p.relativePath?.split('/')[0]!=='03_工作文件'
     ? p.relativePath??'' : undefined
-  const dialog=(title:string,body:ReactNode)=><Dialog title={title} close={close} t={t}>{body}</Dialog>
-  const confirm=(title:string,info:string,label:string,fn:()=>void)=>dialog(title,<><p>{info}</p>
-    <div className={ui.actions}><button onClick={close}>{t('library.cancel')}</button>
-      <button className={ui.primary} onClick={()=>{close();fn()}}>{label}</button></div></>)
+  const dialog=(title:string,body:ReactNode,actions?:ReactNode)=>
+    <Dialog key={action.kind} title={title} close={close} t={t} actions={actions}>{body}</Dialog>
+  const menu=(name:string,body:ReactNode)=>dialog(t('library.more'),<>
+    <strong className={css.itemName}>{name}</strong>{body}
+  </>)
+  const confirm=(title:string,info:ReactNode,label:string,fn:()=>void)=>dialog(title,info,
+    <button className={modal.primary} onClick={()=>{close();fn()}}>{label}</button>)
+  const details=(name:string,hint:string)=><><strong className={css.itemName}>{name}</strong><p>{hint}</p></>
   switch(action.kind){
-    case 'drop':return confirm(t('library.drop'),action.items.map(i=>i.name).join(' · ')+' — '+t('library.dropHint'),t('library.add'),()=>run(async()=>{
+    case 'drop':return confirm(t('library.drop'),details(action.items.map(i=>i.name).join(' · '),t('library.dropHint')),t('library.add'),()=>run(async()=>{
       if(!store)return
       for(const item of action.items) {
         if(item.folder) { if(!await store.attachRoot(item.path))throw new Error('attach') }
@@ -49,20 +66,16 @@ export function Actions({p,t,action,set,run,join,organize}:{
       }
       if(target===undefined)p.onModeChange('all')
     }))
-    case 'reconnect':return confirm(action.root.name,t('library.relinkHint'),t('library.choose'),()=>run(async()=>{
+    case 'reconnect':return confirm(t('library.reattach'),details(action.root.name,t('library.relinkHint')),t('library.choose'),()=>run(async()=>{
       if(!await p.onReconnect?.(action.root.rootId))throw new Error('reconnect')
     },false))
     case 'joinError':return dialog(t('library.join'),<p>{t('library.unsupportedRef')}</p>)
-    case 'chooseVersion':return dialog(action.file.name,<>
-      <p>{t(action.changed?'library.changedHint':'library.checkFailed')}</p>
-      <div className={ui.actions}>
-        <button onClick={close}>{t('library.cancel')}</button>
-        <button onClick={()=>{close();action.resume(action.file)}}>{t('library.savedCopy')}</button>
-        {action.changed&&<button className={ui.primary} onClick={()=>run(async()=>{
-          const {rootId,relativePath}=action.file
-          if(rootId&&relativePath&&store)action.resume(await store.adopt(rootId,relativePath))
-        })}>{t('library.newCopy')}</button>}
-      </div>
+    case 'chooseVersion':return dialog(t('library.version'),details(action.file.name,t(action.changed?'library.changedHint':'library.checkFailed')),<>
+      <button className={action.changed?undefined:modal.primary} onClick={()=>{close();action.resume(action.file)}}>{t('library.savedCopy')}</button>
+      {action.changed&&<button className={modal.primary} onClick={()=>run(async()=>{
+        const {rootId,relativePath}=action.file
+        if(rootId&&relativePath&&store)action.resume(await store.adopt(rootId,relativePath))
+      })}>{t('library.newCopy')}</button>}
     </>)
     case 'create':return dialog(t('library.create'),<>
       {action.files.length>0&&<p>{t('library.fromSelection')} · {action.files.map(file=>file.name).join('、')}</p>}
@@ -72,16 +85,16 @@ export function Actions({p,t,action,set,run,join,organize}:{
     case 'add':return dialog(t('library.add'),<>
       <button disabled={!p.canImportFile} onClick={()=>set({kind:'copy'})}>{target===undefined?l.importFile:t('library.importHere')}<small>{t(!p.canImportFile?'library.notAvailable':target===undefined?'library.copyHint':'library.importHint')}</small></button>
       <button disabled={!p.canAttachFolder} onClick={()=>set({kind:'attach'})}>{l.attachFolder}<small>{t(p.canAttachFolder?'library.attachHint':'library.folderUnavailable')}</small></button></>)
-    case 'attach':return confirm(l.attachFolder,t('library.attachHint'),t('library.choose'),p.onPickRoot)
+    case 'attach':return confirm(l.attachFolder,<p>{t('library.attachHint')}</p>,t('library.choose'),p.onPickRoot)
     case 'copy':return confirm(target===undefined?l.importFile:t('library.importHere'),
-      target===undefined?t('library.copyHint'):[local?.name,target].filter(Boolean).join(' / ')+' · '+t('library.importHint'),l.importFile,()=>p.onPickFile(target))
+      target===undefined?<p>{t('library.copyHint')}</p>:details([local?.name,target].filter(Boolean).join(' / '),t('library.importHint')),l.importFile,()=>p.onPickFile(target))
     case 'directoryMenu':{
       const {path}=action
-      if(path.split('/')[0]==='03_工作文件')return dialog(path,<>
+      if(path.split('/')[0]==='03_工作文件')return menu(path,<>
         <p>{t('library.workFolderHint')}</p>
         <button onClick={()=>{close();p.onModeChange('work')}}>{l.work}</button>
       </>)
-      return dialog(path,<>
+      return menu(path,<>
         {path==='00_待整理'&&<p>{t('library.inboxHint')}</p>}
         <button onClick={()=>{close();p.onOpenDirectory(path)}}>{l.artifactOpen}</button>
         <button onClick={()=>set({kind:'newDirectory',path})}>{t('library.newFolder')}</button>
@@ -97,7 +110,7 @@ export function Actions({p,t,action,set,run,join,organize}:{
     case 'moveFile':return local&&<LocalEditor p={p} t={t} action={action} local={local} close={close}/>
     case 'folderMenu':{
       const {root}=action
-      if(root.kind==='managed')return dialog(root.name,<>
+      if(root.kind==='managed')return menu(root.name,<>
         <p>{root.displayPath} · {formatSize(root.totalVersionBytes??0)}</p>
         <button onClick={()=>set({kind:'renameFolder',root})}>{t('library.renameFolder')}</button>
         {root.customLabel&&<button onClick={()=>store&&run(()=>store.editManaged({action:'reset'}),false)}>{t('library.resetRoot')}</button>}
@@ -106,7 +119,7 @@ export function Actions({p,t,action,set,run,join,organize}:{
         <button onClick={()=>store&&run(()=>store.editManaged({action:root.sidebarHidden?'show':'hide'}),false)}>
           {t(root.sidebarHidden?'library.showRoot':'library.hideRoot')}<small>{t('library.localHint')}</small></button>
       </>)
-      return dialog(root.name,<>
+      return menu(root.name,<>
         <p>{root.displayPath}</p>
         <button onClick={()=>set({kind:'renameFolder',root})}>{t('library.renameFolder')}</button>
         <button onClick={()=>set({kind:'editFolder',root})}>{t('library.editFolder')}</button>
@@ -117,22 +130,29 @@ export function Actions({p,t,action,set,run,join,organize}:{
     }
     case 'renameFolder':
     case 'editFolder':return <FolderEditor p={p} t={t} root={action.root} edit={action.kind==='editFolder'} close={close}/>
-    case 'detach':return confirm(t('library.removeFolder')+' · '+action.root.name,
-      action.root.displayPath+' — '+t('library.detachHint')+' '+formatSize(action.root.savedBytes??0),
-      t('library.removeFolder'),()=>run(async()=>{await p.onDetachRoot(action.root.rootId)},false))
-    case 'save':return confirm(action.name,t('library.saveHint'),t('library.save'),()=>run(async()=>{
+    case 'detach':return <ConfirmDialog t={t} title={t('library.removeFolder')} target={action.root.name}
+      cancel={t('library.cancel')} confirm={t('library.removeFolder')} onClose={close}
+      onConfirm={()=>{run(async()=>{await p.onDetachRoot(action.root.rootId)},false)}}>
+      <p>{t('library.detachHint')} {formatSize(action.root.savedBytes??0)}</p>
+      <small>{action.root.displayPath}</small>
+    </ConfirmDialog>
+    case 'save':return confirm(t('library.save'),details(action.name,t('library.saveHint')),t('library.save'),()=>run(async()=>{
       if(!store)return
       const file=await store.adopt(action.root.rootId,action.path)
       p.onOpenLinkedFile(file.fileId,file.currentVersionId)
     }))
-    case 'remove':return confirm(action.file.name,t('library.removeHint'),t('library.remove'),()=>organize([action.file],'remove'))
-    case 'update':return confirm(action.file.name,t('library.adoptHint'),t('library.adopt'),()=>run(async()=>{
+    case 'remove':return <ConfirmDialog t={t} title={t('library.remove')} target={action.file.name}
+      cancel={t('library.cancel')} confirm={t('library.remove')} onClose={close}
+      onConfirm={()=>{organize([action.file],'remove')}}>
+      <p>{t('library.removeHint')}</p>
+    </ConfirmDialog>
+    case 'update':return confirm(t('library.adopt'),details(action.file.name,t('library.adoptHint')),t('library.adopt'),()=>run(async()=>{
       const {rootId,relativePath}=action.file
       if(rootId && relativePath)await store?.adopt(rootId,relativePath)
     }))
     case 'more':{
       const f=action.file
-      return dialog(f.name,<>
+      return menu(f.name,<>
         <p>{formatSize(f.bytes??0)} · {f.displayPath}</p>
         {f.sourcePath && f.sourcePath!==f.displayPath && <p>{l.origin}　{f.sourcePath}</p>}
         {f.workId&&f.workTitle&&<button onClick={()=>{close();p.onOpenRelatedWork(f.workId!)}}>{t('library.workSource')} · {f.workTitle} ›</button>}
@@ -180,8 +200,9 @@ function FolderEditor({p,t,root,edit,close}:{
       setPending(false)
     }
   }
-  return <Dialog t={t} title={t(edit?'library.editFolder':'library.renameFolder')} close={()=>{if(!pending)close()}}>
-    <form className={css.folderForm} onSubmit={e=>{e.preventDefault();void submit()}}>
+  return <EditorDialog title={t(edit?'library.editFolder':'library.renameFolder')} fields={css.folderForm}
+    cancel={t('library.cancel')} submit={pending?p.labels.loading:t('library.folderSave')} busy={pending}
+    disabled={!canSave} error={error} onCancel={close} onSubmit={()=>void submit()}>
       <label>{t('library.folderName')}
         <input data-modal-autofocus required maxLength={128} value={name} onFocus={e=>e.currentTarget.select()}
           disabled={pending} onChange={e=>{setName(e.target.value);setError('')}}/>
@@ -191,16 +212,10 @@ function FolderEditor({p,t,root,edit,close}:{
         <div className={css.pathRow}><span>{p.labels.location}</span>
           <button type="button" disabled={pending||!p.canAttachFolder||!p.pickRootPath} onClick={()=>void pick()}>{t('library.changeLocation')}</button>
         </div>
-        <strong>{path}</strong>
+        <strong className={modal.target}>{path}</strong>
         <p>{t(p.canAttachFolder&&p.pickRootPath?'library.locationHint':'library.folderUnavailable')}</p>
       </>}
-      {error&&<p role="alert" className={css.warning}>{error}</p>}
-      <div className={ui.actions}>
-        <button type="button" disabled={pending} onClick={close}>{t('library.cancel')}</button>
-        <button type="submit" className={ui.primary} disabled={!canSave}>{pending?p.labels.loading:t('library.folderSave')}</button>
-      </div>
-    </form>
-  </Dialog>
+  </EditorDialog>
 }
 
 type LocalAction = Extract<Action,{kind:'newDirectory'|'renameDirectory'|'deleteDirectory'|'directoryMenu'|'moveFile'}>
@@ -251,10 +266,12 @@ function LocalEditor({p,t,action,local,close}:{
       close()
     }catch{setPending(false);setError(true)}
   }
-  return <Dialog title={title} close={()=>{if(!pending)close()}} t={t}>
-    <form className={css.folderForm} onSubmit={e=>{e.preventDefault();void save()}}>
+  return <EditorDialog title={title} fields={css.folderForm} cancel={t('library.cancel')} destructive={remove}
+    submit={pending?p.labels.loading:t(moving?'library.moveHere':remove?'library.deleteDirectory':'library.folderSave')}
+    busy={pending} disabled={disabled} error={error?t(remove?'library.deleteError':'library.directoryError'):undefined}
+    onCancel={close} onSubmit={()=>void save()}>
       {moving&&<><strong>{action.file.name}</strong><p>{t('library.moveHint')}</p></>}
-      <strong>{[local.name,path].filter(Boolean).join(' / ')}</strong>
+      <strong className={modal.target}>{[local.name,path].filter(Boolean).join(' / ')}</strong>
       {moving?<div className={css.destinations}>
         {path&&<button type="button" disabled={pending} onClick={()=>navigate(path.split('/').slice(0,-1).join('/'))}>‹ {p.labels.parent}</button>}
         {children.map(child=><button type="button" key={child} disabled={pending||loading} onClick={()=>navigate([path,child].filter(Boolean).join('/'))}>{child} ›</button>)}
@@ -264,13 +281,5 @@ function LocalEditor({p,t,action,local,close}:{
           disabled={pending} onChange={e=>{setName(e.target.value);setError(false)}} onFocus={e=>e.currentTarget.select()}/></label>
         {rename&&<p>{t('library.directoryHint')}</p>}
       </>}
-      {error&&<p role="alert" className={css.warning}>{t(remove?'library.deleteError':'library.directoryError')}</p>}
-      <div className={ui.actions}>
-        <button type="button" disabled={pending} onClick={close}>{t('library.cancel')}</button>
-        <button type="submit" disabled={disabled} className={remove?css.warning:ui.primary}>
-          {pending?p.labels.loading:t(moving?'library.moveHere':remove?'library.deleteDirectory':'library.folderSave')}
-        </button>
-      </div>
-    </form>
-  </Dialog>
+  </EditorDialog>
 }

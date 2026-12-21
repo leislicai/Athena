@@ -1,5 +1,3 @@
-.editor,.editor label { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
-.editor label { gap:6px; }
 .editor textarea,.drawer textarea { min-height:90px; resize:vertical; }
 .scrim.scrim { padding:0; justify-items:end; }
 .drawer.drawer { padding:0; overflow:hidden; }

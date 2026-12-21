@@ -37,33 +37,27 @@
 :global([data-chat-page]) [data-comparison-stats] > .record[data-output=false] { height: auto; }
 :global([data-chat-page]) [data-comparison-stats] > .record[data-output=false] > .toggle { opacity: 1; padding-inline: 0; }
 .recordBody {
-  box-sizing: border-box;
-  max-width: calc(100vw - 32px);
   width: 960px;
   height: min(790px, calc(100dvh - 64px));
-  max-height: calc(100dvh - 32px);
-  margin: auto;
   padding: 0;
-  border: 0;
-  border-radius: 34px;
-  color: var(--athena-text);
-  background: var(--athena-chat-ground);
-  overflow: hidden;
+  overflow: auto;
   overflow-wrap: anywhere;
   font: inherit;
   font-size: 14px;
-  box-shadow: var(--athena-shadow-dialog);
 }
-.recordBody[open] { display: grid; grid-template-columns: 1fr 2fr; grid-template-rows: auto minmax(0,1fr); }
-.recordBody::backdrop { background: rgb(18 20 24 / 13%); }
-.recordBody header { display: flex; justify-content: space-between; padding: 16px 24px; align-items: flex-start; grid-column: 1 / -1; border-bottom: 1px solid var(--athena-chat-line); }
+.recordBody[open] { display: flex; flex-direction: column; }
+.recordBody header { display: flex; flex: none; justify-content: space-between; gap: 12px; padding: 16px 24px; align-items: flex-start; border-bottom: 1px solid var(--athena-chat-line); }
+.recordBody header > div { min-width: 0; }
 .recordBody header small { display: inline-block; border-radius: 6px; padding: 1px 8px; background: var(--athena-success-soft); color: var(--athena-success); }
-.recordBody header strong { display: block; font-weight: 500; margin-top: 5px; font-size: 18px; }
-.close { border: 0; border-radius: 50%; width: 30px; height: 30px; background: var(--athena-panel); color: inherit; font-size: 18px; box-shadow: var(--athena-float); cursor: pointer; }
+.recordBody header strong { display: block; font-weight: 600; margin-top: 5px; font-size: 18px; line-height: 1.45; max-height: min(4.35em, 20dvh); overflow: auto; scrollbar-width: thin; }
+.close { display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%; width: 32px; height: 32px; background: transparent; color: var(--athena-text-secondary); cursor: pointer; }
+.close:hover { background: var(--athena-chat-hover); color: var(--athena-text); }
+.recordBody button:focus-visible { outline: 2px solid var(--athena-marker); outline-offset: 1px; }
+.contents { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: min(110px, 36dvh); }
 .recordBody :is(p, h4, ul, ol) { margin: 0; }
 .recordBody ul { padding-inline-start: 16px; }
 .recordBody h4 { font-size: 17px; font-weight: 500; margin-bottom: 8px; }
-.timeline, .overview { overflow-y: auto; min-width: 0; padding: 12px; }
+.timeline, .overview { overflow-y: auto; overscroll-behavior: contain; min-width: 0; padding: 12px; }
 .timeline { background: var(--athena-chat-hover); }
 .timeline ol { padding: 0; list-style: none; }
 .timeline li { position: relative; padding: 11px 12px 11px 36px; font-size: 13px; }
@@ -72,12 +66,17 @@
 .timeline li:last-child { border-radius: 12px; background: var(--athena-chat-line); }
 .timeline li:last-child::before { background: var(--athena-text); }
 .timeline time { float: right; font-size: 12px; color: var(--athena-text-secondary); }
-.overview { display: grid; gap: 20px; align-content: start; padding: 20px 40px; }
+.overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; padding: 20px clamp(18px, 4vw, 40px); }
+.overview .toggle { max-width: 100%; overflow-wrap: anywhere; }
+.overview section > .toggle { display: block; padding-block: 4px; }
 .paper { width: min(280px,100%); padding: 0; background: none; border: 0; cursor: pointer; }
 .paper > span { aspect-ratio: 0.77; padding: 26px 22px; border: 1px solid var(--athena-chat-line); border-radius: 22px; }
 @media (max-width: 680px) {
-  .recordBody[open] { display: flex; flex-direction: column; overflow-y: auto; border-radius: 22px; }
-  .overview, .timeline { overflow: visible; padding: 16px; }
+  .recordBody header { padding: 12px 16px; }
+  .recordBody header strong { font-size: 16px; }
+  .contents { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  .overview, .timeline { overflow: visible; padding: 14px; }
+  .timeline li { padding-block: 8px; }
 }
 @media (hover: none) {
   :global([data-chat-page]) .record[data-output=false] { height: auto; }

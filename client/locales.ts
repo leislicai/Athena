@@ -3,6 +3,7 @@ import * as metrics from './locales/metrics.ts'
 import * as pair from './locales/first-comparison.ts'
 import * as lab from './locales/lab.ts'
 import * as preferences from './locales/preferences.ts'
+import * as sources from './locales/tool-sources.ts'
 import * as assistants from './locales/assistants.ts'
 import * as workspace from './locales/workspace.ts'
 import * as connections from './locales/connections.ts'
@@ -23,6 +24,7 @@ export const NS = 'athena'
 export const zh = {
   ...identity.zh,
   ...preferences.zh,
+  ...sources.zh,
   ...lab.zh,
   ...metrics.zh,
   ...pair.zh,
@@ -44,6 +46,7 @@ export type AthenaKey = keyof typeof zh
 export const en: Record<AthenaKey, string> = {
   ...identity.en,
   ...preferences.en,
+  ...sources.en,
   ...lab.en,
   ...metrics.en,
   ...pair.en,

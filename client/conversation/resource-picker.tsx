@@ -1,6 +1,7 @@
 /** Presentation for the unified library picker used by conversation. */
 
 import { Fragment, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   FileTypeIcon, IconChecklistOutlineRegular, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular,
   IconChevronRightOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular, IconDeliverDocRegular,
@@ -11,6 +12,7 @@ import { citationFields } from '../../contracts/resource-reference.ts'
 import type { LibraryDraftResource, LibraryFolderSource } from '../state/library.ts'
 import { formatSize } from '../library/records.tsx'
 import ui from '../theme/page.module.css'
+import modal from '../theme/modal.module.css'
 import css from './resource-picker.module.css'
 
 /** A file row projected for display; transport DTOs stay in the owning store. */
@@ -79,6 +81,7 @@ export interface ResourcePickerProps {
   readonly libraryLabel: string
   readonly title: string
   readonly closeLabel: string
+  readonly dismissLabel?: string
   readonly confirmLabel: string
   readonly searchLabel: string
   readonly emptyLabel: string
@@ -285,11 +288,11 @@ function OpenResourcePicker(picker: Picker) {
   const empty = !files.length && !(folder && (sourceFiles.length || directories.length))
     && !(related && !selectedRelationId && relations.length)
 
-  return (
-    <div className={ui.backdrop} role="presentation" onMouseDown={event => {
+  return createPortal(
+    <div className={ui.backdrop} role="presentation" onClick={event => {
       if (!preparing && event.target === event.currentTarget) onClose()
     }}>
-      <section ref={dialog} className={ui.dialog + ' ' + css.dialog} role="dialog" aria-modal="true" aria-label={title}>
+      <section ref={dialog} className={[ui.dialog, modal.frame, css.dialog].join(' ')} role="dialog" aria-modal="true" aria-label={title} aria-busy={preparing}>
         <header className={css.header}>
           <h2>{title}</h2>
           {searchEnabled && <label className={ui.search + ' ' + css.search}>
@@ -297,7 +300,7 @@ function OpenResourcePicker(picker: Picker) {
             <input data-modal-autofocus aria-label={searchLabel} type="search" value={query} disabled={preparing}
               placeholder={searchLabel} onChange={event => picker.onQueryChange(event.target.value)} />
           </label>}
-          <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose} disabled={preparing}>
+          <button type="button" className={css.close} aria-label={picker.dismissLabel ?? closeLabel} onClick={onClose} disabled={preparing}>
             <IconCloseOutlineRegular size={18} />
           </button>
         </header>
@@ -360,7 +363,7 @@ function OpenResourcePicker(picker: Picker) {
         </div>
         {sourceError ? <small className={css.notice} role="alert">{picker.sourceErrorLabel}</small>
           : pickedSources.length > 0 && picker.saveNotice && <small className={css.notice} role="status">{picker.saveNotice}</small>}
-        <footer className={css.footer}>
+        <footer className={modal.footer+' '+css.footer}>
           <span role="status">{count} {picker.selectedLabel}</span>
           {count > 0 && <div className={css.selected}>
             {pickedSources.map(file => (
@@ -378,13 +381,13 @@ function OpenResourcePicker(picker: Picker) {
               </div>
             ))}
           </div>}
-          <div className={css.actions}>
-            <button type="button" className={ui.subtle} onClick={onClose} disabled={preparing}>{closeLabel}</button>
-            <button type="button" className={ui.primary} onClick={() => { void confirm() }}
+          <div className={modal.buttons+' '+css.actions}>
+            <button type="button" onClick={onClose} disabled={preparing}>{closeLabel}</button>
+            <button type="button" className={modal.primary} onClick={() => { void confirm() }}
               disabled={preparing || (count === 0 && initialCount.current === 0)}>{confirmLabel}{preparing ? '…' : ''}</button>
           </div>
         </footer>
       </section>
-    </div>
+    </div>, document.body
   )
 }

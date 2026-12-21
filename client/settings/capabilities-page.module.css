@@ -20,22 +20,38 @@
 }
 .schemaBody { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; margin: 0; border-radius: var(--athena-radius-md); font-size: 13px; line-height: 1.65; }
 .sourceDialog[role=dialog] {
-  display: flex;
-  flex-direction: column;
   width: min(900px, 100%);
-  gap: 16px;
 }
-.sourceDialog > * { flex: none; }
+.sourceDialog header [aria-disabled=true] { opacity: .5; cursor: default; }
+.sourceDialog .sourceTabs {
+  margin: 0 var(--inset-x) 12px;
+  max-width: calc(100% - 2 * var(--inset-x));
+  box-sizing: border-box;
+}
+.sourceTabs button { white-space: normal; flex-shrink: 1; }
+.sourceDialog .sourceNotice { margin: 0; padding: 0 var(--inset-x) 10px; }
 .sourceGrid { align-items: start; gap: 18px; }
-.sourceGrid aside > div { display: grid; gap: 6px; }
+.sourceGrid aside > div { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; }
+.sourceGrid aside > * { flex: none; }
+.sourceGrid aside .removeSource { color: var(--athena-danger); background: transparent; }
+.sourceGrid aside .removeSource:enabled:hover { background: var(--athena-danger-soft); }
 .sourceGrid aside > div > button { background: transparent; }
 .sourceGrid aside > div > button:hover { background: var(--athena-chat-hover); }
 .sourceGrid aside > div > button { display: grid; text-align: start; border-radius: var(--athena-radius-md); }
 .sourceGrid aside button[aria-pressed=true] { background: var(--athena-choice); }
-.sourceForm { min-width: 0; }
+.sourceGrid form, .sourceForm { min-width: 0; margin: 0; border: 0; padding: 0; }
+.sourceForm > * { flex: none; min-width: 0; }
 .sourceForm textarea { resize: vertical; }
-@media (max-width: 720px) {
+@container (max-width: 680px) {
   .sourceGrid { grid-template-columns: minmax(0, 1fr); }
+  .sourceGrid aside { max-height: none; overflow: visible; }
+  .sourceDialog footer button { min-width: 0; }
+}
+@container (max-width: 380px) {
+  .sourceDialog footer { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sourceDialog footer button:only-child { grid-column: 1 / -1; }
+  .sourceDialog footer button { height: 100%; font-size: 13px; padding-inline: 8px; }
+  .sourceGrid aside > div > button { padding: 7px 10px; }
 }
 
 .guide { line-height: 1.75; overflow-wrap: anywhere; font-size: 14px; max-width: 68ch; }

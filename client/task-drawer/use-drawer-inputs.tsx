@@ -1,24 +1,30 @@
 import { citationFields } from '../../contracts/resource-reference.ts'
 import { pickerFilesFor } from '../conversation/picker-files.ts'
 import { useEffect, useRef, useState } from 'react'
+import { useModalLayer } from '@athena/platform/client-ui-primitives'
 import { type ResourcePickerScope, type ResourcePickerSelection } from '../conversation/resource-picker.tsx'
 import { type TaskDrawerProps } from './drawer-types.tsx'
 import type { useDrawerState } from './use-drawer-state.tsx'
 
-type Inputs = Pick<TaskDrawerProps, 'onClose' | 'state' | 'library' | 'continueArtifact' | 'work' | 'onReloadContext'>
+type Inputs = Pick<TaskDrawerProps, 'modal' | 'onClose' | 'state' | 'library' | 'continueArtifact' | 'work' | 'onReloadContext'>
   & Pick<ReturnType<typeof useDrawerState>, 'closeButton' | 'setNote' | 'setChangeOpen' | 'libraryState' | 'setCurrentPlan' | 'readPlanRef'>
 
 /** use drawer inputs. */
 export function useDrawerInputs({
-  closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
+  modal, closeButton, onClose, state, library, continueArtifact, setNote, setChangeOpen,
   work, onReloadContext, libraryState, setCurrentPlan, readPlanRef
 }: Inputs) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerScope, setPickerScope] = useState<ResourcePickerScope>('folders')
   const [pickerSelection, setPickerSelection] = useState<readonly ResourcePickerSelection[]>([])
   const handledArtifactAction = useRef<number | null>(null)
+  const panel = useRef<HTMLElement>(null)
+  const open = state.drawerTaskId !== null
+
+  useModalLayer(panel, modal && open, onClose)
 
   useEffect(() => {
+    if (modal || !open) return
     const trigger = document.activeElement
     closeButton.current?.focus({ preventScroll: true })
     return () => {
@@ -26,8 +32,9 @@ export function useDrawerInputs({
         trigger.focus({ preventScroll: true })
       }
     }
-  }, [])
+  }, [modal, open, closeButton])
   useEffect(() => {
+    if (modal || !open) return
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
       if (document.querySelector('dialog[open]')) return
@@ -37,7 +44,7 @@ export function useDrawerInputs({
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
-  }, [onClose])
+  }, [modal, open, onClose])
 
   useEffect(() => {
     const taskId = state.detail?.taskId
@@ -83,7 +90,7 @@ export function useDrawerInputs({
 
   const pickerFiles = pickerFilesFor(libraryState)
   return {
-    setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
+    panel, setPickerScope, setPickerOpen, pickerOpen, pickerScope, pickerFiles, pickerSelection,
     setPickerSelection
   }
 }

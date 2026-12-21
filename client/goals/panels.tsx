@@ -5,6 +5,7 @@ import { statusLabelKey } from '../state/work-status.ts'
 import { Evidence } from './analysis.tsx'
 import { Outcomes } from './workspace.tsx'
 import type { GoalContent, GoalOverlay, GoalsPageProps } from './types.ts'
+import { EditorDialog } from '../theme/editor-dialog.tsx'
 import { DetailHeader } from '../theme/detail-header.tsx'
 import pane from '../theme/detail.module.css'
 import ui from '../theme/page.module.css'
@@ -14,12 +15,10 @@ type Dialog = { props: GoalContent; close: () => void }
 
 export function GoalEditor({props, goal, close}: {props: GoalsPageProps; goal?: AthenaGoalValue; close: () => void}) {
   const { t } = props
-  const ref = useRef<HTMLFormElement>(null)
-  useModalLayer(ref, true, close)
+  const [name, setName] = useState(goal?.title ?? '')
   const heading = t(goal ? 'goal.edit' : 'goal.create')
   const [revision] = useState(goal?.revision)
   const save = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
     const form = new FormData(event.currentTarget)
     const read = (key: string) => String(form.get(key) ?? '').trim()
     const title = read('title'), expectedOutcome = read('outcome'), completionCondition = read('condition')
@@ -32,18 +31,12 @@ export function GoalEditor({props, goal, close}: {props: GoalsPageProps; goal?: 
     }
     close()
   }
-  return <div className={ui.backdrop}>
-    <form ref={ref} aria-modal="true" role="dialog" className={`${ui.dialog} ${css.editor}`} onSubmit={save} aria-label={heading}>
-      <h2>{heading}</h2>
-      <label>{t('goal.name')}<input name="title" required data-modal-autofocus defaultValue={goal?.title} /></label>
-      <label>{t('goal.outcome')}<textarea name="outcome" defaultValue={goal?.expectedOutcome} /></label>
-      <label>{t('goal.condition')}<textarea name="condition" defaultValue={goal?.completionCondition} /></label>
-      <div className={ui.actions}>
-        <button type="button" onClick={close}>{t('work.editor.cancel')}</button>
-        <button type="submit" className={ui.primary} disabled={props.busy || goal?.status === 'achieved'}>{t('goal.save')}</button>
-      </div>
-    </form>
-  </div>
+  return <EditorDialog title={heading} fields={css.editor} onSubmit={save} onCancel={close}
+    cancel={t('work.editor.cancel')} submit={t('goal.save')} disabled={!name.trim() || props.busy || goal?.status === 'achieved'}>
+    <label>{t('goal.name')}<input name="title" required data-modal-autofocus value={name} onChange={e => setName(e.target.value)} /></label>
+    <label>{t('goal.outcome')}<textarea name="outcome" defaultValue={goal?.expectedOutcome} /></label>
+    <label>{t('goal.condition')}<textarea name="condition" defaultValue={goal?.completionCondition} /></label>
+  </EditorDialog>
 }
 
 function Details({ props, close }: Dialog) {

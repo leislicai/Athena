@@ -68,7 +68,7 @@ describe('model connections page', () => {
     await click(screen.getByRole('button', { name: 'Test · 更多操作' }))
     await click(screen.getByRole('menuitem', { name: '删除' }))
     expect(fixture.mutate).not.toHaveBeenCalled()
-    expect(screen.getByRole('dialog', { name: '删除确认' })).toBeTruthy()
+    expect(screen.getByRole('alertdialog', { name: '删除确认' })).toBeTruthy()
     await click(screen.getByRole('button', { name: '删除' }))
     expect(fixture.mutate).toHaveBeenCalledWith('llm-pi-ai', [{ op: 'unset', path: ['providers', 'test'] }], 1)
   })

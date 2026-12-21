@@ -1,0 +1,41 @@
+.editor.editor { width: 496px; }
+.editor h2, .label, .tools, .tools button { display: flex; align-items: center; gap: 8px; }
+.label { justify-content: space-between; margin-bottom: 7px; color: var(--athena-text-secondary); }
+.label label { font-weight: 500; }
+.label small { font-size: 12px; font-variant-numeric: tabular-nums; }
+.editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  field-sizing: content;
+  min-height: calc(2lh + 22px);
+  max-height: 8lh;
+  padding: 10px 12px;
+  font-size: 15px;
+  line-height: 1.55;
+  border-radius: 11px;
+  background: var(--athena-input);
+  overflow-wrap: anywhere;
+  resize: none;
+}
+.editor textarea[aria-invalid=true] { border-color: var(--athena-danger); }
+.label [data-invalid=true], .editor [role=alert] { color: var(--athena-danger); }
+.editor [role=alert] { font-size: 13px; }
+.editor textarea + [role=alert] { margin: 10px 0 0; }
+.editor ul { margin: 0; padding-inline-start: 20px; }
+.editor li + li { margin-top: 4px; }
+.tools { margin-inline: -8px auto; flex-wrap: wrap; gap: 4px; }
+.tools button {
+  color: var(--athena-text-secondary);
+  background: transparent;
+  gap: 5px;
+  font-size: 13px;
+  padding: 7px 8px;
+  border-radius: 9px;
+}
+.tools button:enabled:hover { background: var(--athena-chat-hover); color: var(--athena-text); }
+.tools .remove { color: var(--athena-danger); }
+.tools .remove:enabled:hover { background: var(--athena-danger-soft); color: var(--athena-danger); }
+@container (max-width: 400px) {
+  .tools { flex-basis: 100%; }
+}

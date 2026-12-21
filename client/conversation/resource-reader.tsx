@@ -1,6 +1,7 @@
 /** Exact-version text reader for the library and message citations. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { IconCloseOutlineRegular, MarkdownText, useModalLayer } from '@athena/platform/client-ui-primitives'
 import type { AthenaDocumentBlockValue, AthenaExtractionState } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
@@ -151,14 +152,14 @@ export function ResourceReader({
     <p><span>{locationLabel}</span>{displayPath}</p>
     {originPath && originPath !== displayPath && <p><span>{originLabel}</span>{originPath}</p>}
   </>
-  return (
-    <div className={`${ui.backdrop} ${css.backdrop}`} role="presentation" data-expanded={expanded} onMouseDown={(event) => {
+  return createPortal(
+    <div className={`${ui.backdrop} ${css.backdrop}`} role="presentation" data-expanded={expanded} onClick={(event) => {
       if (event.target === event.currentTarget) onClose()
     }}>
       <section ref={dialog} className={`${ui.dialog} ${css.reader} ${visual ? css.wide : ''}`} role="dialog" aria-modal="true" aria-label={fileName}>
         <header className={css.header}>
           <div className={css.title}>
-            <h2>{fileName}</h2>
+            <h2 title={fileName}>{fileName}</h2>
             {!rich && <span>{versionLabel} {versionNumber}</span>}
           </div>
           {rich && <>
@@ -170,11 +171,12 @@ export function ResourceReader({
               onClick={onDownload}>{t('library.readerSave')}</button>}
           </>}
           <button type="button" className={css.close} aria-label={expanded?t('library.shrink'):t('library.showFull')} onClick={()=>expand(!expanded)}>{expanded?'↙':'↗'}</button>
-          <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose}><IconCloseOutlineRegular size={18} /></button>
+          <button type="button" data-modal-autofocus className={css.close} aria-label={closeLabel} onClick={onClose}><IconCloseOutlineRegular size={18} /></button>
         </header>
         {rich ? <details className={css.metadata}>
           <summary>{t('library.readerDetails')}</summary>
           <div className={css.path}>
+            <p><span>{t('library.name')}</span>{fileName}</p>
             <p>{versionLabel} {versionNumber}{lineCount !== undefined && !hasMore && ` · ${lineCount} ${linesLabel}`}</p>
             {fileInfo}
             {onOpenSource && <button type="button" onClick={onOpenSource}>{openSourceLabel}</button>}
@@ -218,7 +220,7 @@ export function ResourceReader({
           </footer>
         )}
       </section>
-    </div>
+    </div>, document.body
   )
 }
 

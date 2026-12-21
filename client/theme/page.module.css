@@ -216,6 +216,8 @@
   position: fixed;
   inset: var(--dsh-frame-top-clearance, 0px) 0 0;
   z-index: 1100;
+  box-sizing: border-box;
+  -webkit-app-region: no-drag;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
@@ -225,6 +227,8 @@
 .dialog {
   box-sizing: border-box;
   width: min(480px, 100%);
+  min-width: 0;
+  min-height: 0;
   max-height: 100%;
   overflow: auto;
   overscroll-behavior: contain;
@@ -236,7 +240,16 @@
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   overflow-wrap: anywhere;
 }
-.dialog h2 { font-size: 19px; font-weight: 500; }
+.dialog h2 { font-size: 18px; font-weight: 600; line-height: 1.45; }
+.dialog :where(textarea, input:not([type=checkbox], [type=radio]), select):focus-visible {
+  outline: none;
+  border-color: var(--athena-marker);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--athena-marker) 14%, transparent);
+}
+.dialog :where(textarea) { resize: vertical; }
+@media (forced-colors: active) {
+  .dialog :is(input, textarea, select):focus-visible { outline: 2px solid Highlight; }
+}
 .dialog > p { color: var(--athena-text-secondary); font-size: 13px; }
 .dialog > .actions:last-child { justify-content: flex-end; margin-top: 12px; }
 .dialog :where(label) { font-size: 13px; }

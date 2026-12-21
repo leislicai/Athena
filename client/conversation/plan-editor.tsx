@@ -1,11 +1,11 @@
 /** Adjust a proposed plan; existing steps keep their stable identities. */
 
-import { useRef, useState } from 'react'
-import { IconCloseOutlineRegular, useModalLayer } from '@athena/platform/client-ui-primitives'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { IconCloseOutlineRegular } from '@athena/platform/client-ui-primitives'
 import type { AthenaPlanValue as PlanValue } from '@athena/contracts'
 import type { AthenaKey } from '../locales.ts'
 import type { PlanRevisionStep } from '../state/work.ts'
-import ui from '../theme/page.module.css'
+import { EditorDialog } from '../theme/editor-dialog.tsx'
 import css from './plan-editor.module.css'
 
 interface EditorStep {
@@ -28,8 +28,9 @@ export interface PlanEditorProps {
 
 /** Modal step editor for one proposed plan. */
 export function PlanEditor({ t, plan, busy, onCancel, onSubmit }: PlanEditorProps) {
-  const dialog = useRef<HTMLElement>(null)
-  useModalLayer(dialog, true, () => { if (!busy) onCancel() })
+  const list = useRef<HTMLOListElement>(null)
+  const focusStep = useRef<number | null>(null)
+  const add = useRef<HTMLButtonElement>(null)
   const [summary, setSummary] = useState(plan.summary)
   const [steps, setSteps] = useState<EditorStep[]>(plan.steps.map(step => ({
     key: step.stepId,
@@ -37,6 +38,15 @@ export function PlanEditor({ t, plan, busy, onCancel, onSubmit }: PlanEditorProp
     title: step.title,
     detail: step.detail ?? '',
   })))
+
+  useLayoutEffect(() => {
+    const index = focusStep.current
+    if (index === null) return
+    focusStep.current = null
+    const field = list.current?.children[Math.min(index, steps.length - 1)]?.querySelector('textarea')
+    const target = field ?? add.current
+    target?.focus()
+  }, [steps])
 
   const update = (key: string, patch: Partial<EditorStep>): void => {
     setSteps(current => current.map(step => step.key === key ? { ...step, ...patch } : step))
@@ -52,87 +62,61 @@ export function PlanEditor({ t, plan, busy, onCancel, onSubmit }: PlanEditorProp
     })), summary)
   }
 
-  return (
-    <div className={ui.backdrop} role="presentation">
-      <section ref={dialog} className={`${ui.dialog} ${css.dialog}`} role="dialog" aria-modal="true" aria-label={t('work.editor.title')}>
-        <header className={ui.row}>
-          <h2>{t('work.editor.title')}</h2>
-          <span className={css.version}>{t('work.plan.versionLabel')} v{plan.version}</span>
-        </header>
-        {plan.inputSelectionRevision === undefined ? null : (
-          <p className={css.version}>{t('work.plan.inputs')}
-            {plan.inputRefs?.map(ref => <span key={`${ref.fileId}:${ref.versionId}`}> · {ref.fileName} · {t('library.version')} {ref.versionNumber}</span>)}
-            {plan.inputRefs?.length ? null : ` · ${t('work.plan.inputsEmpty')}`}
-          </p>
-        )}
-        <label className={css.field}>
-          <span>{t('work.editor.summary')}</span>
-          <textarea
-            rows={2}
-            value={summary}
-            onChange={event => setSummary(event.target.value)}
-            aria-label={t('work.editor.summary')}
-          />
-        </label>
-        <ol className={css.steps}>
-          {steps.map((step, index) => (
-            <li key={step.key} className={css.step}>
-              <span className={css.index}>{index + 1}</span>
-              <div className={css.stepFields}>
-                <input
-                  value={step.title}
-                  placeholder={t('work.editor.stepTitle')}
-                  aria-label={t('work.editor.stepTitle')}
-                  onChange={event => update(step.key, { title: event.target.value })}
-                />
-                <input
-                  value={step.detail}
-                  placeholder={t('work.editor.stepDetail')}
-                  aria-label={t('work.editor.stepDetail')}
-                  onChange={event => update(step.key, { detail: event.target.value })}
-                />
-              </div>
-              <button
-                type="button"
-                className={css.remove}
-                aria-label={t('work.editor.remove')}
-                onClick={() => setSteps(current => current.filter(item => item.key !== step.key))}
-              >
-                <IconCloseOutlineRegular size={16} />
-              </button>
-            </li>
-          ))}
-        </ol>
-        <div className={ui.row}>
+  return <EditorDialog title={t('work.editor.title')} className={css.dialog} busy={busy}
+    context={<span className={css.version}>{t('work.plan.versionLabel')} v{plan.version}</span>}
+    submit={t('work.editor.save')} cancel={t('work.editor.cancel')} onCancel={onCancel}
+    disabled={steps.every(step => !step.title.trim())} onSubmit={submit}
+    extra={<button type="button" ref={add} className={css.add} disabled={busy} onClick={() => {
+      nextKey += 1
+      focusStep.current = steps.length
+      setSteps(current => [...current, { key: 'new-' + String(nextKey), title: '', detail: '' }])
+    }}>{t('work.editor.addStep')}</button>}>
+    {plan.inputSelectionRevision === undefined ? null : (
+      <p className={css.version}>{t('work.plan.inputs')}
+        {plan.inputRefs?.map(ref => <span key={`${ref.fileId}:${ref.versionId}`}> · {ref.fileName} · {t('library.version')} {ref.versionNumber}</span>)}
+        {plan.inputRefs?.length ? null : ` · ${t('work.plan.inputsEmpty')}`}
+      </p>
+    )}
+    <label className={css.field}>
+      <span>{t('work.editor.summary')}</span>
+      <textarea
+        data-modal-autofocus disabled={busy} rows={2}
+        value={summary}
+        onChange={event => setSummary(event.target.value)}
+        aria-label={t('work.editor.summary')}
+      />
+    </label>
+    <ol className={css.steps} ref={list}>
+      {steps.map((step, index) => (
+        <li key={step.key} className={css.step}>
+          <span className={css.index}>{index + 1}</span>
+          <div className={css.stepFields}>
+            <textarea rows={1} disabled={busy}
+              value={step.title}
+              placeholder={t('work.editor.stepTitle')}
+              aria-label={t('work.editor.stepTitle')}
+              onChange={event => update(step.key, { title: event.target.value })}
+            />
+            <textarea rows={1} disabled={busy}
+              value={step.detail}
+              placeholder={t('work.editor.stepDetail')}
+              aria-label={t('work.editor.stepDetail')}
+              onChange={event => update(step.key, { detail: event.target.value })}
+            />
+          </div>
           <button
             type="button"
-            className={ui.subtle}
+            className={css.remove}
+            disabled={busy} aria-label={t('work.editor.remove')}
             onClick={() => {
-              nextKey += 1
-              setSteps(current => [...current, {
-                key: `new-${String(nextKey)}`,
-                title: '',
-                detail: '',
-              }])
+              focusStep.current = index
+              setSteps(current => current.filter(item => item.key !== step.key))
             }}
           >
-            {t('work.editor.addStep')}
+            <IconCloseOutlineRegular size={16} />
           </button>
-          <div className={ui.actions}>
-            <button type="button" className={ui.subtle} disabled={busy} onClick={onCancel}>
-              {t('work.editor.cancel')}
-            </button>
-            <button
-              type="button"
-              className={ui.primary}
-              disabled={busy || steps.every(step => step.title.trim() === '')}
-              onClick={submit}
-            >
-              {t('work.editor.save')}
-            </button>
-          </div>
-        </div>
-      </section>
-    </div>
-  )
+        </li>
+      ))}
+    </ol>
+  </EditorDialog>
 }

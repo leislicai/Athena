@@ -96,13 +96,13 @@ button.create {background:transparent;border:var(--rule)}
 .storage .heading button {background:var(--athena-panel)}
 .location {padding:15px 0;border-bottom:var(--rule);flex-wrap:wrap}
 .locationName {flex:1;text-align:left;background:transparent;font-size:15px}
-.location small,.dialog small {display:block;margin-top:4px}
+.location small,.choices small {display:block;margin-top:4px}
 .manage>button {margin-top:24px}
-.dialog>button {display:block;width:100%;border-radius:12px;text-align:left;padding:12px 15px;background:none}
-.dialog .heading {margin-bottom:8px;justify-content:space-between}
-.dialog h2 {overflow-wrap:anywhere;flex:1}
-.dialog p {overflow-wrap:anywhere}
-.dialog .warning {color:var(--athena-warning)}
+.choices .itemName {display:block;font-size:15px;font-weight:550;margin-bottom:6px;overflow-wrap:anywhere}
+.choices>button {display:block;width:100%;border-radius:10px;text-align:left;padding:10px 12px;background:none;font-size:14px}
+.choices .warning {color:var(--athena-danger)}
+.choices .warning:enabled:hover {background:color-mix(in srgb,var(--athena-danger) 9%,transparent)}
+.choices>p:not(:last-child) {margin-bottom:10px}
 @container (max-width:880px) {
   .cards {grid-template-columns:repeat(3,minmax(0,1fr))}
   .recent .record:nth-child(n+4) {display:none}
@@ -142,7 +142,7 @@ button.create {background:transparent;border:var(--rule)}
 .record strong .filename {display:flex;gap:0}
 .filename span:last-child {flex:none}
 .record .open:hover,.nav button:enabled:hover,.entry:enabled:hover,.input:enabled:hover,
-.dialog>button:enabled:hover,.relations nav button:enabled:hover {background:var(--athena-chat-hover)}
+.choices>button:enabled:hover,.relations nav button:enabled:hover {background:var(--athena-chat-hover)}
 .record[data-picked=true] .open,.nav button[aria-current]:enabled:hover {background:var(--athena-choice)}
 .record[data-card=true] .open {min-width:0;max-width:100%}
 .record[data-card=true] strong svg {position:absolute;top:13px;right:13px;color:var(--athena-choice-ink)}
@@ -151,9 +151,7 @@ button.create {background:transparent;border:var(--rule)}
 .cards .more:hover {color:var(--athena-choice-ink);background:var(--athena-chat-hover)}
 .manage .locationName {min-width:min(190px,100%);overflow-wrap:anywhere}
 .locationName small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.manage>p,.dialog p {color:var(--athena-text-secondary);line-height:1.65}
-.dialog .heading {flex-wrap:nowrap}
-.dialog .heading h2 {min-width:0}
+.manage>p,.choices p {color:var(--athena-text-secondary);line-height:1.65}
 .bar select {max-width:100%;text-overflow:ellipsis}
 @container (max-width:520px) {
   .bar {gap:6px}
@@ -173,17 +171,15 @@ button.create {background:transparent;border:var(--rule)}
 .heading .pageTitle h1 {width:auto;margin-right:0;min-width:0}
 .page button.rootMore {display:inline-flex;width:32px;min-height:32px;justify-content:center;align-items:center;flex:none;color:var(--muted);background:none;border-radius:10px;padding:0}
 .page button.rootMore:enabled:hover {background:var(--soft);color:var(--athena-text)}
-.folderForm {display:grid;gap:10px;min-width:0}
-.folderForm input {width:100%;margin-top:6px}
+.folderForm.folderForm {gap:10px}
+.folderForm input {width:100%}
 .folderForm p,.pathRow {font-size:13px}
-.folderForm strong {overflow-wrap:anywhere}
-.folderForm>div:last-child {justify-content:flex-end;margin-top:10px}
-.pathRow {justify-content:space-between;margin-top:6px}
+.pathRow {justify-content:space-between;margin-top:6px;flex-wrap:wrap}
 @container library (max-width:680px) {
   .heading .pageTitle {flex-basis:calc(100% - 50px)}
 }
 .directoryRow {display:flex;align-items:center;gap:6px;border-bottom:var(--rule)}
 .directoryRow .entry {border-bottom:0;overflow-wrap:anywhere}
-.destinations {display:grid;gap:4px;max-height:32vh;overflow:auto}
+.destinations {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 .destinations button {text-align:left;background:transparent;border-radius:10px;overflow-wrap:anywhere}
-.destinations button:enabled:hover {background:var(--soft)}
+.destinations button:enabled:hover {background:var(--athena-chat-hover)}
