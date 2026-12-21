@@ -673,17 +673,18 @@ export class LibraryStore {
     return this.versionDisplay(this.version(fileId, versionId))
   }
 
-  /** Read a complete text version through bounded pages without silently truncating it. */
+  /** Validate the bounded source once per read. Do not retain file contents across requests. */
+  private async verifiedText(version: VersionRow): Promise<string> {
+    if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: text version exceeds the readable size limit')
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await this.verifiedBytes(version))
+    if (text.includes('\0')) throw new Error('athena-library: binary files are not readable as text')
+    return text
+  }
+
+  /** Model inputs use the same line endings as quoted passages, with a single verified read. */
   async readAllText(fileId: string, versionId: string): Promise<string> {
-    const chunks: string[] = []
-    let offset = 1
-    for (;;) {
-      const current = await this.readText(fileId, versionId, offset, MAX_PAGE_LINES)
-      chunks.push(current.text)
-      if (current.eof) return chunks.join('\n')
-      if (current.lines === 0) throw new Error('athena-library: text reader did not advance')
-      offset += current.lines
-    }
+    const text = await this.verifiedText(this.version(fileId, versionId))
+    return text.replace(/\r\n/g, '\n')
   }
 
   /** Read an exact version with bounded 1-based line paging and content-hash verification. */
@@ -698,15 +699,8 @@ export class LibraryStore {
   }> {
     if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_LINES) throw new Error('athena-library: invalid text page')
     const version = this.version(fileId, versionId)
-    if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: text version exceeds the readable size limit')
-    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
-    if (sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    if (text.includes('\0')) throw new Error('athena-library: binary files are not readable as text')
-    const allLines = text.split(/\r?\n/)
-    const start = offset - 1
-    const selected = allLines.slice(start, start + limit)
-    return { fileId, versionId, sha256: version.sha256, offset, text: selected.join('\n'), lines: selected.length, eof: start + selected.length >= allLines.length }
+    const text = await this.verifiedText(version)
+    return { fileId, versionId, sha256: version.sha256, offset, ...textPage(text, offset, limit) }
   }
 
   /** Read a bounded byte range from a verified immutable version. */
@@ -786,8 +780,7 @@ export class LibraryStore {
   async materializeVersion(fileId: string, versionId: string): Promise<string> {
     const version = this.version(fileId, versionId)
     const file = this.file(fileId)
-    const bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
-    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const bytes = await this.verifiedBytes(version)
     const safeName = basename(file.name).replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_') || 'file'
     const directory = join(this.managedRootPath, '.athena', 'library', 'opened', fileId, versionId)
     await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -818,8 +811,7 @@ export class LibraryStore {
       const content = await this.readAllContent(fileId,versionId,input)
       bytes = Buffer.from(content.content)
     } else {
-      bytes = new Uint8Array(await readFile(this.blobPath(version.storage_locator)))
-      if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+      bytes = await this.verifiedBytes(version)
     }
     const checksum = partial ? sha256(bytes) : version.sha256
     const extension = extname(file.name)
@@ -1304,8 +1296,8 @@ export class LibraryStore {
     if (selected.length === 0 || selected.length > 2000) throw new Error('athena-library: excerpt must contain at most 2000 characters of selected text')
     const version = this.version(fileId, versionId)
     if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: excerpt source exceeds the readable size limit')
-    const bytes = new Uint8Array(readFileSync(this.blobPath(version.storage_locator)))
-    if (sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
+    const bytes = readFileSync(this.blobPath(version.storage_locator))
+    if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     // readText presents Windows line endings as LF. Accept that same representation only.
     const present = text.includes(selected) || (selected.includes('\n') && text.replace(/\r\n/g, '\n').includes(selected))
@@ -1320,6 +1312,27 @@ export class LibraryStore {
     return linkValue(row)
   }
 
+}
+
+/** Keep the final empty line after a delimiter. Allocate strings only for the requested page. */
+function textPage(text: string, offset: number, limit: number) {
+  let start = 0
+  for (let skipped = 1; skipped < offset; skipped++) {
+    const end = text.indexOf('\n', start)
+    if (end === -1) return { text: '', lines: 0, eof: true }
+    start = end + 1
+  }
+  const lines: string[] = []
+  while (lines.length < limit) {
+    const end = text.indexOf('\n', start)
+    if (end === -1) {
+      lines.push(text.slice(start))
+      return { text: lines.join('\n'), lines: lines.length, eof: true }
+    }
+    lines.push(text.slice(start, text[end - 1] === '\r' ? end - 1 : end))
+    start = end + 1
+  }
+  return { text: lines.join('\n'), lines: lines.length, eof: false }
 }
 
 /** Normalize root-relative paths and reject traversal before filesystem access. */

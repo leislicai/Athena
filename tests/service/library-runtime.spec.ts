@@ -605,6 +605,37 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(() => stage(page.text)).not.toThrow()
   })
 
+  it('preserves blank lines, lone carriage returns and final delimiters in both complete and paged reads', async () => {
+    const source = join(directory, 'mixed.md')
+    for (const input of ['', '\n', '\r\n\r\n文🌳\r末\n', '🌦️\r\n\nabc\r', '行\r\n'.repeat(5000) + '尾\n']) {
+      writeFileSync(source, input)
+      const { file: { fileId }, version: { versionId } } = await library.importFile(source)
+      const lines = input.split(/\r?\n/)
+      expect(await library.readAllText(fileId, versionId)).toBe(lines.join('\n'))
+      for (const offset of new Set([1, 2, 3, Math.max(1, lines.length - 1), lines.length, lines.length + 1])) {
+        const count = 2
+        const selected = lines.slice(offset - 1, offset - 1 + count)
+        expect(await library.readText(fileId, versionId, offset, count)).toMatchObject({
+          offset, lines: selected.length, text: selected.join('\n'), eof: offset - 1 + selected.length >= lines.length,
+        })
+      }
+    }
+  })
+
+  it('still verifies the whole immutable source when reading a small text range', async () => {
+    const source = join(directory, 'source.md')
+    writeFileSync(source, 'Visible\nUnseen')
+    const { file: { fileId }, version: { versionId } } = await library.importFile(source)
+    const stored = db.prepare('SELECT storage_locator FROM library_file_versions WHERE version_id=?').get(versionId)!
+    const path = join(directory, 'managed', String(stored.storage_locator))
+    writeFileSync(path, 'Visible\nEdited')
+    await expect(library.readText(fileId, versionId, 1, 1)).rejects.toThrow(/integrity/)
+    await expect(library.readAllText(fileId, versionId)).rejects.toThrow(/integrity/)
+    writeFileSync(path, 'Visible\nUnseen')
+    db.prepare('UPDATE library_file_versions SET bytes=bytes+1 WHERE version_id=?').run(versionId)
+    await expect(library.readAllText(fileId, versionId)).rejects.toThrow(/integrity/)
+  })
+
   it('uses the latest human request when an older work snapshot remains in model history', async () => {
     const source = join(directory, 'history-reference.md')
     writeFileSync(source, 'the exact phrase is cedar bridge\n')
