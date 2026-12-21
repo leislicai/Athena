@@ -98,7 +98,7 @@ describe('Athena library versions, execution manifests, and message bindings', (
     const set = (value: unknown) => db.prepare('UPDATE executions SET result_ref_json=? WHERE execution_id=?')
       .run(JSON.stringify(value), id)
     const activity = () => work.activityPage('before', work.lastSeq + 1, 10, true, true).items[0]!
-    const list = async (query?: string) => (await library.list({ view: 'results', query })).items
+    const list = async (query?: string) => (await library.list({ view: 'results', ...(query === undefined ? {} : { query }) })).items
     set({ ...raw, executionId: 'other' })
     expect(activity().files).toEqual([])
     expect(await list()).toEqual([])
