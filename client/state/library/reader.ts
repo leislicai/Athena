@@ -8,7 +8,7 @@ import { TEXT_LINES, PAGE_SIZE } from './contracts.ts'
 type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'readDocumentMore' | 'readMore' | 'readerRequestId' | 'remote' | 'state'>
 
 /** False means the requested version could not be selected. A superseded request has no result. */
-export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string) {
+export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string, beforeOpen?: () => boolean) {
   const readerRequestId = ++ctx.readerRequestId
   const result = await readRemote(() => ctx.remote.libraryFileGet({ fileId, opened: true }))
   if (readerRequestId !== ctx.readerRequestId) return
@@ -22,6 +22,8 @@ export async function openFile(ctx: Access, fileId: string, versionId?: string, 
     ctx.fail('read', 'version-unavailable')
     return false
   }
+  // A native search dialog must still own this request, then release focus before the reader mounts.
+  if (beforeOpen?.() === false) return
   ctx.patch({ versionsByFileId: { ...ctx.state.versionsByFileId, [fileId]: result.value.versions },
     selectedFile: result.value.file, versions: result.value.versions, readVersionId: selectedVersionId,
     readText: '', readLines: 0, readOffset: 1, readEof: false, readBlocks: [], readExtractionId: sourceExtractionId ?? null,

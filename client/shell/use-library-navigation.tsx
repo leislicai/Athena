@@ -14,9 +14,9 @@ export function useLibraryNavigation({
   setFocusTick, panel
 }: Inputs) {
   type Entry = 'today' | 'all' | 'pinned'
-  const [workEntry, setWorkEntry] = useState<{ scope: Entry; request: number }>({ scope: 'today', request: 0 })
-  const showWorkList = useCallback((scope: Entry) => {
-    setWorkEntry(previous => ({ scope, request: previous.request + 1 }))
+  const [workEntry, setWorkEntry] = useState<{ scope: Entry; request: number; search?: string }>({ scope: 'today', request: 0 })
+  const showWorkList = useCallback((scope: Entry, search?: string) => {
+    setWorkEntry(previous => ({ scope, request: previous.request + 1, ...(search ? { search } : {}) }))
     navigate('work')
   }, [navigate])
 

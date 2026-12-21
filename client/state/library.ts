@@ -298,8 +298,8 @@ export class LibraryStore {
   }
 
   /** Returns false if the selected file or exact version is unavailable. */
-  openFile(fileId: string, versionId?: string, sourceExtractionId?: string): Promise<boolean | undefined> {
-    return reader.openFile(this.access, fileId, versionId, sourceExtractionId)
+  openFile(fileId: string, versionId?: string, sourceExtractionId?: string, beforeOpen?: () => boolean): Promise<boolean | undefined> {
+    return reader.openFile(this.access, fileId, versionId, sourceExtractionId, beforeOpen)
   }
 
   /** Re-read an open version when its exact pending extraction becomes durable. */

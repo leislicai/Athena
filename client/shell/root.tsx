@@ -153,6 +153,9 @@ export function AthenaRoot({
           }}
           messages={projected.messages}
           searchSessions={conversation.searchSessions}
+          searchWork={work.queryWork}
+          onInspectTask={taskId => { void work.openTask(taskId, false) }}
+          onReadFile={(fileId, versionId, beforeOpen) => library.openFile(fileId, versionId, undefined, beforeOpen)}
           mainSessionId={state.mainSessionId}
           pendingTopics={awaitingReply}
           selectedTopic={topic}

@@ -37,7 +37,7 @@ export function renderWorkspaceContent({
   return (
     <div className={css.view} data-view={view}>
       {(view === 'work' || returnToWork) && (
-        <WorkPage key={workEntry.request} initial={workEntry.scope} t={t} hidden={view !== 'work'}
+        <WorkPage key={workEntry.request} initial={workEntry.scope} initialSearch={workEntry.search} t={t} hidden={view !== 'work'}
           goals={goalState.goals} onGoal={showLinkedGoal}
           groups={workState.today} error={workState.todayError} read={work.queryWork}
           onOpenFile={(fileId, versionId) => library.openFile(fileId, versionId)}

@@ -20,6 +20,7 @@ export interface WorkPageProps {
   readonly onGoal: (id: string) => void
   readonly hidden?: boolean
   readonly initial: 'today' | 'all' | 'pinned'
+  readonly initialSearch?: string | undefined
   readonly groups: WorkGroups | null
   readonly error: boolean
   readonly onOpenFile?: (fileId: string, versionId: string) => Promise<boolean | void> | void
@@ -29,7 +30,7 @@ export interface WorkPageProps {
   readonly onRetry: () => void
 }
 
-export function WorkPage({ t, initial, goals, onGoal, hidden, groups, error, onOpen, onOpenFile, onSetPinned, read, onRetry }: WorkPageProps) {
+export function WorkPage({ t, initial, initialSearch = '', goals, onGoal, hidden, groups, error, onOpen, onOpenFile, onSetPinned, read, onRetry }: WorkPageProps) {
   const [view, setView] = useState<View>(initial === 'today' ? 'today' : 'all')
   const [pinned, setPinned] = useState(initial === 'pinned')
   const [relation, setRelation] = useState<Relation>('any')
@@ -38,8 +39,8 @@ export function WorkPage({ t, initial, goals, onGoal, hidden, groups, error, onO
   const [allStatus, setAllStatus] = useState<Status>('any')
   const [historyStatus, setHistoryStatus] = useState<Status>('any')
   const status = view === 'history' ? historyStatus : allStatus
-  const [input, setInput] = useState('')
-  const [search, setSearch] = useState('')
+  const [input, setInput] = useState(initialSearch)
+  const [search, setSearch] = useState(initialSearch.trim())
   useEffect(() => {
     const timer = setTimeout(() => setSearch(input.trim()), 180)
     return () => clearTimeout(timer)
@@ -86,7 +87,7 @@ export function WorkPage({ t, initial, goals, onGoal, hidden, groups, error, onO
       <h1>{t('nav.work')}</h1>
       <label className={ui.search + ' ' + css.search}>
         <IconSearchOutlineRegular size={16} />
-        <input type="search" maxLength={160} value={input} onChange={event => setInput(event.target.value)}
+        <input type="search" maxLength={256} value={input} onChange={event => setInput(event.target.value)}
           aria-label={t('work.list.search')} placeholder={t('work.list.search')} />
       </label>
     </header>

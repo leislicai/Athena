@@ -7,7 +7,8 @@ import type { AthenaKey } from '../locales.ts'
 import type { AthenaSideChatChange, AthenaSideChatChangeValue, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
 import { statusLabelKey } from '../state/work-status.ts'
 import { ChatActions } from './chat-actions.tsx'
-import modal from '../theme/modal.module.css'
+import type { WorkStore } from '../state/work.ts'
+import { WorkspaceSearch } from './workspace-search.tsx'
 import { AppearanceToggle } from '../theme/toggle.tsx'
 import {
   IconActivity,
@@ -46,7 +47,10 @@ export interface SidebarProps {
   readonly pinned: readonly TaskSummary[]
   readonly onOpenTask: (taskId: string) => void
   readonly onSetPinned: (taskId: string, pinned: boolean) => void
-  readonly onWorkList: (scope: 'today' | 'all' | 'pinned') => void
+  readonly onWorkList: (scope: 'today' | 'all' | 'pinned', search?: string) => void
+  readonly searchWork?: WorkStore['queryWork']
+  readonly onInspectTask?: (taskId: string) => void
+  readonly onReadFile?: (fileId: string, versionId: string, beforeOpen: () => boolean) => Promise<boolean | undefined>
   readonly onSchedules: () => void
   readonly onActivity: () => void
   readonly onGoals: () => void
@@ -81,11 +85,12 @@ function SidebarButton({ label, keys, destination = false, onClick, ...props }: 
 }
 
 /** Left navigation column. */
-export function Sidebar({
-  pendingTopics = [],
-  t, view, inert, onConversation, onLab, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
-  onActivity, onSchedules, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic, messages, searchSessions, mainSessionId,
-}: SidebarProps) {
+export function Sidebar(props: SidebarProps) {
+  const {
+    pendingTopics = [],
+    t, view, inert, onConversation, onLab, onSettings, recent, pinned, onOpenTask, onSetPinned, onWorkList,
+    onActivity, onSchedules, onGoals, onLibrary, onNewWork, topics, onChangeTopic, selectedTopic, selectedTaskId, onTopic,
+  } = props
   const sidebar = useRef<HTMLElement>(null)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -93,34 +98,22 @@ export function Sidebar({
   const [editing, setEditing] = useState<SidebarProps['topics'][number]>()
   const [folded, setFolded] = useState(false)
   const [showWork, setShowWork] = useState(false)
-  const search = useRef<HTMLDialogElement>(null)
-  const resultList = useRef<HTMLDivElement>(null)
-  const [query, setQuery] = useState('')
-  const needle = query.trim().toLocaleLowerCase()
-  const [matchingSessions, setMatchingSessions] = useState<readonly string[]>([])
-  const [partial, setPartial] = useState(false)
-  const [searching, setSearching] = useState(false)
-  useEffect(() => {
-    setPartial(false)
-    if (resultList.current) resultList.current.scrollTop = 0
-    setMatchingSessions([])
-    if (!needle) { setSearching(false); return }
-    const abort = new AbortController()
-    setSearching(true)
-    const timer = setTimeout(() => {
-      void searchSessions(needle, abort.signal).then(ids => {
-        if (!abort.signal.aborted) setMatchingSessions(ids)
-      }, () => { if (!abort.signal.aborted) setPartial(true) }).finally(() => { if (!abort.signal.aborted) setSearching(false) })
-    }, 180)
-    return () => { clearTimeout(timer); abort.abort() }
-  }, [needle, searchSessions])
-  const matches = (label: string) => label.toLocaleLowerCase().includes(needle)
-  const find = () => {
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchOrigin = useRef<HTMLElement | null>(null)
+  const find = (origin: Element | null = document.activeElement) => {
+    searchOrigin.current = origin instanceof HTMLElement && origin !== document.body ? origin : null
     setMobileOpen(false)
-    setQuery('')
-    search.current?.showModal()
-    if (resultList.current) resultList.current.scrollTop = 0
-    search.current?.querySelector('input')?.focus()
+    setSearchOpen(true)
+  }
+  function dismissSearch() {
+    setSearchOpen(false)
+    // The next modal captures focus during mount. Never leave it pointing at the closing dialog.
+    const origin = searchOrigin.current
+    searchOrigin.current = null
+    if (origin?.isConnected && !origin.closest('[inert], [hidden]')) origin.focus({ preventScroll: true })
+    if (!origin || document.activeElement !== origin) {
+      sidebar.current?.querySelector<HTMLButtonElement>('[data-search-trigger]')?.focus({ preventScroll: true })
+    }
   }
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
@@ -138,30 +131,6 @@ export function Sidebar({
   }, [inert, mobileOpen])
   const pinnedIds = new Set(pinned.map(task => task.taskId))
   const recentWithoutPinned = recent.filter(task => !pinnedIds.has(task.taskId))
-  // Transcript hits can arrive while a title match already has keyboard focus.
-  const results = [
-    ...(!needle || !mainSessionId || !matchingSessions.includes(mainSessionId) ? [] : [{
-      key: 'main', label: t('topics.all'), type: t('nav.conversation'), open: onConversation,
-    }]),
-    ...topics.filter(chat => matches(chat.title) || (chat.sessionId && matchingSessions.includes(chat.sessionId))).map(chat => ({
-      key: 'topic:' + chat.id, label: chat.title, type: t(chat.archived ? 'topics.archived' : 'topics.recent'), open: () => onTopic(chat.id),
-    })),
-    ...[...pinned, ...recentWithoutPinned].filter(row => matches(row.title)).map(row => ({
-      key: 'work:' + row.taskId, label: row.title, type: t('work.sidebar.recent'), open: () => onOpenTask(row.taskId),
-    })),
-    ...(needle === '' ? [] : messages.filter(message => (message.role === 'user' || message.role === 'assistant')
-      && !message.intermediate && matches(message.text)).reverse().map(message => ({
-      key: 'message:' + message.id, label: message.text, type: t('nav.conversation'), open: () => {
-        if (selectedTopic === null) onConversation()
-        else onTopic(selectedTopic)
-        requestAnimationFrame(() => {
-          const node = document.getElementById('message-' + message.id)
-          node?.scrollIntoView({ block: 'center' })
-          node?.animate([{ background: 'var(--athena-accent-soft)' }, { background: 'transparent' }], 1600)
-        })
-      },
-    }))),
-  ].slice(0, 60)
   const items = [
     { key: 'work', label: t('nav.work'), Icon: IconWorkList, onClick: () => onWorkList('today') },
     { key: 'schedules', label: t('nav.schedules'), Icon: IconToday, onClick: onSchedules },
@@ -228,7 +197,7 @@ export function Sidebar({
             <IconConversation size={24} />
             {hasWaiting && <span className={css.waitingDot} aria-hidden="true" />}
           </SidebarButton>
-          <SidebarButton label={t('topics.search')} keys={searchKeys} onClick={find}
+          <SidebarButton label={t('topics.search')} keys={searchKeys} data-search-trigger onClick={event => find(event.currentTarget)}
             aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K">{glass(24)}</SidebarButton>
           {items.map(item => <SidebarButton destination key={item.key} label={item.label}
             aria-current={view === item.key ? 'page' : undefined}
@@ -249,43 +218,12 @@ export function Sidebar({
             label={t('nav.settings')} onClick={() => launch(onSettings)}><IconSettings size={23} /></SidebarButton>
         </div>
       </nav>
-      <dialog className={modal.native+' '+css.search} ref={search} onClose={() => setQuery('')} aria-label={t('topics.search')} onClick={event => {
-        if (event.target === event.currentTarget) event.currentTarget.close()
-      }} onKeyDown={event => {
-        event.stopPropagation()
-        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        const items = Array.from(resultList.current?.querySelectorAll('button') ?? [])
-        if (items.length === 0) return
-        const input = event.currentTarget.querySelector('input')
-        const index = items.indexOf(event.target as HTMLButtonElement)
-        if (index < 0 && event.target !== input) return
-        event.preventDefault()
-        if (event.key === 'ArrowUp' && index === 0) input?.focus()
-        else if (event.key === 'ArrowDown') items[Math.min(index + 1, items.length - 1)]?.focus()
-        else items[index === -1 ? items.length - 1 : index - 1]?.focus()
-      }}>
-        <header>{glass(18)}<input value={query} maxLength={256} aria-label={t('topics.query')} placeholder={t('topics.query')}
-          onChange={event => setQuery(event.currentTarget.value)} onKeyDown={event => {
-            if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing && event.keyCode !== 229 && results[0]) {
-              event.preventDefault()
-              search.current?.close()
-              results[0].open()
-            }
-          }} />
-          <button type="button" onClick={() => search.current?.close()} aria-label={t('topics.close')}>Esc</button></header>
-        <div ref={resultList}>
-          {partial ? <p role="status">{t('topics.partialSearch')}</p> : results.length === 0 ? <p role="status">{t(searching ? 'context.loading' : 'topics.empty')}</p> : null}
-          {results.map(row => <button key={row.key} type="button" onClick={() => { search.current?.close(); row.open() }}>
-            <small>{row.type}</small><span>{row.label}</span>
-          </button>)}
-        </div>
-      </dialog>
+      {searchOpen && <WorkspaceSearch {...props} onDismiss={dismissSearch} />}
       {mobileOpen && chat ? <button className={css.veil} type="button" aria-label={t('work.drawer.close')} onClick={() => setMobileOpen(false)} /> : null}
       <div className={css.shelf}>
         <div className={css.searchLine}>
           <SidebarButton className={css.searchBox} label={t('topics.search')} keys={searchKeys}
-            aria-haspopup="dialog" onClick={find}>{glass(17)}{t('topics.search')}</SidebarButton>
+            aria-haspopup="dialog" onClick={event => find(event.currentTarget)}>{glass(17)}{t('topics.search')}</SidebarButton>
           <SidebarButton label={t('work.sidebar.recent')} aria-expanded={showWork}
             className={css.smallIcon} onClick={() => setShowWork(value => !value)}>⋯</SidebarButton>
         </div>

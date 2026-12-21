@@ -33,6 +33,10 @@ it('only offers a return to work when a goal was opened from a work row', () => 
   expect(result.current.nav.returnToWork).toBe(false)
   act(() => result.current.nav.showWorkList('pinned'))
   expect(result.current.nav.workEntry).toEqual({ request: 1, scope: 'pinned' })
+  act(() => result.current.nav.showWorkList('all', '归档文件'))
+  expect(result.current.nav.workEntry).toEqual({ request: 2, scope: 'all', search: '归档文件' })
+  act(() => result.current.nav.showWorkList('today'))
+  expect(result.current.nav.workEntry).toEqual({ request: 3, scope: 'today' })
 })
 
 it.each(['work', 'goals', 'activity', 'library', 'conversation'] as const)('expands quick details on %s without changing chat, while All work navigates', view => {

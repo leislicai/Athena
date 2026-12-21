@@ -391,3 +391,186 @@ it('navigates active and archived search results by keyboard without submitting 
     expect(screen.queryByRole('dialog')).toBeNull()
   } finally { cleanup(); restore() }
 })
+
+const archivedWork: SidebarProps['recent'][number] = {
+  taskId: 'older', title: '季度纪要核对', status: 'confirmed', goalId: 'cafe', goalTitle: 'Café 试点',
+  deliveryFiles: [{ fileId: 'doc', versionId: 'v-old', name: '蓝舟决议.md', versionNumber: 1 }],
+  pinned: false, complexity: 'simple', stepCounts: { total: 2, done: 2 }, resultCount: 1,
+  nextText: '已完成', detailRevision: 3, updatedAt: '2026-08-02', lastActivityAt: '2026-08-02',
+  summaryText: '', summaryStatus: 'unavailable', summarySourceRevision: 0,
+}
+
+function openSearch(labels: typeof zh | typeof en = zh) {
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  const search = within(screen.getByRole('dialog', { name: labels['topics.search'] }))
+  const input = search.getByRole('textbox', { name: labels['topics.query'] })
+  const change = (value: string) => fireEvent.change(input, { target: { value } })
+  return { search, input, change }
+}
+
+it('hands focus to a persistent search button before the reader mounts, and restores the keyboard origin on cancel', async () => {
+  const restore = withNativeDialogs()
+  const focusAtHandoff = vi.fn()
+  const onReadFile = vi.fn<NonNullable<SidebarProps['onReadFile']>>(async (_file, _version, ready) => {
+    const opened = ready()
+    focusAtHandoff(document.activeElement)
+    return opened
+  })
+  try {
+    render(<><input aria-label="Composer" />{sidebar({ recent: [archivedWork], onReadFile })}</>)
+    const trigger = screen.getAllByRole('button', { name: zh['topics.search'] })
+      .find(button => button.hasAttribute('aria-keyshortcuts'))
+    const { search, change } = openSearch()
+    change('蓝舟')
+    await act(async () => { fireEvent.click(search.getByRole('button', { name: /蓝舟决议/ })) })
+    expect(focusAtHandoff).toHaveBeenCalledExactlyOnceWith(trigger)
+    const composer = screen.getByLabelText('Composer')
+    composer.focus()
+    const reopened = openSearch()
+    fireEvent(reopened.input.closest('dialog')!, new Event('cancel', { cancelable: true }))
+    expect(document.activeElement).toBe(composer)
+  } finally { cleanup(); restore() }
+})
+
+it.each([zh, en])('finds an older delivery by its file name, keeps the query on failure and hands off focus after validation', async labels => {
+  const restore = withNativeDialogs()
+  const searchWork = vi.fn<NonNullable<SidebarProps['searchWork']>>(async () => ({ items: [archivedWork] }))
+  const onReadFile = vi.fn<NonNullable<SidebarProps['onReadFile']>>(async (_id, _version, ready) => ready())
+    .mockResolvedValueOnce(false)
+  const inspect = vi.fn()
+  try {
+    render(sidebar({ t: key => labels[key], searchWork, onReadFile, onInspectTask: inspect }))
+    const { search, input, change } = openSearch(labels)
+    change('  蓝舟  ')
+    await act(async () => { await vi.advanceTimersByTimeAsync(179) })
+    expect(searchWork).not.toHaveBeenCalled()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(searchWork).toHaveBeenCalledExactlyOnceWith({ scope: 'all', limit: 12, filters: { search: '蓝舟' } })
+    const file = search.getByRole('button', { name: /蓝舟决议/ })
+    expect(file.textContent).toContain(labels['work.fileAccepted'] + ' · v1')
+    expect(file.textContent).toContain(archivedWork.title)
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(search.getByRole('alert').textContent).toBe(labels['work.list.fileError'])
+    expect(input).toHaveProperty('value', '  蓝舟  ')
+    expect(onReadFile).toHaveBeenCalledExactlyOnceWith('doc', 'v-old', expect.any(Function))
+    await act(async () => { fireEvent.click(file) })
+    expect(onReadFile).toHaveBeenCalledTimes(2)
+    expect(inspect).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally { cleanup(); restore() }
+})
+
+it('deduplicates pinned and archived hits, preserves the focused row and inspects a goal match in place', async () => {
+  const restore = withNativeDialogs()
+  const onInspectTask = vi.fn(), onOpenTask = vi.fn()
+  const row = { ...archivedWork, taskId: 'pinned', pinned: true, title: 'Café 试点资料' }
+  const searchWork = vi.fn(async () => ({ items: [row, archivedWork] }))
+  try {
+    render(sidebar({ searchWork, pinned: [row], recent: [row], onInspectTask, onOpenTask }))
+    const { search, input, change } = openSearch()
+    change('CAFE\u0301')
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const focused = search.getByRole('button', { name: /试点资料/ })
+    expect(document.activeElement).toBe(focused)
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    expect(search.getAllByRole('button', { name: /试点资料/ })).toHaveLength(1)
+    expect(document.activeElement).toBe(focused)
+    expect(focused.textContent).toContain(zh['nav.goals'] + ' · Café 试点')
+    const history = search.getByRole('button', { name: /季度纪要/ })
+    expect(history.textContent).toContain(zh['nav.goals'] + ' · Café 试点')
+    fireEvent.click(history)
+    expect(onInspectTask).toHaveBeenCalledExactlyOnceWith('older')
+    expect(onOpenTask).not.toHaveBeenCalled()
+  } finally { cleanup(); restore() }
+})
+
+it('leaves a dismissed file search closed when its version becomes available later', async () => {
+  const restore = withNativeDialogs()
+  const ready = Promise.withResolvers<void>()
+  const openReader = vi.fn()
+  const onReadFile = vi.fn<NonNullable<SidebarProps['onReadFile']>>(async (_id, _version, beforeOpen) => {
+    await ready.promise
+    if (beforeOpen()) { openReader(); return true }
+  })
+  try {
+    render(sidebar({ onReadFile, recent: [archivedWork] }))
+    const { search, input, change } = openSearch()
+    change('蓝舟')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(search.getByRole('button', { name: /蓝舟决议/ }))
+    expect(onReadFile).toHaveBeenCalledTimes(1)
+    fireEvent.click(search.getByRole('button', { name: zh['topics.close'] }))
+    const reopened = openSearch()
+    reopened.change('别的工作')
+    await act(async () => { ready.resolve() })
+    expect(openReader).not.toHaveBeenCalled()
+    expect(reopened.input).toHaveProperty('value', '别的工作')
+    expect(document.activeElement).toBe(reopened.input)
+  } finally { cleanup(); restore() }
+})
+
+it('keeps authorized local results on a source failure and sends the original trimmed query to all work', async () => {
+  const restore = withNativeDialogs()
+  const onWorkList = vi.fn()
+  const onOpenTask = vi.fn()
+  const searchWork = vi.fn(async () => { throw new Error('private connection details') })
+  try {
+    render(sidebar({ recent: [archivedWork], onOpenTask, searchWork, onWorkList,
+      messages: [
+        { id: 'hidden', role: 'assistant', text: '季度 internal', intermediate: true },
+        { id: 'tool', role: 'tool', text: '季度 tool' },
+        { id: 'visible', role: 'user', text: 'Long message '.repeat(30) + '季度 issue' },
+      ] }))
+    const { search, input, change } = openSearch()
+    change('  季度  ')
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    expect(search.getByRole('status').textContent).toBe(zh['topics.workUnavailable'])
+    expect(search.getByText(archivedWork.title)).toBeTruthy()
+    expect(search.queryByText(/internal|季度 tool|private connection/)).toBeNull()
+    expect(search.getByText(/季度 issue/).textContent!.length).toBeLessThan(70)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    const all = search.getByRole('button', { name: zh['work.list.searchAll'] })
+    expect(document.activeElement).toBe(all)
+    fireEvent.click(all)
+    expect(onWorkList).toHaveBeenCalledExactlyOnceWith('all', '季度')
+    expect(onOpenTask).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  } finally { cleanup(); restore() }
+})
+
+it('cancels closed searches, ignores stale work and does not scan message text while the search is closed', async () => {
+  const restore = withNativeDialogs()
+  const text = vi.fn(() => 'visible')
+  const old = Promise.withResolvers<{ items: readonly typeof archivedWork[] }>()
+  const searchWork = vi.fn<NonNullable<SidebarProps['searchWork']>>().mockReturnValueOnce(old.promise)
+    .mockResolvedValue({ items: [archivedWork] })
+  const searchSessions = vi.fn<SidebarProps['searchSessions']>(async () => { throw new Error('offline') })
+  try {
+    const props: Partial<SidebarProps> = { searchWork, searchSessions,
+      messages: [{ role: 'assistant', id: 'long', get text() { return text() } }] }
+    const { rerender } = render(sidebar(props))
+    expect(text).not.toHaveBeenCalled()
+    const { search, change } = openSearch()
+    change('旧请求')
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    change('季度')
+    expect(searchSessions.mock.calls[0]?.[1].aborted).toBe(true)
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    expect(search.getByRole('status').textContent).toBe(zh['topics.partialSearch'])
+    expect(search.getByText(archivedWork.title)).toBeTruthy()
+    await act(async () => { old.resolve({ items: [{ ...archivedWork, title: '季度过期结果' }] }) })
+    expect(search.queryByText('季度过期结果')).toBeNull()
+    expect(search.getByText(archivedWork.title)).toBeTruthy()
+    fireEvent.click(search.getByRole('button', { name: zh['topics.close'] }))
+    expect(searchSessions.mock.calls[1]?.[1].aborted).toBe(true)
+    text.mockClear()
+    rerender(sidebar(props))
+    expect(text).not.toHaveBeenCalled()
+    const reopened = openSearch()
+    expect(reopened.input).toHaveProperty('value', '')
+    reopened.change('abandoned')
+    fireEvent(reopened.input.closest('dialog')!, new Event('cancel', { cancelable: true }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(searchWork).toHaveBeenCalledTimes(2)
+  } finally { cleanup(); restore() }
+})

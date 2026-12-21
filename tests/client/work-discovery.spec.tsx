@@ -113,6 +113,14 @@ it('extends a missed Today search to all work and maintains separate status filt
   await screen.findByText(zh['work.list.empty'])
 })
 
+it('starts a search from the shortcut without loading an unfiltered page first', async () => {
+  const read = vi.fn<WorkPageProps['read']>().mockResolvedValue({ items: [delivery] })
+  setup({ initial: 'all', initialSearch: '交接清单', read })
+  expect(screen.getByRole('searchbox')).toHaveProperty('value', '交接清单')
+  await screen.findByText('交接清单.md')
+  expect(read).toHaveBeenCalledExactlyOnceWith({ scope: 'all', limit: 30, filters: { history: false, search: '交接清单' } })
+})
+
 it('stops repeated history cursors, keeps the previous page and retries the original position', async () => {
   const read = vi.fn<WorkPageProps['read']>()
     .mockResolvedValueOnce({ items: [task('one', 'confirmed')], nextCursor: 'A' })

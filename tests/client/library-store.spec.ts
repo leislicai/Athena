@@ -203,12 +203,30 @@ describe('Athena library client state', () => {
         sha256: 'sha', offset: request.offset ?? 0, text: 'new content', lines: 1, eof: true }),
     }))
 
-    const oldRead = store.openFile('old')
+    const releaseSearch = vi.fn(() => true)
+    const oldRead = store.openFile('old', 'old-v1', undefined, releaseSearch)
     await store.openFile('new')
     resolveOld(ok({ file: file('old'), versions: [version('old-v1')] }))
     await oldRead
+    expect(releaseSearch).not.toHaveBeenCalled()
     expect(store.getSnapshot().selectedFile?.fileId).toBe('new')
     expect(store.getSnapshot().readText).toBe('new content')
+  })
+
+  it('hands off focus only after validating the requested version and skips a cancelled reader', async () => {
+    const read = vi.fn()
+    const store = new LibraryStore(remote({
+      libraryFileGet: async () => ok({ file: file('one'), versions: [version('one-v1')] }),
+      libraryFileRead: read,
+    }))
+    const handoff = vi.fn(() => {
+      expect(store.getSnapshot().selectedFile).toBeNull()
+      return false
+    })
+    await expect(store.openFile('one', 'one-v1', undefined, handoff)).resolves.toBeUndefined()
+    expect(handoff).toHaveBeenCalledTimes(1)
+    expect(read).not.toHaveBeenCalled()
+    expect(store.getSnapshot()).toMatchObject({ selectedFile: null, versionsByFileId: {}, error: null })
   })
 
   it('starts text reads at line 1 and preserves the newline between pages', async () => {
@@ -246,7 +264,9 @@ describe('Athena library client state', () => {
         },
         libraryFileRead: read,
       }))
-      expect(await store.openFile('one', 'missing')).toBe(false)
+      const handoff = vi.fn(() => true)
+      expect(await store.openFile('one', 'missing', undefined, handoff)).toBe(false)
+      expect(handoff).not.toHaveBeenCalled()
       expect(await store.openFile('two', 'one-v1')).toBe(false)
       expect(await store.openFile('offline')).toBe(false)
       expect(await store.loadFileVersions('two')).toBeNull()
