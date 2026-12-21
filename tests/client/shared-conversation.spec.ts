@@ -8,6 +8,17 @@ import type { AssistantChoice } from '../../client/state/assistants.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
 import { hasVisibleAssistantContent } from '../../client/conversation/message-visibility.ts'
 
+it('requests search coverage without passing session ids and also accepts the old array response', async () => {
+  const signal = new AbortController().signal
+  const partial = { ids: ['chat'], partial: true, truncated: false }
+  const conversationSearch = vi.fn().mockResolvedValueOnce({ ok: true, value: partial })
+    .mockResolvedValueOnce({ ok: true, value: ['old-host'] })
+  const store = new SharedConversation({ athena: { conversationSearch } } as never)
+  await expect(store.searchSessions('summary', signal)).resolves.toEqual(partial)
+  expect(conversationSearch).toHaveBeenCalledExactlyOnceWith({ query: 'summary', withCoverage: true }, signal)
+  await expect(store.searchSessions('text', signal)).resolves.toEqual(['old-host'])
+})
+
 describe('artifact-only assistant transcript messages', () => {
   it('keeps the real assistant seq without exposing tool-call content', () => {
     const entry: SessionEventLikeEntry = {

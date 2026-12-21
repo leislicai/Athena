@@ -1,3 +1,8 @@
+/** Collapse line breaks and normalize equivalent Unicode forms before comparing released chat text. */
+export function chatSearchText(value: string): string {
+  return value.trim().normalize('NFC').replace(/\s+/gu, ' ')
+}
+
 /** A work hint binds one presentation to one actual user request, never to generated prose. */
 function receiptHint(source: unknown) {
   if (!source || typeof source !== 'object' || !('kind' in source) || source.kind !== 'plugin:athena-work'

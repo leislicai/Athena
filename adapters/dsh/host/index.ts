@@ -48,7 +48,7 @@ import { ScheduleNotices } from '../../../service/work/schedule-notices.ts'
 import { summaryReview } from './translation/preview-api.ts'
 import { DelegationRuntime } from './translation/delegation.ts'
 import { installMainSummary } from './work/main-summary.ts'
-import { chatExcerpts, containsChatText } from '../../../service/work/chat-search.ts'
+import { chatExcerpts, searchChatHistory } from '../../../service/work/chat-search.ts'
 import { WorkRuntime } from './work/runtime.ts'
 import { installWorkTools } from './work/tools.ts'
 import { GoalStore } from '../../../service/goal/store.ts'
@@ -80,6 +80,8 @@ import type { AthenaModelConnectionCheckRequest, AthenaModelConnectionsValue,
 import { assistantContextProjection } from './assistant/message.ts'
 import type {
   AthenaBootstrapValue,
+  AthenaConversationSearchRequest,
+  AthenaConversationSearchValue,
   AthenaConversationValue,
   AthenaCurrentConversationRequest,
   AthenaEventFrame,
@@ -1449,25 +1451,24 @@ export class AthenaAppApi extends TypertRemoteService {
    * The caller supplies no session IDs and never receives raw events.
    */
   @Remote('conversationSearch')
-  async conversationSearch(request: { query: string }, signal: AbortSignal): Promise<string[]> {
+  async conversationSearch(request: AthenaConversationSearchRequest, signal: AbortSignal): Promise<AthenaConversationSearchValue> {
+    signal.throwIfAborted()
     const text = request.query.trim()
-    if (!text || text.length > 256) return []
+    if (!text || text.length > 256) return request.withCoverage ? { ids: [], partial: false, truncated: false } : []
     const main = await this.conversationSession()
-    const ids: string[] = []
-    for (const id of this.work().conversationIds(main)) {
-      signal.throwIfAborted()
+    const store = this.work()
+    const visible = () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId === main ? store.conversationIds(main) : []
+    return searchChatHistory(request, signal, visible, async id => {
       const session = brandString<SessionId>(id)
-      if (!await this.isStoredSession(session)) continue
+      if (!await this.isStoredSession(session) || store.isDeletedChat(id)) return
+      signal.throwIfAborted()
       const handle = await this.ctx.sessionPersistence.open(session, 'read', { signal })
       try {
-        const { events } = await handle.read(0, undefined, { signal })
-        if (!this.work().isDeletedChat(id) && containsChatText(events, text)) ids.push(id)
+        return (await handle.read(0, undefined, { signal })).events
       } finally {
         await handle.close()
       }
-      if (ids.length >= 60) break
-    }
-    return ids
+    })
   }
 
   /** Read every task/plan/result card reference of one conversation. */

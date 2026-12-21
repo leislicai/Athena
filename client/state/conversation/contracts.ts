@@ -8,6 +8,7 @@ import type { ISessions } from '@athena/platform/api-session-controller/client'
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 import type {
   AthenaArtifactValue, AthenaConversationValue, AthenaCurrentConversationRequest,
+  AthenaConversationSearchRequest, AthenaConversationSearchValue,
   AthenaLibrarySendWithResourcesRequest, AthenaAssistantRequestSelectionSetRequest,
   AthenaAssistantRequestSelectionValue, AthenaAssistantRequestSelectionClearRequest,
   AthenaAssistantRequestSelectionClearValue, AthenaProjectRequestSelectionSetRequest,
@@ -23,7 +24,7 @@ import type {
 export interface AthenaConversationFace {
   summaryReview?(request: AthenaSummaryReviewRequest): Promise<RemoteResult<AthenaSummaryReviewValue>>
   sideChatChange(request: AthenaSideChatChange): Promise<RemoteResult<AthenaSideChatChangeValue>>
-  conversationSearch(request: { query: string }, signal: AbortSignal): Promise<RemoteResult<string[]>>
+  conversationSearch(request: AthenaConversationSearchRequest, signal: AbortSignal): Promise<RemoteResult<AthenaConversationSearchValue>>
   /** Read or create the single continuous session on the Host. */
   currentConversation(request: AthenaCurrentConversationRequest): Promise<RemoteResult<AthenaConversationValue>>
   /** Submit text plus separately persisted file references as one real prompt. */

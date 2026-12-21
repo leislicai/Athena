@@ -509,6 +509,24 @@ it('leaves a dismissed file search closed when its version becomes available lat
   } finally { cleanup(); restore() }
 })
 
+it('shows partial conversation coverage with matching chats and consistent Unicode and whitespace excerpts', async () => {
+  const restore = withNativeDialogs()
+  const onTopic = vi.fn()
+  try {
+    render(sidebar({ onTopic, topics: [{ id: 'side:one', sessionId: 'readable', title: '会议记录' }],
+      searchSessions: async () => ({ ids: ['readable', 'foreign'], partial: true, truncated: false }),
+      messages: [{ role: 'user', id: 'first', text: 'CAFÉ\n    现场核对' }] }))
+    const { search, change } = openSearch()
+    change('cafe\u0301  现场')
+    await act(async () => { await vi.advanceTimersByTimeAsync(180) })
+    expect(search.getByRole('status').textContent).toBe(zh['topics.partialSearch'])
+    expect(search.getByText('CAFÉ 现场核对')).toBeTruthy()
+    expect(search.queryByText('foreign')).toBeNull()
+    fireEvent.click(search.getByRole('button', { name: /会议记录/ }))
+    expect(onTopic).toHaveBeenCalledExactlyOnceWith('side:one')
+  } finally { cleanup(); restore() }
+})
+
 it('keeps authorized local results on a source failure and sends the original trimmed query to all work', async () => {
   const restore = withNativeDialogs()
   const onWorkList = vi.fn()

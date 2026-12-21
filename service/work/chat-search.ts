@@ -1,4 +1,5 @@
-import { DeliveryCheck, DraftPresentation, SummaryPresentation } from '../../contracts/visibility.ts'
+import { chatSearchText, DeliveryCheck, DraftPresentation, SummaryPresentation } from '../../contracts/visibility.ts'
+import type { AthenaConversationSearchRequest, AthenaConversationSearchValue } from '../../contracts/types.ts'
 import type { SessionEvent } from '@athena/platform/session'
 
 const normalize = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase()
@@ -71,10 +72,41 @@ export function* publicMessages(events: readonly SessionEvent[], includeNotices=
  * @returns whether a visible message contains the term.
  */
 export function containsChatText(events: readonly SessionEvent[], text: string): boolean {
-  const needle = normalize(text)
+  const needle = chatSearchText(text).toLowerCase()
   if (!needle) return false
-  for (const line of publicMessages(events)) if (normalize(line.body).includes(needle)) return true
+  for (const line of publicMessages(events)) if (chatSearchText(line.body).toLowerCase().includes(needle)) return true
   return false
+}
+
+/** Isolate damaged logs. Recheck the authorized list after the last await to drop chats deleted during a search. */
+export async function searchChatHistory(
+  request: AthenaConversationSearchRequest,
+  signal: AbortSignal,
+  visible: () => readonly string[],
+  read: (id: string) => Promise<readonly SessionEvent[] | undefined>,
+): Promise<AthenaConversationSearchValue> {
+  const query = request.query.trim()
+  const matches: string[] = []
+  let partial = false
+  let truncated = false
+  signal.throwIfAborted()
+  if (query && query.length <= 256) {
+    for (const id of visible()) {
+      if (matches.length === 60) { truncated = true; break }
+      try {
+        const events = await read(id)
+        signal.throwIfAborted()
+        if (events === undefined) partial = true
+        else if (containsChatText(events, query)) matches.push(id)
+      } catch {
+        signal.throwIfAborted()
+        partial = true
+      }
+    }
+  }
+  const allowed = new Set(matches.length ? visible() : [])
+  const ids = matches.filter(id => allowed.has(id))
+  return request.withCoverage ? { ids, partial, truncated } : ids
 }
 
 /**

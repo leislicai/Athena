@@ -1,7 +1,48 @@
-import { chatExcerpts, containsChatText } from '../../service/work/chat-search.ts'
+import { chatExcerpts, containsChatText, searchChatHistory } from '../../service/work/chat-search.ts'
 import { expect, it } from 'vitest'
 import { openWorkDatabase } from '../../service/work/schema.ts'
 import { WorkStore } from '../../service/work/store.ts'
+
+const chatText = (text: string) => [{ type: 'user/message', seq: 1,
+  data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } }] as unknown as Parameters<typeof containsChatText>[0]
+
+it('keeps authorized history matches across corrupt and absent sessions, then rechecks visibility', async () => {
+  const ids = ['main', 'retired', 'offline', 'missing', 'visible']
+  const read: string[] = []
+  const result = await searchChatHistory({ query: 'cafe\u0301  试点', withCoverage: true }, new AbortController().signal,
+    () => ids.slice(), async id => {
+      read.push(id)
+      if (id === 'offline') throw new Error('private file path')
+      if (id === 'missing') return
+      if (id === 'visible') ids.splice(ids.indexOf('retired'), 1)
+      return chatText('今天 CAFÉ\n试点')
+    })
+  expect(read).toEqual(['main', 'retired', 'offline', 'missing', 'visible'])
+  expect(result).toEqual({ ids: ['main', 'visible'], partial: true, truncated: false })
+})
+
+it('keeps the original array contract, caps transcript matches at sixty and skips empty or oversized queries', async () => {
+  const list = () => Array.from({ length: 62 }, (_, n) => 's' + n)
+  const signal = new AbortController().signal
+  let count = 0
+  const read = async () => { count++; return chatText('100%_done') }
+  for (const query of ['    ', 'a'.repeat(257)]) expect(await searchChatHistory({ query }, signal, list, read)).toEqual([])
+  expect(count).toBe(0)
+  expect(await searchChatHistory({ query: '%_' }, signal, list, read)).toEqual(list().slice(0, 60))
+  expect(count).toBe(60)
+  expect(await searchChatHistory({ query: '%_', withCoverage: true }, signal, list, read))
+    .toEqual({ ids: list().slice(0, 60), partial: false, truncated: true })
+  expect(count).toBe(120)
+})
+
+it('propagates a cancellation during the final read instead of returning a partial hit', async () => {
+  const controller = new AbortController()
+  const run = searchChatHistory({ query: '项目', withCoverage: true }, controller.signal, () => ['main'], async () => {
+    controller.abort()
+    return chatText('项目')
+  })
+  await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+})
 
 it('keeps side chat history and work indexes separate while surfacing receipts in its own main chat', async () => {
   const db = await openWorkDatabase(':memory:')

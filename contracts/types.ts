@@ -79,6 +79,17 @@ export interface AthenaBootstrapValue {
   readonly dshVersion: string
 }
 
+/** The host owns the searchable session set. Old callers receive the original array. */
+export interface AthenaConversationSearchRequest {
+  readonly query: string
+  readonly withCoverage?: boolean
+}
+export type AthenaConversationSearchValue = string[] | {
+  readonly ids: readonly string[]
+  readonly partial: boolean
+  readonly truncated: boolean
+}
+
 /** Subscription target: the one DSH session whose durable events become business frames. */
 export interface AthenaObserveRequest {
   /** Session whose real changes this stream reports; other sessions are ignored. */

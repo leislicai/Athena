@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import { Tooltip } from '@athena/platform/client-ui-primitives'
-import type { ConversationMessage } from '../state/shared-conversation.ts'
+import type { ConversationMessage, SharedConversation } from '../state/shared-conversation.ts'
 import type { AthenaKey } from '../locales.ts'
 import type { AthenaSideChatChange, AthenaSideChatChangeValue, AthenaTaskSummary as TaskSummary } from '@athena/contracts'
 import { statusLabelKey } from '../state/work-status.ts'
@@ -36,7 +36,7 @@ export interface SidebarProps {
   readonly onChangeTopic?: (request: AthenaSideChatChange) => Promise<AthenaSideChatChangeValue>
   readonly mainSessionId?: string | undefined
   readonly pendingTopics?: readonly (string | null)[]
-  readonly searchSessions: (query: string, signal: AbortSignal) => Promise<string[]>
+  readonly searchSessions: SharedConversation['searchSessions']
   readonly messages: readonly ConversationMessage[]
   readonly selectedTopic: string | null
   readonly selectedTaskId: string | null

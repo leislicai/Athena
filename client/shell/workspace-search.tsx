@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { IconSearchOutlineRegular } from '@athena/platform/client-ui-primitives'
 import type { AthenaTaskSummary, AthenaWorkFile } from '@athena/contracts'
+import { chatSearchText } from '../../contracts/visibility.ts'
 import { statusLabelKey } from '../state/work-status.ts'
 import { labelMatches, workMatches } from '../work-list/filters.ts'
 import type { SidebarProps } from './sidebar.tsx'
@@ -42,7 +43,7 @@ function messageHits(messages: Props['messages'], needle: string) {
   for (let i = messages.length - 1; i >= 0 && hits.length < 60; i--) {
     const message = messages[i]!
     if (message.intermediate || (message.role !== 'user' && message.role !== 'assistant')) continue
-    const text = message.text.normalize('NFC')
+    const text = chatSearchText(message.text)
     const index = text.toLowerCase().indexOf(needle)
     if (index < 0) continue
     const start = Math.max(0, index - 28)
@@ -93,9 +94,10 @@ export function WorkspaceSearch(props: Props) {
     const page = await searchWork?.({ scope: 'all', limit: 12, filters: { search } })
     return page?.items ?? []
   }, [searchWork])
-  const sessions = useSource(needle, searchSessions)
+  const chatNeedle = chatSearchText(needle)
+  const sessions = useSource(chatNeedle, searchSessions)
   const work = useSource(text, searchWork && searchTasks)
-  const excerpts = useMemo(() => messageHits(messages, needle), [messages, needle])
+  const excerpts = useMemo(() => messageHits(messages, chatNeedle), [messages, chatNeedle])
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
@@ -104,7 +106,9 @@ export function WorkspaceSearch(props: Props) {
   }, [])
   useEffect(() => { if (list.current) list.current.scrollTop = 0 }, [needle])
 
-  const matching = new Set(sessions.data)
+  const coverage = Array.isArray(sessions.data) ? { ids: sessions.data, partial: false, truncated: false } : sessions.data
+  const matching = new Set(coverage?.ids)
+  const partial = sessions.failed || coverage?.partial
   const chats: Hit[] = []
   if (mainSessionId && matching.has(mainSessionId)) {
     chats.push({ key: 'main', label: t('topics.all'), type: t('nav.conversation'), open: onConversation })
@@ -117,7 +121,7 @@ export function WorkspaceSearch(props: Props) {
   }
   const tasks = workHits(props, needle, work.data ?? [])
   // Leave room for work even when many chat titles match. Stable keys keep the focused choice intact.
-  const results: Hit[] = [...chats.slice(0, 24), ...tasks.slice(0, 18), ...excerpts.map(({ id, label }) => ({
+  const choices: Hit[] = [...chats.slice(0, 24), ...tasks.slice(0, 18), ...excerpts.map(({ id, label }) => ({
     key: 'message:' + id, label, type: t('nav.conversation'), open: () => {
       if (selectedTopic === null) onConversation()
       else onTopic(selectedTopic)
@@ -127,7 +131,8 @@ export function WorkspaceSearch(props: Props) {
         node?.animate([{ background: 'var(--athena-accent-soft)' }, { background: 'transparent' }], 1600)
       })
     },
-  })), ...chats.slice(24), ...tasks.slice(18)].slice(0, 60)
+  })), ...chats.slice(24), ...tasks.slice(18)]
+  const results = choices.slice(0, 60)
 
   function dismiss() {
     dialog.current?.close()
@@ -174,10 +179,11 @@ export function WorkspaceSearch(props: Props) {
       <button type="button" onClick={dismiss} aria-label={t('topics.close')}>Esc</button>
     </header>
     <div ref={list}>
-      {sessions.failed && <p role="status">{t('topics.partialSearch')}</p>}
+      {partial && <p role="status">{t('topics.partialSearch')}</p>}
+      {(coverage?.truncated || (text && choices.length > 60)) && <p role="status">{t('topics.limitSearch')}</p>}
       {work.failed && <p role="status">{t('topics.workUnavailable')}</p>}
       {fileError && <p role="alert">{t('work.list.fileError')}</p>}
-      {!results.length && !sessions.failed && !work.failed &&
+      {!results.length && !partial && !work.failed &&
         <p role="status">{t(sessions.loading || work.loading ? 'context.loading' : 'topics.empty')}</p>}
       {results.map(row => <button key={row.key} data-search-hit type="button" aria-busy={opening === row.key}
         onClick={() => { void select(row) }}>

@@ -9,6 +9,7 @@ import type { SessionBinding, SessionEventLikeEntry, SessionReference } from '@a
 import type { RemoteResult } from '@athena/platform/typert-protocol'
 import type {
   AthenaConversationValue, AthenaCurrentConversationRequest, AthenaResourceRef, AthenaSideChatChange,
+  AthenaConversationSearchValue,
   AthenaSummaryReviewRequest, AthenaSummaryReviewValue, AthenaSideChatChangeValue
 } from '@athena/contracts'
 import type { ModelSelection, SessionSelectModelRequest, SessionOpenWorkspacePathRequest } from '@athena/platform/api-session-controller/types'
@@ -361,8 +362,8 @@ export class SharedConversation implements ConversationStore {
   }
 
   /** Use the host's authorized search. Only IDs are needed for matching registered chats. */
-  searchSessions = async (query: string, signal: AbortSignal): Promise<string[]> => {
-    const result = await this.services.athena.conversationSearch({ query }, signal)
+  searchSessions = async (query: string, signal: AbortSignal): Promise<AthenaConversationSearchValue> => {
+    const result = await this.services.athena.conversationSearch({ query, withCoverage: true }, signal)
     if (!result.ok) throw new Error(result.error.code)
     return result.value
   }
