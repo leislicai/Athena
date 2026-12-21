@@ -1528,7 +1528,8 @@ export class AthenaAppApi extends TypertRemoteService {
     const limit = request.scope === 'recent' ? 20 : Math.max(1, Math.min(100, request.limit ?? 50))
     const main = request.scope === 'goal-link' || request.scope === 'goal' ? await this.conversationSession() : undefined
     const page = this.work().queryTasks(request.scope, limit, request.goalId, request.cursor, main, request.filters)
-    return { items: this.work().summaries(page.rows), ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
+    const items = request.filters ? this.work().listSummaries(page.rows) : this.work().summaries(page.rows)
+    return { items, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) }
   }
 
   /** Pin or unpin a task. */

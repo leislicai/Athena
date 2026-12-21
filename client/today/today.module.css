@@ -91,3 +91,13 @@
 .goal span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .goal:enabled:hover { background: var(--athena-choice); }
 .copy, .meta { min-width: 0; }
+.files { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 5px 8px; margin: 2px 0 4px; }
+.files button { position: relative; z-index: 1; display: inline-flex; gap: 6px; align-items: center; padding: 4px 9px;
+  background: transparent; color: var(--athena-choice-ink); border-radius: var(--athena-radius-md); }
+.files .file { max-width: min(100%, 42ch); background: var(--athena-chat-hover); }
+.file span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.file small { flex: none; color: var(--athena-text-secondary); font-variant-numeric: tabular-nums; }
+.file[aria-busy=true] { cursor: progress; }
+.files button:enabled:hover { background: var(--athena-choice); }
+.files .moreFiles { font-size: 12px; }
+.files [role=alert] { color: var(--athena-danger); font-size: 13px; }

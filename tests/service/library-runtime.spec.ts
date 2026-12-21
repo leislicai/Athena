@@ -43,11 +43,53 @@ describe('Athena library versions, execution manifests, and message bindings', (
     if (directory !== undefined) rmSync(directory, { recursive: true, force: true })
   })
 
+  it('searches only version pins of the current delivery, preserving submission order and rejecting unrelated versions', async () => {
+    const sessionId = 'files'
+    const create = (title: string) => work.createTask({ title, objective: title, complex: false, sessionId }).task_id
+    const first = create('First')
+    const second = create('Second')
+    const start = (taskId: string) => work.startExecution({ taskId, sessionId }).execution_id
+    const executionId = start(first)
+    const register = async (name: string, kind: 'deliverable' | 'process', taskId = first, execution = executionId) => {
+      const path = join(directory, name)
+      writeFileSync(path, name)
+      const { file, version } = await library.importFile(path)
+      const versionId = version.versionId
+      const artifactId = work.registerArtifact({ fileId: file.fileId, versionId, kind, taskId, executionId: execution, description: name })
+      return { artifactId, versionId }
+    }
+    const plan = await register('Brief.md', 'deliverable')
+    const notes = await register('Notes.md', 'process')
+    const data = await register('Appendix.md', 'deliverable')
+    const other = await register('Other.md', 'deliverable', second, start(second))
+    await register('Omitted.md', 'deliverable')
+    work.finalizeResult(executionId, { messageSeq: 2, report: { status: 'done', summary: 'Private note',
+      artifactVersions: [data, notes, other, { ...plan, versionId: other.versionId }, plan] } })
+    const results = (search: string) => work.queryTasks('all', 10, undefined, undefined, undefined, { search }).rows
+    const row = work.listSummaries(results('ppendi'))[0]!
+    expect(row.taskId).toBe(first)
+    expect(row.deliveryFiles?.map(file => file.name)).toEqual(['Appendix.md', 'Brief.md'])
+    for (const query of ['Notes.md', 'Other.md', 'Omitted.md', 'Private note']) expect(results(query)).toHaveLength(0)
+    const raw = JSON.parse(work.execution(executionId)!.result_ref_json!)
+    const replace = (artifactVersions: unknown) => db.prepare('UPDATE executions SET result_ref_json=? WHERE execution_id=?')
+      .run(JSON.stringify({ ...raw, report: { ...raw.report, artifactVersions } }), executionId)
+    replace({ leaked: data })
+    expect(results('ppendi')).toHaveLength(0)
+    replace(['bad-json', data, null, 1, plan, data])
+    expect(work.listSummaries(results('ppendi'))[0]?.deliveryFiles?.map(file => file.name)).toEqual(['Appendix.md', 'Brief.md'])
+    replace(raw.report.artifactVersions)
+    work.cancelTask(first)
+    expect(results('ppendi')).toHaveLength(0)
+    expect(work.listSummaries([work.task(first)!])[0]?.deliveryFiles).toBeUndefined()
+  })
+
   it('checks the exact pending output before accepting it and rejects a second decision', async () => {
     const sessionId = 'review'
     const task = work.createTask({ title: '清单', objective: '准备清单', complex: false, sessionId })
     const taskId = task.task_id
     const src = join(directory, '清单.md')
+    const search = (query: string) => work.queryTasks('all', 10, undefined, undefined, undefined,
+      { search: query, hasFiles: true }).rows
     for (const version of [1, 2]) {
       const executionId = work.startExecution({ taskId, sessionId }).execution_id
       writeFileSync(src, 'version ' + String(version))
@@ -62,10 +104,16 @@ describe('Athena library versions, execution manifests, and message bindings', (
       const submitted = work.activityPage('before',work.lastSeq+1,50,true).items.filter(row=>row.type==='task.awaiting_confirm')
       expect(submitted.at(-1)?.files).toEqual([{fileId,versionId,name:'清单.md'}])
       if(version===2)expect(submitted[0]?.files?.[0]?.versionId).not.toBe(versionId)
+      const link = { fileId, versionId, name: '清单.md', versionNumber: version }
+      expect(search('.MD').map(row => row.task_id)).toEqual([taskId])
+      expect(work.today().groups.needsYou[0]?.deliveryFiles).toEqual([link])
+      expect(work.summary(work.task(taskId)!)).not.toHaveProperty('deliveryFiles')
       expect(work.summary(work.task(taskId)!).nextText).toBe('清单.md · v' + String(version))
       expect((await library.list({ view: 'results' })).items).toMatchObject([{fileId, currentVersionId:versionId, workId:taskId}])
       if (version === 1) {
         work.requestChanges(taskId, executionId, '补日期')
+        expect(search('.md')).toHaveLength(0)
+        expect(work.today().groups.active[0]?.deliveryFiles).toBeUndefined()
         expect((await library.list({ view: 'results' })).items).toHaveLength(0)
         expect(work.today().unreadResultSeq).toBe(0)
         expect(() => work.approveResult(taskId, executionId)).toThrow()
@@ -86,6 +134,7 @@ describe('Athena library versions, execution manifests, and message bindings', (
       writeFileSync(src, 'unsubmitted edits')
       const edit = await library.importFile(src)
       expect(edit.version.versionId).not.toBe(versionId)
+      expect(work.listSummaries(search('.md'))[0]?.deliveryFiles).toEqual([link])
       expect((await library.list({ view:'results' })).items).toMatchObject([
         { currentVersionId:versionId, currentVersionNumber:2, workStatus:'confirmed' }])
       expect((await library.list({ view:'all' })).items[0]?.currentVersionId).toBe(edit.version.versionId)

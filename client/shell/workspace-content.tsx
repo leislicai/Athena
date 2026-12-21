@@ -40,6 +40,11 @@ export function renderWorkspaceContent({
         <WorkPage key={workEntry.request} initial={workEntry.scope} t={t} hidden={view !== 'work'}
           goals={goalState.goals} onGoal={showLinkedGoal}
           groups={workState.today} error={workState.todayError} read={work.queryWork}
+          onOpenFile={async (fileId, versionId) => {
+            await library.openFile(fileId, versionId)
+            const state = library.getSnapshot()
+            return state.selectedFile !== null || state.error !== 'read'
+          }}
           onRetry={() => { void work.refresh() }} onOpen={inspectTask}
           onSetPinned={(taskId, pinned) => { void work.setPinned(taskId, pinned) }} />
       )}

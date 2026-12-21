@@ -8,6 +8,7 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  */
 
 import { TranslationStore } from '../translation/store.ts'
+import { queryTasks } from './list-query.ts'
 import { conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -33,6 +34,7 @@ import type {
   AthenaWorkReport,
   AthenaWorkTodayValue,
   AthenaWorkGroup,
+  AthenaWorkFile,
   AthenaActivityDay,
   AthenaActivityItem,
   AthenaActivityType,
@@ -674,41 +676,7 @@ export class WorkStore {
 
   /** List a stable page of tasks; cursor values are scoped to the exact query. */
   queryTasks(scope: 'recent' | 'all' | 'pinned' | 'goal' | 'goal-link', limit: number, goalId?: string, cursor?: string, main?: string, options?: AthenaTaskFilters): { rows: TaskRow[]; nextCursor?: string } {
-    if (options && scope !== 'all' && scope !== 'pinned') throw new Error('athena-work: invalid filter scope')
-    const search = options?.search?.trim() ?? ''
-    const relation = options?.relation
-    if (relation !== undefined && relation !== 'linked' && relation !== 'independent') throw new Error('athena-work: invalid relation')
-    const filterKey = options?.history || relation || search ? JSON.stringify([!!options?.history, relation, search]) : undefined
-    if (scope === 'recent') return { rows: this.db.prepare('SELECT * FROM tasks ORDER BY updated_at DESC, task_id DESC LIMIT 20').all() as unknown as TaskRow[] }
-    let after: { updatedAt: string; taskId: string } | undefined
-    if (cursor !== undefined) {
-      try {
-        const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as { scope: string; goalId?: string; updatedAt: string; taskId: string; filterKey?: string }
-        if (decoded.filterKey !== filterKey || decoded.scope !== scope || decoded.goalId !== goalId || typeof decoded.updatedAt !== 'string' || typeof decoded.taskId !== 'string') throw new Error()
-        after = decoded
-      } catch { throw new Error('athena-work: invalid or mismatched task cursor') }
-    }
-    const scoped = scope === 'goal' || scope === 'goal-link'
-    if (scope === 'goal-link' && (!goalId || !main)) throw new Error('athena-work: missing goal or session')
-    let filters = scope === 'pinned' ? 'pinned = 1' : scope === 'goal' ? 'goal_id = ?'
-      : scope === 'goal-link' ? '(goal_id IS NULL OR goal_id = ?)' : '1 = 1'
-    const args: (string | number)[] = scoped ? [goalId ?? ''] : []
-    if (options?.history) filters += " AND status IN ('confirmed', 'cancelled')"
-    if (relation) filters += relation === 'linked' ? ' AND goal_id IS NOT NULL' : ' AND goal_id IS NULL'
-    if (search) {
-      filters += ' AND instr(lower(title), lower(?)) > 0'
-      args.push(search)
-    }
-    const owner = scoped && main ? ' AND (session_id = ? OR session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?))' : ''
-    if (owner) args.push(main ?? '', main ?? '')
-    const pageSql = after ? ' AND (updated_at < ? OR (updated_at = ? AND task_id < ?))' : ''
-    if (after) args.push(after.updatedAt, after.updatedAt, after.taskId)
-    args.push(limit + 1)
-    const found = this.db.prepare(`SELECT * FROM tasks WHERE ${filters}${owner}${pageSql} ORDER BY updated_at DESC, task_id DESC LIMIT ?`).all(...args) as unknown as TaskRow[]
-    const more = found.length > limit
-    const rows = found.slice(0, limit)
-    const last = rows.at(-1)
-    return { rows, ...(more && last ? { nextCursor: Buffer.from(JSON.stringify({ scope, filterKey, ...(scoped ? { goalId } : {}), updatedAt: last.updated_at, taskId: last.task_id })).toString('base64url') } : {}) }
+    return queryTasks(this.db, scope, limit, goalId, cursor, main, options)
   }
 
   setPinned(taskId: string, pinned: boolean): void {
@@ -1332,13 +1300,19 @@ export class WorkStore {
     return this.summaries([row], forSession)[0]!
   }
 
-  summaries(rows: readonly TaskRow[], forSession?: string): AthenaTaskSummary[] {
-    const facts = summaryFacts(this.db, rows)
+  /** Only work-list requests include searchable goal titles and direct file links. */
+  listSummaries(rows: readonly TaskRow[]): AthenaTaskSummary[] {
+    return this.summaries(rows, undefined, true)
+  }
+
+  summaries(rows: readonly TaskRow[], forSession?: string, list = false): AthenaTaskSummary[] {
+    const facts = summaryFacts(this.db, rows, list)
     return rows.map(row => {
       const item = facts.get(row.task_id)
       if (!item) throw new Error('athena-work: unknown task')
       const { approved, proposed, done, total, inProgress, resultCount, lastSession } = item
       const report = parse<AthenaWorkReport>(item.report)
+      const files = parse<AthenaWorkFile[]>(item.files) ?? []
       const group = this.group(row, report)
       const sourceDeleted = item.sourceDeleted || item.lastDeleted
       const survivor = sourceDeleted && group
@@ -1359,7 +1333,11 @@ export class WorkStore {
         ...(proposed === null ? {} : { pendingPlanVersion: proposed }),
         stepCounts: { total, done },
         resultCount,
-        nextText: this.nextText(row, inProgress, report, proposed),
+        ...(list && files.length ? { deliveryFiles: files } : {}),
+        ...(list && row.status === 'running' && inProgress ? { activeStepTitle: inProgress } : {}),
+        ...(list && row.status === 'blocked' && report?.status === 'blocked' && report.summary ? { blocker: report.summary } : {}),
+        ...(item.goalTitle ? { goalTitle: item.goalTitle } : {}),
+        nextText: this.nextText(row, inProgress, report, proposed, files),
         ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
           : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
         ...(sourceDeleted || row.origin_user_seq === null || (forSession !== undefined && row.session_id !== forSession)
@@ -1394,20 +1372,14 @@ export class WorkStore {
     }
   }
 
-  private nextText(row: TaskRow, inProgress: string | null, report: AthenaWorkReport | undefined, proposed: number | null): string {
+  private nextText(row: TaskRow, inProgress: string | null, report: AthenaWorkReport | undefined, proposed: number | null, files: readonly AthenaWorkFile[]): string {
     switch (row.status) {
       case 'plan_pending':
         return `等待你确认计划 v${String(proposed ?? 1)}`
       case 'awaiting_start':
         return '等待你开始'
-      case 'awaiting_confirm': {
-        const files = report?.artifactVersions?.flatMap(ref => {
-          const file = this.artifactRecord(ref.artifactId)
-          return file?.task_id === row.task_id && file.version_id === ref.versionId && file.kind === 'deliverable'
-            ? [file.name + ' · v' + String(file.version_number)] : []
-        })
-        return files?.length ? files.join('、') : '等待确认成果'
-      }
+      case 'awaiting_confirm':
+        return files.length ? files.map(file => file.name + ' · v' + String(file.versionNumber)).join('、') : '等待确认成果'
       case 'planning':
         return '正在整理计划'
       case 'running': {
@@ -1510,7 +1482,7 @@ export class WorkStore {
     }
     const open = this.db.prepare(`SELECT * FROM tasks WHERE status NOT IN ('confirmed','cancelled')
       ORDER BY updated_at DESC,task_id DESC`).all() as unknown as TaskRow[]
-    for (const summary of this.summaries(open)) {
+    for (const summary of this.listSummaries(open)) {
       switch (summary.group) {
         case 'needs_you': groups.needsYou.push(summary); break
         case 'active': groups.active.push(summary); break

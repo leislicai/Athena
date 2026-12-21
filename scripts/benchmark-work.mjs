@@ -57,7 +57,7 @@ try {
     }, archived + open),
     measure('history', () => {
       const { rows } = work.queryTasks('all', 30, undefined, undefined, undefined, { history: true })
-      return (work.summaries ? work.summaries(rows) : rows.map(row => work.summary(row))).length
+      return (work.listSummaries ? work.listSummaries(rows) : rows.map(row => work.summary(row))).length
     }, 30),
   ]
   console.log(JSON.stringify({ node: process.version, archived, open, rounds, tests }, null, 2))

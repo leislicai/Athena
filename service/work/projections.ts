@@ -1,4 +1,5 @@
 /** Read only the facts used by lists. The detail view still owns full plans and execution history. */
+import { currentFiles, latestExecutionRow } from './list-query.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AthenaResultRef, AthenaWorkConversationValue } from '../../contracts/types.ts'
 import type { ExecutionRow, PlanRow, TaskRow } from './store.ts'
@@ -13,12 +14,14 @@ interface SummaryFacts {
   resultCount: number
   lastSession: string | null
   report: string | null
+  files: string | null
+  goalTitle: string | null
   sourceDeleted: number
   lastDeleted: number
 }
 
 /** One bound list avoids per-task statements and SQLite's variable limit. No facts are cached between reads. */
-export function summaryFacts(db: DatabaseSync, tasks: readonly TaskRow[]): Map<string, SummaryFacts> {
+export function summaryFacts(db: DatabaseSync, tasks: readonly TaskRow[], list: boolean): Map<string, SummaryFacts> {
   if (!tasks.length) return new Map()
   const rows = db.prepare(`SELECT t.task_id AS taskId, approved.version AS approved,
       (SELECT version FROM plan_versions WHERE task_id=t.task_id AND status='proposed' ORDER BY version DESC LIMIT 1) AS proposed,
@@ -27,14 +30,18 @@ export function summaryFacts(db: DatabaseSync, tasks: readonly TaskRow[]): Map<s
       (SELECT title FROM plan_steps WHERE plan_id=approved.plan_id AND status='in_progress' ORDER BY seq LIMIT 1) AS inProgress,
       (SELECT count(*) FROM executions WHERE task_id=t.task_id AND result_ref_json IS NOT NULL) AS resultCount,
       last.session_id AS lastSession,
-      CASE WHEN t.status IN ('blocked','awaiting_confirm') THEN last.report_json END AS report,
+      CASE WHEN t.status='blocked' THEN last.report_json END AS report,
+      CASE WHEN t.status='awaiting_confirm' ${list ? "OR t.status='confirmed'" : ''} THEN (
+        SELECT json_group_array(DISTINCT json_object('fileId',f.file_id,'versionId',v.version_id,
+          'name',f.name,'versionNumber',v.version_number) ORDER BY ref.key) ${currentFiles}
+      ) END AS files,
+      ${list ? '(SELECT title FROM goals WHERE goal_id=t.goal_id)' : 'NULL'} AS goalTitle,
       EXISTS (SELECT 1 FROM athena_side_state WHERE session_id=t.session_id AND state='deleted') AS sourceDeleted,
       EXISTS (SELECT 1 FROM athena_side_state WHERE session_id=last.session_id AND state='deleted') AS lastDeleted
     FROM json_each(?) ids JOIN tasks t ON t.task_id=ids.value
     LEFT JOIN plan_versions approved ON approved.rowid=(
       SELECT rowid FROM plan_versions WHERE task_id=t.task_id AND status='approved' ORDER BY version DESC LIMIT 1)
-    LEFT JOIN executions last ON last.rowid=(
-      SELECT rowid FROM executions WHERE task_id=t.task_id ORDER BY started_at DESC,rowid DESC LIMIT 1)`)
+    LEFT JOIN executions last ON last.rowid=(${latestExecutionRow})`)
     .all(JSON.stringify(tasks.map(row => row.task_id))) as unknown as SummaryFacts[]
   return new Map(rows.map(row => [row.taskId, row]))
 }

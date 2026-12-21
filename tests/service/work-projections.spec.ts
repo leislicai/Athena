@@ -76,3 +76,48 @@ it('resolves same-time executions by insertion order and retains each result onl
   expect(store.conversation('main').results).toMatchObject([{ executionId: first, accepted: false }])
   expect(store.conversation('side').results).toEqual([])
 })
+
+it('finds literal Unicode goal and task names before paging and binds cursors to status and file filters', async () => {
+  const { db, store, create } = await setup()
+  const ids = [create('CAFÉ 10%_2'), create('Plan B'), create('Plan C'), create('Plan D')]
+  db.exec("INSERT INTO goals(goal_id,title,status,revision,created_at,updated_at) VALUES('goal','Café 10%_2','active',1,'2026','2026')")
+  db.prepare('UPDATE tasks SET goal_id=? WHERE task_id<>?').run('goal', ids[0]!)
+  for (const [i, id] of ids.entries()) {
+    store.updateTask(id, { status: i === 2 ? 'cancelled' : 'confirmed' })
+    store.setPinned(id, i !== 3)
+  }
+  const filter = { search: 'cafe\u0301 10%_', history: true, status: 'confirmed' } as const
+  const page = (cursor?: string, changes = {}) => store.queryTasks('pinned', 1, undefined, cursor, undefined, { ...filter, ...changes })
+  const first = page()
+  expect(first.nextCursor).toBeDefined()
+  const last = page(first.nextCursor)
+  expect(last.nextCursor).toBeUndefined()
+  expect([...first.rows, ...last.rows].map(task => task.task_id).sort()).toEqual(ids.slice(0, 2).sort())
+  expect(page(undefined, { relation: 'linked' }).rows.map(t => t.task_id)).toEqual([ids[1]])
+  expect(page(undefined, { search: '10%X' }).rows).toHaveLength(0)
+  expect(page(undefined, { hasFiles: true }).rows).toHaveLength(0)
+  expect(() => page(first.nextCursor, { hasFiles: true })).toThrow(/cursor/)
+  expect(() => page(first.nextCursor, { status: 'cancelled' })).toThrow(/cursor/)
+  expect(() => page(undefined, { status: 'running' })).toThrow(/status/)
+  expect(() => page(undefined, { history: false, status: 'missing' })).toThrow(/status/)
+  expect(store.listSummaries([store.task(ids[1]!)!])[0]?.goalTitle).toBe('Café 10%_2')
+  expect(store.summary(store.task(ids[1]!)!)).not.toHaveProperty('goalTitle')
+  db.exec("UPDATE tasks SET goal_id=NULL")
+  expect(page(undefined, { relation: 'linked' }).rows).toHaveLength(0)
+})
+
+it('does not present a broken historical report as an approved file', async () => {
+  const { db, store, create } = await setup()
+  const taskId = create('Archived')
+  const execution = store.startExecution({ taskId, sessionId: 'main' })
+  store.finalizeResult(execution.execution_id, { messageSeq: 9, report: { status: 'done', summary: 'Done' } })
+  store.approveResult(taskId, execution.execution_id)
+  const result = JSON.parse(store.execution(execution.execution_id)!.result_ref_json!)
+  for (const value of ['bad-json', ...['bad', ['bad', null, 4], { item: 'bad' }].map(artifactVersions =>
+    JSON.stringify({ ...result, report: { ...result.report, artifactVersions } }))]) {
+    db.prepare('UPDATE executions SET result_ref_json=?').run(value)
+    expect(store.listSummaries([store.task(taskId)!])[0]?.deliveryFiles).toBeUndefined()
+    expect(store.queryTasks('all', 10, undefined, undefined, undefined, { hasFiles: true }).rows).toHaveLength(0)
+    expect(store.queryTasks('all', 10, undefined, undefined, undefined, { search: 'bad' }).rows).toHaveLength(0)
+  }
+})

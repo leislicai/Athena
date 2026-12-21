@@ -472,6 +472,11 @@ export interface AthenaTaskSummary {
   readonly pendingPlanVersion?: number
   readonly stepCounts: { readonly total: number; readonly done: number }
   readonly resultCount: number
+  /** Labels and version-pinned links for the work list only. No file contents or original paths. */
+  readonly deliveryFiles?: readonly AthenaWorkFile[]
+  readonly activeStepTitle?: string
+  readonly blocker?: string
+  readonly goalTitle?: string
   readonly nextText: string
   readonly pendingKind?: 'plan' | 'result'
   readonly originUserSeq?: number
@@ -486,6 +491,8 @@ export interface AthenaTaskSummary {
 
 /** Work page filters apply before pagination. Omitted fields leave library queries unchanged. */
 export interface AthenaTaskFilters {
+  readonly status?: AthenaTaskStatus
+  readonly hasFiles?: boolean
   readonly history?: boolean
   readonly relation?: 'linked' | 'independent'
   readonly search?: string
@@ -512,6 +519,9 @@ export interface AthenaResultFile {
   readonly fileId: string
   readonly versionId: string
   readonly name: string
+}
+export interface AthenaWorkFile extends AthenaResultFile {
+  readonly versionNumber: number
 }
 export interface AthenaResultsSeenRequest { readonly throughSeq: number }
 

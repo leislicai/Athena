@@ -26,3 +26,8 @@
   .filters { gap: 6px; }
   .filters :is(button, select) { padding-inline: 9px; }
 }
+.filters select { max-width: 100%; text-overflow: ellipsis; }
+@container (max-width: 380px) {
+  .filters select { flex: 1 1 140px; }
+  .views { gap: 8px; }
+}

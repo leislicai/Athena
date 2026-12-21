@@ -345,6 +345,9 @@ export async function openWorkDatabase(path: string): Promise<DatabaseSync> {
       } catch (error) { db.close(); throw error }
     }
   }
+  // SQLite lower() is ASCII-only. Match the same literal Unicode labels as the Today view.
+  db.function('athena_fold', { deterministic: true, directOnly: true },
+    value => typeof value === 'string' ? value.normalize('NFC').toLowerCase() : '')
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA foreign_keys = ON')
   try {
