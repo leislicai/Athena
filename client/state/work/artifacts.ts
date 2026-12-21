@@ -1,26 +1,36 @@
 import type { AthenaArtifactValue, AthenaArtifactVersionValue, AthenaMessageArtifactsBatchGetRequest } from '@athena/contracts'
 import type { WorkStoreAccess } from '../work.ts'
+import { readRemote } from '../read-remote.ts'
 
 type Access = Pick<WorkStoreAccess, 'artifactRequestId' | 'disposed' | 'messageArtifactRequestId' | 'patch' | 'relationArtifactRequestId' | 'remote' | 'state'>
 
 /** Read the Host artifact page for the open task. */
 export async function loadTaskArtifacts(ctx: Access, taskId = ctx.state.drawerTaskId, cursor?: string): Promise<void> {
-  if (taskId === null || (cursor !== undefined && ctx.state.artifactCursor === undefined)) return
-  const requestId = cursor === undefined ? ++ctx.artifactRequestId : ctx.artifactRequestId
-  ctx.patch({ artifactsLoading: true, ...(cursor === undefined ? { artifacts: [], artifactCursor: undefined } : {}) })
-  const result = await ctx.remote.taskArtifactsList({ taskId, ...(cursor === undefined ? {} : { cursor }), limit: 50 })
+  if (taskId === null || ctx.state.drawerTaskId !== taskId || ctx.disposed) return
+  if (cursor !== undefined && (ctx.state.artifactCursor !== cursor || ctx.state.artifactsLoading)) return
+  const requestId = ++ctx.artifactRequestId
+  ctx.patch({ artifactsLoading: true })
+  const result = await readRemote(() => ctx.remote.taskArtifactsList({ taskId, ...(cursor === undefined ? {} : { cursor }), limit: 50 }))
   if (requestId !== ctx.artifactRequestId || ctx.state.drawerTaskId !== taskId || ctx.disposed) return
-  if (!result.ok) {
-    console.warn('[athena-client] taskArtifactsList rejected', result.error.code)
+  if (!result.ok || result.value.items.some(file => file.taskId !== taskId)
+    || (cursor !== undefined && result.value.nextCursor === cursor)) {
+    console.warn('[athena-client] taskArtifactsList rejected', result.ok ? 'page-mismatch' : result.error.code)
     ctx.patch({ artifactsLoading: false, error: 'load' })
     return
   }
   const existing = cursor === undefined ? [] : ctx.state.artifacts
-  const merged = [...existing]
-  for (const item of result.value.items) {
-    if (!merged.some(row => row.artifactId === item.artifactId && row.versionId === item.versionId)) merged.push(item)
-  }
+  const merged = uniqueVersions([...existing, ...result.value.items])
   ctx.patch({ artifacts: merged, artifactCursor: result.value.nextCursor, artifactsLoading: false })
+}
+
+function uniqueVersions(items: AthenaArtifactValue[]) {
+  const seen = new Set<string>()
+  return items.filter(item => {
+    const key = JSON.stringify([item.artifactId, item.versionId])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 
 /** Read artifact projections for the tasks linked to a Library work/goal target. */
@@ -42,10 +52,7 @@ export async function loadRelationArtifacts(ctx: Access, taskIds: readonly strin
       return items
     }))
     if (requestId !== ctx.relationArtifactRequestId || ctx.disposed) return
-    const merged = groups.flat()
-    const deduplicated = merged.filter((item, index) => merged.findIndex(candidate =>
-      candidate.artifactId === item.artifactId && candidate.versionId === item.versionId) === index)
-    ctx.patch({ relationArtifacts: deduplicated, relationArtifactsLoading: false })
+    ctx.patch({ relationArtifacts: uniqueVersions(groups.flat()), relationArtifactsLoading: false })
   } catch (error: unknown) {
     if (requestId !== ctx.relationArtifactRequestId || ctx.disposed) return
     console.warn('[athena-client] related artifacts query failed', error)

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { RemoteResult, RemoteStreamHandle } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AthenaActivityItem,
@@ -496,6 +496,91 @@ describe('cross-entry updates', () => {
   }
 
   const detail = (id: string) => ({ ...task(id), objective: id, requirements: [], plans: [], executions: [], results: [], bindings: [] })
+  it('keeps good snapshots on an isolated transport failure and recovers without exposing diagnostics', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let round = 0
+    const offline = () => { throw new Error('/private/unavailable') }
+    const store = new WorkStore({ ...remoteFace(),
+      workToday: async () => round === 1 ? offline() : ok({ groups: {
+        needsYou: [task('queue-' + round)], active: [], needsResume: [], needsMaterials: [],
+      } }),
+      taskQuery: async ({ scope }) => scope === 'pinned' && round === 1 ? offline() : ok({ items: [task(scope + round)] }),
+      workFocusGet: () => round === 1 ? offline() : Promise.resolve(ok({ selectedTaskId: 'focus-' + round })),
+    })
+    try {
+      await store.refresh()
+      const first = store.getSnapshot()
+      round++
+      await store.refresh()
+      expect(store.getSnapshot()).toMatchObject({ error: null, todayError: true,
+        recent: [task('recent1')], focus: first.focus, today: first.today, pinned: first.pinned })
+      expect(warn).toHaveBeenCalledTimes(3)
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('/private/')
+      round++
+      await store.refresh()
+      expect(store.getSnapshot()).toMatchObject({ todayError: false, focus: { selectedTaskId: 'focus-2' },
+        pinned: [task('pinned2')], today: { needsYou: [task('queue-2')] } })
+    } finally { store.dispose(); warn.mockRestore() }
+  })
+
+  it('keeps a completed decision distinct from a failed readback and retires stale review controls', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let offline = false
+    const check = () => { if (offline) throw new Error('disconnected') }
+    const confirm = vi.fn(async () => { offline = true; return ok({ focus: {} }) })
+    const store = new WorkStore({
+      ...remoteFace(), taskConfirmResult: confirm,
+      taskGet: async ({ taskId }) => {
+        check()
+        return ok({ ...detail(taskId), status: confirm.mock.calls.length ? 'confirmed' : 'awaiting_confirm' })
+      },
+      workToday: async () => { check(); return ok({ groups: { needsYou: [], active: [], needsResume: [], needsMaterials: [] } }) },
+      taskArtifactsList: async () => { check(); return ok({ items: [] }) },
+      taskWorkspaceGet: async ({ taskId }) => {
+        check()
+        return ok({ taskId, state: 'ready', rootId: 'test', relativePath: taskId,
+          displayPath: taskId, folders: { input: 'in', process: 'tmp', deliverable: 'out' } })
+      },
+    })
+    try {
+      await store.openTask('A', false)
+      expect(store.getSnapshot().detail?.status).toBe('awaiting_confirm')
+      await store.confirmResult('A', 'execution', true)
+      expect(store.getSnapshot()).toMatchObject({ busy: false, todayError: true, error: 'load', drawerTaskId: 'A',
+        detail: null, artifactsLoading: false, workspaceLoading: false })
+      offline = false
+      await store.refresh()
+      expect(store.getSnapshot()).toMatchObject({ error: null, todayError: false, detail: { status: 'confirmed' } })
+      expect(confirm).toHaveBeenCalledOnce()
+    } finally { store.dispose(); warn.mockRestore() }
+  })
+
+  it('discards late failures after a successful refresh and marks a full outage as a load error', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const late = Promise.withResolvers<void>()
+    let round = 0
+    const remote = remoteFace()
+    const failure = async () => { throw new Error('offline') }
+    const face = { ...remote, workToday: async () => {
+      if (round === 0) { await late.promise; return failure() }
+      return remote.workToday({})
+    } }
+    const store = new WorkStore(face)
+    try {
+      const old = store.refresh()
+      round++
+      await store.refresh()
+      const current = store.getSnapshot()
+      late.resolve()
+      await old
+      expect(store.getSnapshot()).toBe(current)
+      expect(warn).not.toHaveBeenCalled()
+      Object.assign(face, { workToday: failure, workFocusGet: failure, workConversationGet: failure, taskQuery: failure })
+      await store.refresh()
+      expect(store.getSnapshot()).toMatchObject({ todayError: true, error: 'load', today: current.today })
+    } finally { store.dispose(); warn.mockRestore() }
+  })
+
   it('ignores a late detail refresh after switching and after closing a drawer', async () => {
     const late = Promise.withResolvers<void>()
     const started = Promise.withResolvers<void>()

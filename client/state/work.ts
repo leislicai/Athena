@@ -13,6 +13,7 @@ import * as detail from './work/detail.ts'
 import * as artifacts from './work/artifacts.ts'
 import * as context from './work/context.ts'
 import * as actions from './work/actions.ts'
+import { readRemote } from './read-remote.ts'
 import {
   type WorkGroups, type PlanRevisionStep, type WorkListScope, type WorkRemoteFace, type WorkState, type
   WorkStoreFace, type QuickWorkDetail
@@ -267,12 +268,14 @@ export class WorkStore implements WorkStoreFace {
   async refresh(): Promise<void> {
     const requestId = ++this.refreshId
     const selection = this.selectionId
+    const session = this.activeConversation
+    // A readback must not turn an already committed decision into a failed action.
     const [today, focus, index, recent, pinned] = await Promise.all([
-      this.remote.workToday({}),
-      this.remote.workFocusGet({}),
-      this.remote.workConversationGet(this.activeConversation == null ? {} : { sessionId: brandString<SessionId>(this.activeConversation) }),
-      this.remote.taskQuery({ scope: 'recent' }),
-      this.remote.taskQuery({ scope: 'pinned' }),
+      readRemote(() => this.remote.workToday({})),
+      readRemote(() => this.remote.workFocusGet({})),
+      readRemote(() => this.remote.workConversationGet(session == null ? {} : { sessionId: brandString<SessionId>(session) })),
+      readRemote(() => this.remote.taskQuery({ scope: 'recent' })),
+      readRemote(() => this.remote.taskQuery({ scope: 'pinned' })),
     ])
     if (requestId !== this.refreshId || this.disposed) return
     if (!today.ok) console.warn('[athena-client] workToday rejected', today.error.code)
@@ -285,7 +288,8 @@ export class WorkStore implements WorkStoreFace {
       todayError: !today.ok,
       ...today.ok ? { today: today.value.groups, unreadResultSeq: (today.value.unreadResultSeq ?? 0) > this.seenThrough ? today.value.unreadResultSeq ?? 0 : 0 } : {},
       ...focus.ok && selection === this.selectionId ? { focus: focus.value } : {},
-      ...index.ok ? { index: index.value, sideChats: index.value.sideChats ?? [] } : {},
+      ...index.ok && (session === undefined || session === index.value.sessionId)
+        ? { index: index.value, sideChats: index.value.sideChats ?? [] } : {},
       ...recent.ok ? { recent: recent.value.items } : {},
       ...pinned.ok ? { pinned: pinned.value.items } : {},
     })
@@ -318,7 +322,8 @@ export class WorkStore implements WorkStoreFace {
   private seenThrough = 0
   readonly resultsSeen = async (seq: number) => {
     if (!this.remote.resultsSeen || seq <= this.seenThrough) return
-    const result = await this.remote.resultsSeen({ throughSeq: seq })
+    const seen = this.remote.resultsSeen.bind(this.remote)
+    const result = await readRemote(() => seen({ throughSeq: seq }))
     if (!result.ok || this.disposed) return
     this.seenThrough = Math.max(this.seenThrough, result.value)
     if ((this.state.unreadResultSeq ?? 0) <= this.seenThrough) this.patch({ unreadResultSeq: 0 })

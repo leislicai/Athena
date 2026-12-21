@@ -1,5 +1,6 @@
 import type { AthenaPlanValue as PlanValue, AthenaTaskDetail as TaskDetail, AthenaTaskWorkspaceActionRequest } from '@athena/contracts'
 import type { WorkStoreAccess } from '../work.ts'
+import { readRemote } from '../read-remote.ts'
 import { type QuickWorkDetail } from './contracts.ts'
 
 type Access = Pick<WorkStoreAccess, 'actionFailed' | 'artifactRequestId' | 'closeDrawer' | 'contextRequestId' | 'detailRequestId' | 'disposed' | 'drawerId' | 'loadProjectExecution' | 'loadTaskArtifacts' | 'loadWorkspace' | 'patch' | 'readDetail' | 'remote' | 'run' | 'selectionId' | 'state' | 'workspaceRequestId'>
@@ -25,9 +26,12 @@ export async function openTask(ctx: Access, taskId: string, select = true): Prom
     if (selected?.ok === false) return false
     if (selected?.ok && selection === ctx.selectionId) ctx.patch({ focus: selected.value.focus })
     const requestId = ++ctx.detailRequestId
-    const detail = await ctx.remote.taskGet({ taskId })
+    const detail = await readRemote(() => ctx.remote.taskGet({ taskId }))
     if (ctx.disposed || drawer !== ctx.drawerId || requestId !== ctx.detailRequestId) return true
-    if (!detail.ok) return false
+    if (!detail.ok || detail.value.taskId !== taskId) {
+      ctx.patch({ error: 'load' })
+      return true
+    }
     ctx.patch({ detail: detail.value })
     await Promise.all([
       ctx.loadWorkspace(taskId), ctx.loadTaskArtifacts(taskId),
@@ -39,8 +43,8 @@ export async function openTask(ctx: Access, taskId: string, select = true): Prom
 
 /** Read project scope, actual diffs and command results for one execution. */
 export async function loadProjectExecution(ctx: Access, executionId: string): Promise<void> {
-  const result = await ctx.remote.executionProjectGet({ executionId })
-  if (!result.ok) return
+  const result = await readRemote(() => ctx.remote.executionProjectGet({ executionId }))
+  if (!result.ok || ctx.disposed) return
   ctx.patch({ projectExecutions: { ...ctx.state.projectExecutions, [executionId]: result.value.projectExecution ?? null } })
 }
 
@@ -75,10 +79,10 @@ export async function loadWorkspace(ctx: Access, taskId = ctx.state.drawerTaskId
   if (taskId === null) return
   const requestId = ++ctx.workspaceRequestId
   ctx.patch({ workspaceLoading: true })
-  const result = await ctx.remote.taskWorkspaceGet({ taskId })
+  const result = await readRemote(() => ctx.remote.taskWorkspaceGet({ taskId }))
   if (requestId !== ctx.workspaceRequestId || ctx.state.drawerTaskId !== taskId || ctx.disposed) return
-  if (!result.ok) {
-    console.warn('[athena-client] taskWorkspaceGet rejected', result.error.code)
+  if (!result.ok || result.value.taskId !== taskId) {
+    console.warn('[athena-client] taskWorkspaceGet rejected', result.ok ? 'task-mismatch' : result.error.code)
     ctx.patch({ workspace: null, workspaceLoading: false, error: 'load' })
     return
   }
@@ -115,9 +119,9 @@ export async function clearDiscussion(ctx: Access): Promise<boolean> {
  * @returns the detail when available.
  */
 export async function readDetail(ctx: Access, taskId: string): Promise<TaskDetail | undefined> {
-  const result = await ctx.remote.taskGet({ taskId })
-  if (!result.ok) {
-    console.warn('[athena-client] taskGet rejected', result.error.code)
+  const result = await readRemote(() => ctx.remote.taskGet({ taskId }))
+  if (!result.ok || result.value.taskId !== taskId) {
+    console.warn('[athena-client] taskGet rejected', result.ok ? 'task-mismatch' : result.error.code)
     return undefined
   }
   return result.value
@@ -127,8 +131,8 @@ export async function readDetail(ctx: Access, taskId: string): Promise<TaskDetai
 export async function readQuickDetail(ctx: Access, taskId: string): Promise<QuickWorkDetail | undefined> {
   const [task, context, artifacts] = await Promise.all([
     ctx.readDetail(taskId),
-    ctx.remote.contextPreview({ taskId }),
-    ctx.remote.taskArtifactsList({ taskId, limit: 50 }),
+    readRemote(() => ctx.remote.contextPreview({ taskId })),
+    readRemote(() => ctx.remote.taskArtifactsList({ taskId, limit: 50 })),
   ])
   if (task === undefined) return undefined
   return { task, context: context.ok ? context.value : null, artifacts: artifacts.ok ? artifacts.value.items : null }
@@ -141,7 +145,7 @@ export async function readQuickDetail(ctx: Access, taskId: string): Promise<Quic
  * @returns the plan when available.
  */
 export async function readPlan(ctx: Access, taskId: string, planVersion: number): Promise<PlanValue | undefined> {
-  const result = await ctx.remote.planGet({ taskId, planVersion })
+  const result = await readRemote(() => ctx.remote.planGet({ taskId, planVersion }))
   if (!result.ok) {
     console.warn('[athena-client] planGet rejected', result.error.code)
     return undefined
@@ -160,10 +164,11 @@ export async function reloadDetail(ctx: Access): Promise<void> {
   const taskId = ctx.state.drawerTaskId
   if (taskId === null) return
   const requestId = ++ctx.detailRequestId
-  const detail = await ctx.remote.taskGet({ taskId })
+  const detail = await readRemote(() => ctx.remote.taskGet({ taskId }))
   if (ctx.disposed || requestId !== ctx.detailRequestId || ctx.state.drawerTaskId !== taskId) return
-  if (!detail.ok) {
-    console.warn('[athena-client] taskGet rejected', detail.error.code)
+  if (!detail.ok || detail.value.taskId !== taskId) {
+    // Retire the previous decision controls until the user can read the exact current task again.
+    ctx.patch({ detail: null, error: 'load' })
     return
   }
   ctx.patch({ detail: detail.value })
