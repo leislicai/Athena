@@ -56,6 +56,8 @@
 .composer[data-compact=false] .send:not(:disabled), .composer[data-compact=false] .stop { background: var(--athena-outgoing); color: var(--athena-text); }
 .composer[data-compact=false] .composerIcon { width: 20px; height: 20px; stroke-width: 1.6; }
 .composer[data-compact=false] .composerTool { color: var(--athena-text); padding: 0 6px; }
+.composer .composerTool[aria-pressed=true] { color: var(--athena-danger); background: var(--athena-chat-hover); border-radius: 18px; }
+.composer .composerTool[aria-pressed=true] .composerIcon { fill: currentColor; }
 .plus { display: grid; place-items: center; width: 32px; height: 32px; background: none; border-radius: 50%; border: 0; color: var(--athena-text); cursor: pointer; }
 .plus:hover, .plus[aria-expanded=true] { background: var(--athena-chat-hover); }
 .composer { position:relative }

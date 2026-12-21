@@ -1,6 +1,7 @@
 import { RecoveryContext } from '../conversation/reply-failure.tsx'
 import { openWorkSections } from '../state/work/open-sections.ts'
 import { WorkAssistantContext } from '../conversation/work-assistant.tsx'
+import { VoiceContext } from '../conversation/voice.ts'
 import { ScheduleContext } from '../schedules/context.tsx'
 import { zh, en } from '../locales/schedules.ts'
 import { useState, useEffect, useSyncExternalStore } from 'react'
@@ -33,7 +34,7 @@ export { type AthenaRootInjected, type AthenaRootProps } from './root-types.tsx'
 
 /** Athena application frame. */
 export function AthenaRoot({
-  scheduleAPI, t, conversation, alongside, shortcut, approvals, questions, panel, work, goals, library, memory, identity, assistants, modelConnections, lab, renderSlot,
+  scheduleAPI, voice, t, conversation, alongside, shortcut, approvals, questions, panel, work, goals, library, memory, identity, assistants, modelConnections, lab, renderSlot,
 }: AthenaRootProps) {
   const [scheduleId,selectSchedule] = useState('')
   useEffect(signalWorkspaceReady, [])
@@ -119,6 +120,7 @@ export function AthenaRoot({
     <LabProvider store={lab}>
     <QuestionsContext.Provider value={questions}>
     <WorkAssistantContext.Provider value={assistants}>
+    <VoiceContext.Provider value={voice}>
     <ScheduleContext.Provider value={{...(scheduleAPI ? {api:scheduleAPI}:{}),id:scheduleId,labels:t('topics.search') === '搜索' ? zh : en,
       open:id=>{selectSchedule(id); navigate('schedules')} }}>
     <IdentityProvider store={identity} memory={memory} onOpenTask={openTask}>
@@ -280,6 +282,7 @@ export function AthenaRoot({
     </div>
     </IdentityProvider>
     </ScheduleContext.Provider>
+    </VoiceContext.Provider>
     </WorkAssistantContext.Provider>
     </QuestionsContext.Provider>
     </LabProvider>

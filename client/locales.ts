@@ -8,6 +8,7 @@ import * as assistants from './locales/assistants.ts'
 import * as workspace from './locales/workspace.ts'
 import * as connections from './locales/connections.ts'
 import * as conversation from './locales/conversation.ts'
+import * as voice from './locales/voice.ts'
 import * as work from './locales/work.ts'
 import * as goals from './locales/goals.ts'
 import * as library from './locales/library.ts'
@@ -32,6 +33,7 @@ export const zh = {
   ...workspace.zh,
   ...connections.zh,
   ...conversation.zh,
+  ...voice.zh,
   ...work.zh,
   ...goals.zh,
   ...library.zh,
@@ -54,6 +56,7 @@ export const en: Record<AthenaKey, string> = {
   ...workspace.en,
   ...connections.en,
   ...conversation.en,
+  ...voice.en,
   ...work.en,
   ...goals.en,
   ...library.en,

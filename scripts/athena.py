@@ -241,6 +241,9 @@ def main():
             subprocess.run(["node", "--test", *sorted(ROOT.glob(suite))], cwd=ROOT, check=True)
         subprocess.run(["node_modules/.bin/vitest", "run", str(CLIENT / "tests"), str(HOST / "tests"),
                         "apps/desktop/tests/athena-product-profile.spec.ts", "apps/desktop/tests/athena-visibility.spec.ts",
+                        "apps/desktop/tests/microphone-permissions.spec.ts",
+                        "packages/experimental/client-ui-voice-input/tests", "packages/experimental/api-speech-to-text/tests",
+                        "packages/experimental/speech-to-text/tests", "packages/experimental/speech-to-text-sensevoice/tests",
                         "packages/schedule/tool-schedule/tests", "packages/schedule/schedule/tests/delivery.spec.ts",
                         "packages/schedule/schedule/tests/delivery-history.spec.ts"], cwd=dsh, check=True)
     if args.command == "build":

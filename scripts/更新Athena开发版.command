@@ -60,6 +60,7 @@ trap 'rmdir "$stage" 2>/dev/null || true' EXIT
 new="$stage/Athena.app"
 /usr/bin/ditto "$sourceApp" "$new"
 /usr/bin/plutil -replace CFBundleIdentifier -string com.athena.development.personal "$new/Contents/Info.plist"
+/usr/bin/plutil -replace NSMicrophoneUsageDescription -string 'Athena 需要使用麦克风，将你说的话转成可编辑的消息草稿。' "$new/Contents/Info.plist"
 launcher="$new/Contents/MacOS/AthenaDev"
 sed -i '' 's|^exec .*Contents/MacOS/Electron. |exec "$(dirname "$0")/Electron" |' "$launcher"
 grep -qF 'exec "$(dirname "$0")/Electron" ' "$launcher" || stop_install '开发版启动脚本格式已变化。'

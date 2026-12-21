@@ -172,6 +172,12 @@
       "@athena/platform/office-types": [
         "../.././vendor/deepseek-harness/packages/document/office-to-pdf/lib/types/index.d.ts"
       ],
+      "@athena/platform/voice/actions": [
+        "../.././vendor/deepseek-harness/packages/experimental/client-ui-voice-input/lib/types/client/VoiceInput.d.ts"
+      ],
+      "@deepseek-ai/dsh-client-ui-conversation/client": [
+        "../.././vendor/deepseek-harness/packages/client/ui-conversation/lib/types/client/index.d.ts"
+      ],
       "@athena/platform/preview/*.ts": [
         "../.././vendor/deepseek-harness/packages/client/ui-sidebar-documentpreview/lib/types/client/*.d.ts"
       ],

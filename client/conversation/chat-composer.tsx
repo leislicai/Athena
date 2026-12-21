@@ -54,6 +54,7 @@ export function renderChatComposer({
       {!quote ? null : <button type="button" className={css.cancelQuote} onClick={() => setDraft(state.draft.slice(quote.length))}>{t('topics.dismissQuote')} ×</button>}
       <Composer
         t={t}
+        draftOwner={JSON.stringify([topicId, topicWorkId])}
         conversation={{
           send: (text, refs, assistant) => companion ? conversation.send(text, refs, assistant, undefined, undefined, topicWorkId)
             : topicId === null ? conversation.send(text, refs, assistant)

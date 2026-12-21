@@ -3,7 +3,7 @@
 import { QuestionPanel, usePendingQuestion } from './question-panel.tsx'
 import { isPassage } from '../../contracts/resource-reference.ts'
 import { assistantName } from '../state/assistants/presentation.ts'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef } from 'react'
 import type { AthenaKey } from '../locales.ts'
 import type { AthenaResourceRef } from '@athena/contracts'
 import type { ConversationState, SharedConversation } from '../state/shared-conversation.ts'
@@ -11,6 +11,8 @@ import type { AssistantChoice } from '../state/assistants.ts'
 import type { AthenaAssistantSummary } from '@athena/contracts'
 import { useWorkAssistant } from './work-assistant.tsx'
 import { useMentions } from './use-mentions.ts'
+import { useVoiceInput } from './use-voice-input.ts'
+import { VoiceBar } from './voice-bar.tsx'
 import { useChatFiles } from './use-chat-files.ts'
 import type { LibraryDraftResource, LibraryStore } from '../state/library.ts'
 import css from './conversation.module.css'
@@ -30,6 +32,8 @@ export interface ComposerProps {
   readonly state: ConversationState
   /** Increment to request focus (new-work entry). */
   readonly focusTick: number
+  /** Distinguish work-specific drafts that share one session. */
+  readonly draftOwner?: string
   /** Compact spacing for the floating shortcut panel. */
   readonly compact?: boolean
   /** A work-specific draft can override the workspace conversation draft. */
@@ -95,18 +99,6 @@ export async function sendComposerDraft(
   return true
 }
 
-interface LocalDictation {
-  lang: string
-  processLocally: boolean
-  start(): void
-  abort(): void
-  stop(): void
-  onend: (() => void) | null
-  onerror: (() => void) | null
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-}
-type SpeechAPI = { new(): LocalDictation; available?: (options: { langs: string[]; processLocally: true }) => Promise<string> }
-
 /** Conversation input surface with the owning view’s draft and send controls. */
 export function Composer(props: ComposerProps) {
   const question=usePendingQuestion(props.questionOwner === false ? null : props.state.sessionId)
@@ -130,31 +122,6 @@ function MessageComposer(props: ComposerProps) {
     const target = firstPrevious.current ?? toolButton.current
     target?.focus()
   }, [files.open])
-  const [dictation, setDictation] = useState<LocalDictation>()
-  const [listening, setListening] = useState(false)
-  const [voiceError, setVoiceError] = useState(false)
-  const lang = t('topics.search') === '搜索' ? 'zh-CN' : 'en-US'
-  useEffect(() => {
-    const speech = (window as Window & { SpeechRecognition?: SpeechAPI }).SpeechRecognition
-    if (!speech?.available || !('processLocally' in speech.prototype)) return
-    let active = true
-    let instance: LocalDictation | undefined
-    // Never download a language pack, record, or fall back to cloud dictation implicitly.
-    void speech.available({ langs: [lang], processLocally: true }).then(status => {
-      if (!active || status !== 'available') return
-      instance = new speech()
-      instance.lang = lang
-      instance.processLocally = true
-      setDictation(instance)
-    }).catch(() => undefined)
-    return () => {
-      active = false
-      if (instance) {
-        instance.onend = instance.onresult = instance.onerror = null
-        instance.abort()
-      }
-    }
-  }, [lang])
   const ready = state.phase === 'subscribed' || state.phase === 'draft'
   const availableAssistants = assistants.filter(item => item.state === 'active')
   const selectedAssistant = availableAssistants.find(item => item.assistantId === assistantChoice?.assistantId)
@@ -172,7 +139,11 @@ function MessageComposer(props: ComposerProps) {
   }, [conversation, onDraftChange])
 
   const mention = useMentions(input, props, updateDraft, () => files.show(false))
-  const canSend = ready && !files.busy && !mention.open && !listening && !state.sending && !sendBlocked &&
+  const voiceEnabled = ready && !state.sending && !sendBlocked
+  const voice = useVoiceInput(input, editNumber, mention.composing, updateDraft,
+    JSON.stringify([state.sessionId, state.sideChatId, props.draftOwner, props.assistantTaskId]), voiceEnabled)
+  const recording = voice.state.phase === 'recording'
+  const canSend = ready && !files.busy && !mention.open && !voice.busy && !state.sending && !sendBlocked &&
     draft.trim() !== '' && (!assistantChoice || (!!selectedAssistant && !state.running))
 
   const send = useCallback(() => {
@@ -276,7 +247,7 @@ function MessageComposer(props: ComposerProps) {
         }}
       />
       {state.running && selectedResources.length > 0 && runningResourceNote !== '' ? <p className={css.resourceNext}>{runningResourceNote}</p> : null}
-      {voiceError ? <small role="alert">{t('topics.voiceError')}</small> : null}
+      <VoiceBar voice={voice} t={t}/>
       {files.error && <small role="alert">{t(files.error)}</small>}
       {files.busy && <small role="status">{t('composer.importing')}</small>}
       {assistantChoice && state.running && <small role="status">{t('composer.runningAssistant')}</small>}
@@ -314,6 +285,12 @@ function MessageComposer(props: ComposerProps) {
             {onAddResources && <button type="button" onClick={() => { files.show(false); onAddResources() }}>
               <ComposerIcon name="library"/><span>{t('composer.addResources')}</span><ComposerIcon name="next"/>
             </button>}
+            {voice.gateway && <button type="button" disabled={voice.busy || !voiceEnabled} onClick={() => {
+              files.show(false)
+              voice.settings()
+            }}>
+              <ComposerIcon name="mic"/><span>{t('voice.settings')}</span><ComposerIcon name="next"/>
+            </button>}
             {previous.length>0 && <div role="group" aria-label={t('composer.previous')}>
               <div className={css.recentTitle}>{t('composer.previous')}</div>
               {previous.map((item,i)=><button type="button" key={item.ref.fileId+':'+item.ref.versionId}
@@ -335,20 +312,18 @@ function MessageComposer(props: ComposerProps) {
               <ComposerIcon name="stop" />
             </button>
           ) : null}
-          {!state.running && dictation && (listening || draft === '') ? (
-            <button type="button" className={css.composerTool} aria-pressed={listening} aria-label={t(listening ? 'topics.stopListen' : 'topics.listen')}
-              disabled={!ready || state.sending || sendBlocked} onClick={() => {
-                if (listening) { dictation.stop(); return }
-                setVoiceError(false)
-                dictation.onend = () => setListening(false)
-                dictation.onerror = () => { setListening(false); setVoiceError(true) }
-                dictation.onresult = event => {
-                  updateDraft((input.current?.value ?? '') + (event.results[0]?.[0]?.transcript ?? ''))
-                  input.current?.focus()
-                }
-                try { dictation.start(); setListening(true) } catch { setVoiceError(true) }
-              }}><ComposerIcon name={listening ? 'stop' : 'mic'} /></button>
-          ) : null}
+          {voice.gateway && <button type="button" className={css.composerTool} aria-pressed={recording}
+            aria-label={t(recording ? 'voice.stop' : 'voice.input')} title={t(recording ? 'voice.stop' : 'voice.input')}
+            disabled={!recording && (!voiceEnabled || voice.busy || files.busy)}
+            onClick={() => {
+              if (voice.state.phase === 'recording') { voice.state.stop(); return }
+              mention.close()
+              files.show(false)
+              void voice.start()
+            }}>
+            <ComposerIcon name={recording ? 'stop' : 'mic'}/>
+            {recording && t('voice.finish')}
+          </button>}
           <button type="button" className={css.send} hidden={draft.trim() === ''} aria-label={t('composer.send')} disabled={!canSend} onClick={send} title={ready ? t('composer.hint') : t('composer.waiting')}>
             <ComposerIcon name="send" />
           </button>

@@ -13,6 +13,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import athenaRemote from '@deepseek-ai/dsh-athena-app-api/remote'
+import { voiceGateway } from './voice.ts'
 import type {} from '@deepseek-ai/dsh-athena-app-api/remote'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
@@ -50,6 +51,7 @@ export const inject = [
 export async function apply(ctx: Context): Promise<void> {
   // A missing remote leaves no root slot. Propagate the error to desktop boot recovery.
   await ctx.remote.$mount(athenaRemote)
+  const voice = voiceGateway(ctx)
 
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'athena-client: dictionaries')
   ctx.effect(() => installTokens(), 'athena-client: design tokens')
@@ -325,8 +327,10 @@ export async function apply(ctx: Context): Promise<void> {
         'settings.section': { kind: 'list', scope: 'root' },
         'schedule.manager': { kind: 'single', scope: 'root' },
         'shell.overlay': { kind: 'list', scope: 'root' },
+        'conversation.input.activity': { kind: 'single', scope: 'session' },
       },
       inject: () => ({ conversation, alongside, shortcut, approvals, questions, panel, work, goals, library, memory, identity, assistants, modelConnections, lab,
+        voice,
         scheduleAPI: async (request: import('@athena/contracts').AthenaScheduleRequest) => {
           const result = await scope.remote.athena.scheduleManage(request)
           if (!result.ok) throw new Error('Schedule request failed')

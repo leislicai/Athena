@@ -17,6 +17,7 @@ import type {} from '@athena/platform/client-ui-settings/client'
 
 /** Business face injected by the client plugin entry. */
 export interface AthenaRootInjected {
+  voice?: import('../conversation/voice.ts').VoiceGateway
   scheduleAPI?: import('../schedules/context.tsx').ScheduleAPI
   /** The one continuous conversation owned by the Host. */
   conversation: SharedConversation

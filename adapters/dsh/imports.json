@@ -36,5 +36,6 @@
   "@athena/platform/timeout": "@deepseek-ai/dsh-timeout",
   "@athena/platform/tools": "@deepseek-ai/dsh-tools",
   "@athena/platform/typert-protocol": "@deepseek-ai/dsh-typert-protocol",
-  "@athena/platform/util-values": "@deepseek-ai/dsh-util-values"
+  "@athena/platform/util-values": "@deepseek-ai/dsh-util-values",
+  "@athena/platform/voice/actions": "../../../../packages/experimental/client-ui-voice-input/src/client/VoiceInput.js"
 }
