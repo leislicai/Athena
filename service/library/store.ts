@@ -470,9 +470,9 @@ export class LibraryStore {
     const rows = await readdir(directory, { withFileTypes: true })
     const registered = new Set((this.db.prepare('SELECT relative_path FROM library_sources WHERE root_id=?').all(rootId) as unknown as
       { relative_path: string }[]).map(row => row.relative_path))
-    const needle = query.trim().toLowerCase()
+    const needle = query.trim().normalize('NFC').toLowerCase()
     const visible = rows.filter(entry => entry.name !== '.athena' && !entry.isSymbolicLink()
-      && entry.name.toLowerCase().includes(needle)
+      && entry.name.normalize('NFC').toLowerCase().includes(needle)
       && (!excludeRegistered || root.root_kind !== 'managed' || entry.isDirectory())
       && (!excludeRegistered || !registered.has(relativePath ? relativePath + '/' + entry.name : entry.name)))
       .map(entry => ({

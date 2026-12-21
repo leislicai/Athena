@@ -13,26 +13,41 @@ export interface FileRow {
   work_id: string | null; work_title: string | null; work_status: string | null; delivered: number
 }
 
-// A submitted work version may differ from the latest editable copy of the same file.
-const deliveries = `LEFT JOIN (
-  SELECT a.file_id, av.version_id, a.artifact_id, COALESCE(e.ended_at,av.created_at) delivered_at,
-    ROW_NUMBER() OVER (PARTITION BY a.file_id ORDER BY COALESCE(e.ended_at,av.created_at) DESC, e.rowid DESC, ref.key) rn
-  FROM executions e JOIN tasks t ON t.task_id=e.task_id ${submittedFiles}
-  WHERE ${reviewableDelivery}
-) d ON d.file_id=f.file_id AND d.rn=1`
+// Start with verified deliveries and scheduled outputs, so unrelated library imports do not enter the result sort.
+// A submitted work version takes precedence over a scheduled file's newer editable copy.
+const deliveries = `WITH candidates AS (
+    SELECT a.file_id, av.version_id, a.artifact_id, COALESCE(e.ended_at,av.created_at) delivered_at,
+      e.rowid execution_order, ref.key position
+    FROM executions e JOIN tasks t ON t.task_id=e.task_id ${submittedFiles}
+    WHERE ${reviewableDelivery}
+    UNION ALL
+    SELECT f.file_id,v.version_id,NULL,f.updated_at,NULL,NULL
+    FROM library_preferences p JOIN library_files f ON f.file_id=p.file_id
+    JOIN library_file_versions v ON v.file_id=f.file_id AND v.version_id=f.current_version_id
+    WHERE p.origin='schedule'
+  ), ranked AS (
+    SELECT *, ROW_NUMBER() OVER (PARTITION BY file_id ORDER BY artifact_id IS NOT NULL DESC,
+      delivered_at DESC, execution_order DESC, position) rn FROM candidates
+  )
+  SELECT file_id,version_id,artifact_id,delivered_at FROM ranked WHERE rn=1`
 
-function projection(results = false) {
-  const version = results ? 'COALESCE(d.version_id,f.current_version_id)' : 'f.current_version_id'
-  const updated = results ? 'COALESCE(d.delivered_at,f.updated_at)' : 'f.updated_at'
+// Only the unfiltered results view can select the page before reading full file metadata.
+const deliveryPage = `AND file_id IN (SELECT file_id FROM library_sources)
+  AND file_id NOT IN (SELECT file_id FROM library_preferences WHERE file_id IS NOT NULL AND removed_at IS NOT NULL)
+  ORDER BY delivered_at DESC,file_id DESC LIMIT ? OFFSET ?`
+
+function projection(results = false, pageFirst = false) {
+  const version = results ? 'd.version_id' : 'f.current_version_id'
+  const updated = results ? 'd.delivered_at' : 'f.updated_at'
   return `SELECT f.file_id,f.name,f.source_kind,f.created_at,${updated} updated_at,${version} current_version_id, s.display_path,s.source_path,s.root_id,s.relative_path,
   CASE WHEN s.root_id IS NULL OR r.status='offline' OR p.source_change='missing' THEN 'missing' ELSE 'online' END source_status,
   v.version_number current_version_number,v.mime_type current_mime_type,v.bytes,
   p.pinned_at,p.opened_at,p.removed_at,p.source_change,
   CASE WHEN a.artifact_id IS NOT NULL THEN 'work' ELSE COALESCE(p.origin,f.source_kind) END origin,
-  t.task_id work_id,t.title work_title,t.status work_status,${results ? 'd.version_id IS NOT NULL' : "a.kind='deliverable'"} delivered,
+  t.task_id work_id,t.title work_title,t.status work_status,${results ? 'd.artifact_id IS NOT NULL' : "a.kind='deliverable'"} delivered,
   NULLIF(MAX(IFNULL(p.opened_at,''),IFNULL(usage.last_use,'')), '') last_used_at
-  FROM library_files f JOIN library_sources s USING(file_id)
-  ${results ? deliveries : ''}
+  FROM ${results ? `(${deliveries} ${pageFirst ? deliveryPage : ''}) d JOIN library_files f ON f.file_id=d.file_id` : 'library_files f'}
+  JOIN library_sources s ON s.file_id=f.file_id
   JOIN library_file_versions v ON v.file_id=f.file_id AND v.version_id=${version}
   LEFT JOIN library_roots r ON r.root_id=s.root_id
   LEFT JOIN library_preferences p ON p.file_id=f.file_id
@@ -78,12 +93,13 @@ export function catalogRows(db: DatabaseSync, request: AthenaLibraryListRequest,
   }
   if (request.view === 'recent') filters.push('last_used_at IS NOT NULL')
   if (request.view === 'pinned') filters.push('pinned_at IS NOT NULL')
-  if (request.view === 'results') filters.push("(delivered=1 OR origin='schedule')")
+  const results = request.view === 'results'
+  const pageFirst = results && filters.length === 1 && (!request.sort || request.sort === 'updated')
   const order = request.sort === 'name' ? 'name COLLATE NOCASE ASC' : request.sort === 'created' ? 'created_at DESC'
     : request.sort === 'used' || request.view === 'recent' ? 'last_used_at DESC'
       : request.view === 'pinned' && !request.sort ? 'pinned_at DESC' : request.view === 'removed' && !request.sort ? 'removed_at DESC' : 'updated_at DESC'
-  const rows = db.prepare(`SELECT * FROM (${projection(request.view === 'results')}${usageJoin}) WHERE ${filters.join(' AND ')}
-    ORDER BY ${order},file_id DESC LIMIT ? OFFSET ?`).all(...values, limit + 1, offset) as unknown as FileRow[]
+  const rows = db.prepare(`SELECT * FROM (${projection(results, pageFirst)}${usageJoin}) WHERE ${filters.join(' AND ')}
+    ORDER BY ${order},file_id DESC ${pageFirst ? '' : 'LIMIT ? OFFSET ?'}`).all(...values, limit + 1, offset) as unknown as FileRow[]
   return { rows: rows.slice(0, limit), ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}) }
 }
 

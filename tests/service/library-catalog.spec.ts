@@ -62,6 +62,18 @@ describe('personal library catalog', () => {
     expect((await library.list({})).items).toEqual([])
   })
 
+  it('matches the same literal Unicode name before and after registration without changing its path', async () => {
+    writeFileSync(join(folder, 'Café_20%.md'), 'one')
+    const { rootId } = await library.attachRoot(folder)
+    const query = 'CAFE\u0301_20%'
+    const files = await library.browse(rootId, '', undefined, 1, true, query)
+    expect(files.items).toHaveLength(1)
+    const original = files.items[0]!.relativePath
+    const { file } = await library.registerExternalFile(rootId, original)
+    expect((await library.list({ rootId, query })).items).toMatchObject([{ fileId: file.fileId, relativePath: original }])
+    expect((await library.browse(rootId, '', undefined, 1, true, query)).items).toHaveLength(0)
+  })
+
   it('does not overwrite local edits on reimport or replace a valid copy with invalid text',async()=>{
     const {file,version}=await library.importFile(path)
     writeFileSync(path,Buffer.from([0,1,2]))

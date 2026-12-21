@@ -26,6 +26,7 @@ function seedDeliveries() {
       FROM tasks WHERE status='confirmed';
     INSERT INTO library_sources(file_id,source_key,display_path)
       SELECT file_id,file_id,name FROM library_files;
+    INSERT INTO library_preferences(file_id) SELECT file_id FROM library_files;
     INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,created_at)
       SELECT 'v1-' || file_id,file_id,1,'first',10,'text/markdown','synthetic',created_at FROM library_files
       UNION ALL
@@ -124,7 +125,21 @@ try {
       measure('associatedGoal', () => listed({ history: true, search: 'CAFE\u0301 试点 98' }), archived / goalCount),
     )
   }
-  console.log(JSON.stringify({ node: process.version, archived, open, rounds, tests,
+  const otherFiles = 10000
+  db.exec(`BEGIN;
+    INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at)
+      WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n<${otherFiles})
+      SELECT 'other-' || n,'Import ' || n,'imported','v-' || n,'2026-02-01','2026-02-01' FROM counter;
+    INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,created_at)
+      SELECT current_version_id,file_id,1,'initial',10,'text/markdown','synthetic',created_at
+      FROM library_files WHERE file_id LIKE 'other-%';
+    INSERT INTO library_sources(file_id,source_key,display_path)
+      SELECT file_id,file_id,name FROM library_files WHERE file_id LIKE 'other-%';
+    INSERT INTO library_preferences(file_id) SELECT file_id FROM library_files WHERE file_id LIKE 'other-%';
+    COMMIT`)
+  const mixed = measure('mixedCatalog', () => catalogRows(db, { view: 'results', limit: 50 }).rows
+    .filter(row => row.current_version_id === 'v1-' + row.file_id).length, 50)
+  console.log(JSON.stringify({ node: process.version, archived, open, rounds, tests, mixedLibrary: { otherFiles, test: mixed },
     withDeliveries: { goals: goalCount, submittedFiles: archived, tests: deliveries } }, null, 2))
 } finally {
   db.close()

@@ -114,6 +114,45 @@ describe('Athena library versions, execution manifests, and message bindings', (
       ?.files?.[0]?.versionId).toBe(versionId)
   })
 
+  it('pages verified work and scheduled files together without duplicates, removed files or version drift', async () => {
+    const create = async (name: string, origin?: 'schedule' | 'chat') => {
+      const path = join(directory, name)
+      writeFileSync(path, 'v1')
+      return { path, ...await library.importFile(path, name, origin) }
+    }
+    const submitted = await create('B-report.md', 'schedule')
+    const sessionId = 'mixed'
+    const taskId = work.createTask({ title: 'Report', objective: 'Review', complex: false, sessionId }).task_id
+    const executionId = work.startExecution({ taskId, sessionId }).execution_id
+    const fileId = submitted.file.fileId
+    const versionId = submitted.version.versionId
+    const artifactId = work.registerArtifact({ taskId, executionId, fileId, versionId, kind: 'deliverable', description: 'Report' })
+    work.finalizeResult(executionId, { messageSeq: 3, report: { status: 'done', summary: 'Report', artifactVersions: [{ artifactId, versionId }] } })
+    work.approveResult(taskId, executionId)
+    writeFileSync(submitted.path, 'v2')
+    await library.importFile(submitted.path, 'B-report.md', 'schedule')
+    const first = await create('A-daily.md', 'schedule')
+    const last = await create('C-weekly.md', 'schedule')
+    await create('D-chat.md', 'chat')
+    const hidden = await create('E-removed.md', 'schedule')
+    library.organize({ fileIds: [hidden.file.fileId], action: 'remove' })
+    // Same-time deliveries must paginate by the same stable secondary key as filtered results.
+    db.exec("UPDATE executions SET ended_at='2026-01-01'; UPDATE library_files SET updated_at='2026-01-01'")
+    const expected = [first.file.fileId, fileId, last.file.fileId].sort().reverse()
+    const page = (cursor?: string) => library.list({ view: 'results', limit: 1, ...(cursor ? { cursor } : {}) })
+    const a = await page()
+    const b = await page(a.nextCursor)
+    const c = await page(b.nextCursor)
+    expect(c.nextCursor).toBeUndefined()
+    const all = [...a.items, ...b.items, ...c.items]
+    expect(all.map(item => item.fileId)).toEqual(expected)
+    expect(all.find(item => item.fileId === fileId)).toMatchObject({ origin: 'work', currentVersionId: versionId })
+    expect((await library.list({ view: 'results', query: '.md' })).items).toEqual(all)
+    expect((await library.list({ view: 'results', origin: 'schedule', sort: 'name' })).items.map(item => item.name))
+      .toEqual(['A-daily.md', 'C-weekly.md'])
+    expect((await library.list({ view: 'results', origin: 'work', format: 'text' })).items).toMatchObject([{ fileId }])
+  })
+
   it('checks the exact pending output before accepting it and rejects a second decision', async () => {
     const sessionId = 'review'
     const task = work.createTask({ title: '清单', objective: '准备清单', complex: false, sessionId })
