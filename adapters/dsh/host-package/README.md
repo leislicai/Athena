@@ -10,7 +10,9 @@ Schema 26 adds side chat lifecycle state and plan destinations. The sideChatChan
 
 Chat previews and document readers reuse extracted blocks for the requested file and version. A profile without a Desktop Office runtime can read these cached blocks. Extracting an uncached document still requires that runtime.
 
-The conversationSearch endpoint takes a literal query and returns up to 60 registered conversation IDs. It reads DSH logs with cancellable read handles and matches human messages and assistant text without tool calls. The generic DSH search index is off in this profile and lacks Athena context projections. No extra message index is stored. Scan cost grows with the total history under this root.
+The `conversationSearch` endpoint accepts a literal query and returns up to 60 registered conversation IDs. Supplying `withCoverage: true` returns `{ ids, partial, truncated }`. Individual unreadable logs set `partial`. A scan that stops at the match limit with chats remaining sets `truncated`. The host reads cancellable DSH handles, checks released text and rechecks eligible IDs after the final read. No extra message index is stored. Scan cost grows with the total history under this root.
+
+For `taskQuery`, only `all` and `pinned` accept `filters`. They may combine `search`, `hasFiles`, `status`, `history` and `relation` before paging. Supplying filters also requests goal labels and exact delivery versions. Search uses literal, case-insensitive NFC matches on titles, linked goal titles and submitted file names. Changing the query requires a fresh cursor. Goal counts, action selection and linked pages use the same main session and its personal side chats.
 
 When an interrupted turn owns the current execution, the Host releases that execution and records the resumable work state. An explicit empty request binding keeps a new topic separate from focused work. A completed or explicitly paused execution is left alone. Before accepting a result, the Host checks the submitted file versions against their stored bytes and validates the outstanding decision again within the transaction. A duplicate decision is rejected.
 
@@ -20,7 +22,8 @@ Assistant configuration is stored as immutable versions with compare-and-set upd
 |---|---|---|
 | `bootstrap()` | unary | `{ app: 'athena', pluginVersion, dshVersion }` |
 | `observe({ sessionId })` | `mode: 'stream'` | `{ sessionId, kind, at }` frames |
-| `taskQuery({ scope, goalId?, limit?, cursor? })` | unary | Stable task summaries and optional next cursor |
+| `conversationSearch({ query, withCoverage? })` | unary | Registered chat IDs, optionally with scan coverage |
+| `taskQuery({ scope, goalId?, limit?, cursor?, filters? })` | unary | Stable task summaries and optional next cursor |
 | `workConversationGet({ sessionId? })` | unary | Conversation work cards and work IDs resolved for the latest message |
 | `taskPin({ taskId, pinned })` | unary | Updated task and focus |
 | `taskPause({ taskId })` | unary | Paused task after its Agent becomes idle |

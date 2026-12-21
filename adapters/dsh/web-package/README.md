@@ -34,7 +34,8 @@ Assistant configuration is stored as immutable versions with compare-and-set upd
 |---|---|---|
 | `bootstrap()` | unary | `{ app: 'athena', pluginVersion, dshVersion }` |
 | `observe({ sessionId })` | `mode: 'stream'` | `{ sessionId, kind, at }` frames |
-| `taskQuery({ scope, goalId?, limit?, cursor? })` | unary | Stable task summaries and optional next cursor |
+| `conversationSearch({ query, withCoverage? })` | unary | Chat IDs, optionally with partial and truncated flags. Older hosts return an array |
+| `taskQuery({ scope, goalId?, limit?, cursor?, filters? })` | unary | Stable task summaries, submitted versions for filtered lists and an optional next cursor |
 | `taskPin({ taskId, pinned })` | unary | Updated task and focus |
 | `taskPause({ taskId })` | unary | Paused task after its Agent becomes idle |
 | `taskResume({ taskId })` | unary | Resumed task and execution |
