@@ -32,6 +32,26 @@ function fixture(): GoalsPageProps {
     onConfirmAchieved:vi.fn(),onOpenTask:vi.fn(),onStartDraft:vi.fn(),onRetry:vi.fn() }
 }
 afterEach(cleanup)
+it('distinguishes a loading or unavailable list from an empty goal and offers a retry for stale totals', () => {
+  const props = { ...fixture(), linkedTasks: [], overview: undefined }
+  const { rerender } = render(<GoalsPage {...props} loading />)
+  const region = () => within(screen.getByRole('region', { name: t('goal.linked') }))
+  expect(region().queryByText(t('goal.noLinkedTasks'))).toBeNull()
+  expect(region().getByRole('status').textContent).toContain(t('goal.loading'))
+  rerender(<GoalsPage {...props} error />)
+  expect(region().queryByText(t('goal.noLinkedTasks'))).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain(t('goal.error'))
+  const empty = { action: 'empty' as const, selection: 'first', acceptedFiles: [] }
+  rerender(<GoalsPage {...props} overview={empty} />)
+  expect(screen.queryByText(t('goal.noWork'))).toBeNull()
+  expect(region().queryByText(t('goal.noLinkedTasks'))).toBeNull()
+  fireEvent.click(region().getByRole('button', { name: t('action.retry') }))
+  expect(props.onRetry).toHaveBeenCalledOnce()
+  rerender(<GoalsPage {...props} overview={empty} goals={[{ ...goal, progress: { linkedTaskCount: 0, countsByStatus: {}, summary: '' } }]} />)
+  expect(region().getByText(t('goal.noLinkedTasks'))).toBeTruthy()
+  expect(screen.getByText(t('goal.noWork'))).toBeTruthy()
+})
+
 it('keeps review separate from goal completion and filters the index without selecting another goal', () => {
   const props=fixture()
   render(<GoalsPage {...props}/>)

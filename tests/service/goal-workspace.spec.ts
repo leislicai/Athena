@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { GoalPlanning } from '../../service/goal/planning.ts'
 import { GoalStore } from '../../service/goal/store.ts'
@@ -70,6 +70,47 @@ it('finds the next task across pages and filters link candidates before paginati
   expect(() => work.queryTasks('goal', 50, goalId, first.nextCursor, main)).toThrow(/cursor/)
 })
 
+it('counts only the same main and side work as the overview and pages, even after a pointer change', async () => {
+  const { db, work, goalId, main, side, read } = await fixture()
+  let owner: string | undefined = main
+  const goals = new GoalStore(db, work, () => owner)
+  const create = (sessionId: string) => work.createTask({ sessionId, goalId, title: 'Plan', objective: 'Check',
+    complex: false, awaitingStart: true }).task_id
+  const done = create(main)
+  work.updateTask(done, { status: 'confirmed' })
+  const next = create(side)
+  create('previous')
+  work.addSideSession(main, 'compare', 'experiment')
+  create('experiment')
+  db.exec("INSERT INTO tr_experiment VALUES ('experiment','{}','first','digest')")
+  const visible = work.queryTasks('goal', 50, goalId, undefined, main)
+  expect(visible.rows.map(row => row.task_id).sort()).toEqual([done, next].sort())
+  expect(read().nextTask?.taskId).toBe(next)
+  expect(goals.list()[0]!.progress).toMatchObject({ linkedTaskCount: 2, pendingCount: 1, countsByStatus: { confirmed: 1, awaiting_start: 1 } })
+  expect(goals.value(goals.get(goalId)!).progress).toEqual(goals.list()[0]!.progress)
+  expect(() => goals.deleteGoal({ goalId, expectedRevision: 1, expectedLinkedTaskCount: 2 }, main)).toThrow(/changed or unavailable/)
+  owner = 'previous'
+  expect(goals.list()[0]!.progress).toMatchObject({ linkedTaskCount: 1, pendingCount: 1, countsByStatus: { awaiting_start: 1 } })
+  owner = undefined
+  expect(goals.list()[0]!.progress).toMatchObject({ linkedTaskCount: 0, pendingCount: 0, countsByStatus: {} })
+})
+
+it('counts progress for many goals in a fixed number of queries and keeps achieved progress read-only', async () => {
+  const { db, work, main, side, goalId } = await fixture()
+  const goals = new GoalStore(db, work, () => main)
+  for (let i = 0; i < 65; i++) goals.create({ title: 'Empty ' + i })
+  work.createTask({ sessionId: side, goalId, title: 'Check', objective: 'Plan', complex: false, awaitingStart: true })
+  goals.confirmAchieved(goalId, 1)
+  const prepare = vi.spyOn(db, 'prepare')
+  try {
+    const rows = goals.list()
+    expect(prepare.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(rows).toHaveLength(66)
+    expect(rows.filter(row => row.progress.linkedTaskCount === 0)).toHaveLength(65)
+    expect(rows.find(row => row.goalId === goalId)?.progress).toMatchObject({ linkedTaskCount: 1, pendingCount: 0 })
+  } finally { prepare.mockRestore() }
+})
+
 it('accepts side work from the main chat, without accepting another space or starting twice', async () => {
   const { work, goals, goalId, main, side } = await fixture()
   const task = work.createTask({ title: 'Check', objective: 'Check', complex: false, sessionId: side })
@@ -94,6 +135,27 @@ it('reads the approved side-chat version even after v2 replaces the file pointer
     if (n === 1) work.approveResult(taskId, executionId)
   }
   expect(read().acceptedFiles.map(row => row.versionNumber)).toEqual([1])
+})
+
+it('never promotes malformed, unpinned or wrong-execution files to goal outcomes', async () => {
+  const { db, work, goalId, main, file, read } = await fixture()
+  const taskId = work.createTask({ title: 'Delivery', objective: 'Check', sessionId: main, goalId, complex: false }).task_id
+  const executionId = work.startExecution({ taskId, sessionId: main }).execution_id
+  const ref = await file('result.md', 'Approved')
+  const artifactId = work.registerArtifact({ taskId, executionId, ...ref, kind: 'deliverable', description: 'Final' })
+  const report = { status: 'done', summary: 'Sent', artifactVersions: [{ artifactId, versionId: ref.versionId }] } as const
+  work.finalizeResult(executionId, { messageSeq: 4, report })
+  work.approveResult(taskId, executionId)
+  const raw = JSON.parse(work.execution(executionId)!.result_ref_json!)
+  const replace = (value: unknown) => db.prepare('UPDATE executions SET result_ref_json=? WHERE execution_id=?')
+    .run(typeof value === 'string' ? value : JSON.stringify(value), executionId)
+  for (const invalid of ['invalid-json', { ...raw, executionId: 'other' }, { ...raw, accepted: 1 },
+    { ...raw, report: { ...report, artifactVersions: ['bad'] } }, { ...raw, report: { status: 'done' } }]) {
+    replace(invalid)
+    expect(read().acceptedFiles).toEqual([])
+  }
+  replace(raw)
+  expect(read().acceptedFiles.map(row => row.versionId)).toEqual([ref.versionId])
 })
 
 it('rolls back partial edits, rejects stale edits and safely replays the same selection', async () => {

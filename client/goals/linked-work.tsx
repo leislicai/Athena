@@ -48,7 +48,11 @@ export function LinkedWork({ props, open }: { props: GoalContent; open: (panel: 
       {goal.status === 'active' && props.overview && <button className={css.link} onClick={() => open('link')} disabled={busy}>
         <IconPlusOutlineRegular size={15} />{t('goal.link')}</button>}
     </div>
-    {!linkedTasks.length && <p className={css.muted}>{t('goal.noLinkedTasks')}</p>}
+    {!linkedTasks.length && (props.loading
+      ? <p role="status" className={css.muted}>{t('goal.loading')}</p>
+      : !props.error && (goal.progress.linkedTaskCount
+        ? <p role="status" className={css.muted}>{t('goal.checkLinkedTasks')} <button className={css.link} onClick={props.onRetry}>{t('action.retry')}</button></p>
+        : <p className={css.muted}>{t('goal.noLinkedTasks')}</p>))}
     {linkedTasks.map(task => <WorkCard key={task.taskId} props={props} task={task} />)}
     {props.linkedTaskCursor !== undefined && <button className={css.link} onClick={props.onLoadMoreLinkedTasks}>{t('goal.moreLinkedTasks')}</button>}
   </section>

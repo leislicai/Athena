@@ -27,6 +27,7 @@ function CurrentAction({ props, open }: Section) {
   const task = overview.nextTask
   const state = overview.action
   if (!state) return <p className={css.muted}>{t('goal.upgradeHost')}</p>
+  if (state === 'empty' && (goal.progress.linkedTaskCount || props.linkedTasks.length)) return null
   const Icon = icons[state]
   const label = task ? 'work.drawer.title' : state === 'empty' ? 'goal.linkTask'
     : state === 'achieved' ? 'goal.history' : 'goal.details'

@@ -114,6 +114,7 @@ const DDL: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS athena_executions_task ON executions(task_id, status)',
   'CREATE INDEX IF NOT EXISTS athena_execution_time ON executions(task_id,started_at)',
   'CREATE INDEX IF NOT EXISTS athena_tasks_updated ON tasks(updated_at,task_id)',
+  'CREATE INDEX IF NOT EXISTS athena_goal_tasks ON tasks(goal_id,updated_at,task_id) WHERE goal_id IS NOT NULL',
   "CREATE INDEX IF NOT EXISTS athena_open_tasks ON tasks(updated_at,task_id) WHERE status NOT IN ('confirmed','cancelled')",
   `CREATE TABLE IF NOT EXISTS turn_bindings (
     binding_id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, session_id TEXT NOT NULL,

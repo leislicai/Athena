@@ -150,7 +150,7 @@ describe('Athena M2C goal state', () => {
       if (request.scope !== 'goal') return ok({ items: [] })
       if (request.goalId === 'goal-a' && request.cursor === undefined) return ok({ items: [task('old-first')], nextCursor: 'old-cursor' })
       if (request.goalId === 'goal-a') return new Promise((resolve) => { releasePreviousPage = resolve })
-      return ok({ items: [task('new-goal-task')] })
+      return ok({ items: [{ ...task('new-goal-task'), goalId: 'goal-b' }] })
     }
     const store = new GoalStore(response)
     await store.refresh()
@@ -163,6 +163,52 @@ describe('Athena M2C goal state', () => {
     expect(store.getSnapshot().linkedTasks.map(item => item.taskId)).toEqual(['new-goal-task'])
     store.dispose()
   })
+})
+
+it.each(['tasks', 'suggestions'])('keeps the other goal section readable when %s rejects at the transport', async failed => {
+  const { response } = remoteFace()
+  const offline = async (): Promise<never> => { throw new Error('private transport details') }
+  response.taskQuery = failed === 'tasks' ? offline : async () => ok({ items: [task('available')] })
+  if (failed === 'suggestions') response.goalSuggestions = offline
+  const store = new GoalStore(response)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  try {
+    await store.refresh()
+    const state = store.getSnapshot()
+    expect(state).toMatchObject({ loading: false, error: true })
+    if (failed === 'tasks') expect(state.overview?.selection).toBe('initial')
+    else expect(state.linkedTasks.map(item => item.taskId)).toEqual(['available'])
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('private transport details')
+  } finally { warn.mockRestore(); store.dispose() }
+})
+
+it('keeps the visible linked pages after a refresh, ignores a cursor loop and retries from the first page', async () => {
+  const { response } = remoteFace()
+  const pages: (string | undefined)[] = []
+  let loop = false
+  let replaced = false
+  response.taskQuery = async request => {
+    if (request.scope !== 'goal') return ok({ items: [] })
+    pages.push(request.cursor)
+    if (!request.cursor) return ok({ items: [task(replaced ? 'new' : 'first')], nextCursor: 'after-first' })
+    return ok({ items: [task('second')], ...(loop ? { nextCursor: 'after-first' } : {}) })
+  }
+  const store = new GoalStore(response)
+  const ids = () => store.getSnapshot().linkedTasks.map(item => item.taskId)
+  await store.refresh()
+  await store.loadMoreLinkedTasks()
+  expect(ids()).toEqual(['first', 'second'])
+  loop = true
+  replaced = true
+  await store.refresh()
+  expect(store.getSnapshot().error).toBe(true)
+  expect(ids()).toEqual(['first', 'second'])
+  loop = false
+  await store.refresh()
+  expect(store.getSnapshot().error).toBe(false)
+  expect(ids()).toEqual(['new', 'second'])
+  expect(pages).toEqual([undefined, 'after-first', undefined, 'after-first', undefined, 'after-first'])
+  store.dispose()
 })
 
 it('does not append old link candidates to a new goal', async () => {

@@ -524,7 +524,8 @@ export class AthenaAppApi extends TypertRemoteService {
     }))
     this.library = library
     const libraryRuntime = new LibraryRuntime(library)
-    const goals = new GoalStore(db, store)
+    const currentMain = () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId
+    const goals = new GoalStore(db, store, currentMain)
     goals.recoverGenerations()
     this.goals = goals
     const memory = this.memoryService()
@@ -561,7 +562,6 @@ export class AthenaAppApi extends TypertRemoteService {
       (taskId, sessionId, requestId) => assistantStore.queueTaskSelectionFromRequest(taskId, sessionId, requestId))
     memory.setToolProvenanceResolver((sessionId: string) => runtime.memoryProvenance(sessionId))
     this.runtime = runtime
-    const currentMain = () => this.pointer?.get(CONTINUOUS_SESSION_KEY)?.sessionId
     this.scheduleManager = new ScheduleManager(this.ctx, new SchedulePlans(db, store), store, runtime, currentMain, library, () => this.ensureOfficeRuntime())
     this.scheduleManager.register()
     installScheduleDelivery(this.ctx, store, new ScheduleNotices(db), runtime, currentMain, this.scheduleManager)
@@ -687,7 +687,11 @@ export class AthenaAppApi extends TypertRemoteService {
    * @returns goals sorted by updatedAt and goalId descending.
    */
   @Remote('goalList')
-  goalList(): AthenaGoalListValue { return { goals: this.goalStore().list() } }
+  async goalList(): Promise<AthenaGoalListValue> {
+    // Wait for any in-flight migration without creating a new session from a list read.
+    await this.chain
+    return { goals: this.goalStore().list() }
+  }
 
   /**
    * Create one active long-term goal.

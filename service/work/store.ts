@@ -8,7 +8,7 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  */
 
 import { TranslationStore } from '../translation/store.ts'
-import { queryTasks } from './list-query.ts'
+import { personalWorkScope, queryTasks, submittedFiles } from './list-query.ts'
 import { artifactPage } from './artifact-query.ts'
 import { conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
@@ -506,20 +506,14 @@ export class WorkStore {
    * @returns all visible task states in recency order and pinned deliverables.
    */
   goalOutcomes(main: string, goalId: string) {
-    const owner = '(t.session_id = ? OR t.session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?))'
-    const tasks = this.db.prepare(`SELECT t.task_id, t.status FROM tasks t WHERE t.goal_id=? AND ${owner}
+    const tasks = this.db.prepare(`SELECT t.task_id, t.status FROM tasks t WHERE t.goal_id=? AND ${personalWorkScope}
       ORDER BY t.updated_at DESC,t.task_id DESC`).all(goalId, main, main) as Pick<TaskRow, 'task_id' | 'status'>[]
     const rows = this.db.prepare(`SELECT DISTINCT a.artifact_id,av.kind,a.file_id,v.version_id,f.name,v.version_number,v.mime_type,v.sha256,av.task_id,
       av.execution_id,av.plan_id,av.plan_version,av.step_id,av.request_id,av.request_series,av.request_snapshot_id,av.baseline_id,
       av.tool_call_id,av.message_seq,av.created_at,av.description FROM tasks t JOIN executions e ON e.task_id=t.task_id
-      JOIN athena_artifact_versions av ON av.execution_id=e.execution_id AND av.task_id=t.task_id
-      JOIN athena_artifacts a ON a.artifact_id=av.artifact_id AND a.task_id=t.task_id
-      JOIN library_files f ON f.file_id=a.file_id JOIN library_file_versions v ON v.version_id=av.version_id
-      WHERE t.goal_id=? AND ${owner} AND av.kind='deliverable' AND json_extract(e.result_ref_json,'$.accepted')=1
-      AND (json_type(e.result_ref_json,'$.report.artifactVersions') IS NULL OR EXISTS (
-        SELECT 1 FROM json_each(e.result_ref_json,'$.report.artifactVersions') ref
-        WHERE json_extract(ref.value,'$.artifactId')=av.artifact_id AND json_extract(ref.value,'$.versionId')=av.version_id
-      )) ORDER BY av.created_at DESC,a.artifact_id DESC`).all(goalId, main, main)
+      ${submittedFiles}
+      WHERE t.goal_id=? AND ${personalWorkScope} AND e.status='confirmed' AND json_type(ref.json,'$.accepted')='true'
+      ORDER BY av.created_at DESC,a.artifact_id DESC`).all(goalId, main, main)
     return { tasks, acceptedFiles: WorkStore.row<ArtifactRecordRow[]>(rows).map(artifactValue) }
   }
 
@@ -644,9 +638,7 @@ export class WorkStore {
     const main = this.mainFor(sessionId)
     if (this.isDeletedChat(sessionId)) return []
     if(this.translation.lab.pinned(sessionId))return this.tasks(sessionId)
-    return WorkStore.row<TaskRow[]>(this.db.prepare(`SELECT * FROM tasks WHERE session_id = ?
-      OR session_id IN (SELECT session_id FROM athena_side_chats WHERE main_session = ?
-        AND session_id NOT IN (SELECT session FROM tr_experiment))
+    return WorkStore.row<TaskRow[]>(this.db.prepare(`SELECT t.* FROM tasks t WHERE ${personalWorkScope}
       ORDER BY updated_at DESC, task_id DESC`).all(main, main))
   }
 

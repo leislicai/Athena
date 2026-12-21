@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AthenaTaskSummary, AthenaTaskQueryRequest, AthenaTaskStatus } from '@athena/contracts'
 import type { WorkPageProps } from './page.tsx'
 import { TaskCard, type WorkGoalLinks } from '../today/task-card.tsx'
+import { readTaskPages } from '../state/work/pages.ts'
 import ui from '../theme/page.module.css'
 
 type Props = Pick<WorkPageProps, 'read' | 't' | 'onOpen' | 'onSetPinned' | 'onOpenFile'> & {
@@ -37,20 +38,12 @@ export function WorkRecords({ read, revision, history, pinned, relation, status,
       busy = true
       const previous = snapshot.current
       update({ ...previous, loading: true, error: false })
-      const rows = new Map((append ? previous.rows : []).map(row => [row.taskId, row]))
-      let cursor = append ? previous.cursor : undefined
       try {
-        const visited = new Set(append ? positions.current : [])
-        do {
-          if (cursor !== undefined) visited.add(cursor)
-          const result = await read({ ...request, ...(cursor === undefined ? {} : { cursor }) })
-          if (retired) return
-          for (const row of result.items) rows.set(row.taskId, row)
-          cursor = result.nextCursor
-          if (cursor !== undefined && (!cursor || visited.has(cursor) || !result.items.length)) throw new Error('Invalid task cursor')
-        } while (!append && cursor !== undefined && rows.size < previous.rows.length)
-        positions.current = visited
-        update({ rows: [...rows.values()], cursor, loading: false, error: false })
+        const next = await readTaskPages(request, read, previous, positions.current, append, () => !retired)
+        if (retired) return
+        if (!next) throw new Error('Invalid task page')
+        positions.current = next.visited
+        update({ rows: next.rows, cursor: next.cursor, loading: false, error: false })
         load.current = () => { void fetchPage(true) }
       } catch {
         if (retired) return

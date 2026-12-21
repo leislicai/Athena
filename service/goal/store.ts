@@ -2,6 +2,7 @@
 
 import { decideSuggestion, eligibleWork, goalCandidates, normalizeWork } from './matching.ts'
 import { needsOwner } from './action.ts'
+import { personalWorkScope } from '../work/list-query.ts'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { SessionId } from '@athena/platform/session/types'
@@ -75,18 +76,25 @@ export interface GoalSuggestionInput {
 
 const now = (): string => new Date().toISOString()
 
+type Counts = { total: number; pending: number; byStatus: Partial<Record<AthenaTaskStatus, number>> }
+const emptyCounts = (): Counts => ({ total: 0, pending: 0, byStatus: {} })
+
 /** Goal repository sharing the work store's transaction and event sequence. */
 export class GoalStore {
   /**
    * @param db - SQLite database initialized by `openWorkDatabase`.
    * @param work - work repository sharing the database and event log.
+   * @param currentMain - the host's live pointer. An unresolved pointer never grants unscoped access.
    */
-  constructor(private readonly db: DatabaseSync, private readonly work: WorkStore) {}
+  constructor(private readonly db: DatabaseSync, private readonly work: WorkStore,
+    private readonly currentMain?: () => string | undefined) {}
 
   /** Read goals in the stable client order. @returns goal values ordered by update time and id. */
   list(): AthenaGoalValue[] {
-    return (this.db.prepare('SELECT * FROM goals ORDER BY updated_at DESC, goal_id DESC').all() as unknown as GoalRow[])
-      .map(row => this.value(row))
+    const rows = this.db.prepare('SELECT * FROM goals ORDER BY updated_at DESC, goal_id DESC').all() as unknown as GoalRow[]
+    if (!rows.length) return []
+    const counts = this.counts()
+    return rows.map(row => this.project(row, counts.get(row.goal_id)))
   }
 
   /** Read one goal row. @param goalId - goal to read. @returns the persisted row, if present. */
@@ -419,10 +427,31 @@ export class GoalStore {
 
   /** Build current goal DTO and task-status progress counts. @param row - goal row to project. @returns current goal fields and linked-work counts. */
   value(row: GoalRow): AthenaGoalValue {
-    const taskRows = this.db.prepare('SELECT status FROM tasks WHERE goal_id = ?').all(row.goal_id) as { status: AthenaTaskStatus }[]
-    const countsByStatus: Partial<Record<AthenaTaskStatus, number>> = {}
-    for (const task of taskRows) countsByStatus[task.status] = (countsByStatus[task.status] ?? 0) + 1
-    const confirmedCount = countsByStatus.confirmed ?? 0
+    return this.project(row, this.counts(row.goal_id).get(row.goal_id))
+  }
+
+  /** Count the entire visible scope once, independently of the linked-work page size. */
+  private counts(goalId?: string) {
+    const counts = new Map<string, Counts>()
+    const main = this.currentMain?.()
+    if (this.currentMain && !main) return counts
+    const rows = this.db.prepare(`SELECT t.goal_id, t.status, count(*) AS n FROM tasks t
+      WHERE t.goal_id IS NOT NULL ${goalId !== undefined ? 'AND t.goal_id=?' : ''}
+      ${main ? 'AND ' + personalWorkScope : ''} GROUP BY t.goal_id, t.status`)
+      .all(...(goalId !== undefined ? [goalId] : []), ...(main ? [main, main] : [])) as unknown as
+      { goal_id: string; status: AthenaTaskStatus; n: number }[]
+    for (const row of rows) {
+      const count = counts.get(row.goal_id) ?? emptyCounts()
+      count.total += row.n
+      if (needsOwner(row.status)) count.pending += row.n
+      count.byStatus[row.status] = row.n
+      counts.set(row.goal_id, count)
+    }
+    return counts
+  }
+
+  private project(row: GoalRow, counts = emptyCounts()): AthenaGoalValue {
+    const confirmedCount = counts.byStatus.confirmed ?? 0
     return {
       goalId: row.goal_id, title: row.title,
       ...(row.expected_outcome === null ? {} : { expectedOutcome: row.expected_outcome }),
@@ -430,9 +459,9 @@ export class GoalStore {
       status: row.status, revision: row.revision, createdAt: row.created_at, updatedAt: row.updated_at,
       ...(row.achieved_at === null ? {} : { achievedAt: row.achieved_at }),
       ...(row.achieved_note === null ? {} : { achievedNote: row.achieved_note }),
-      progress: { linkedTaskCount: taskRows.length, countsByStatus,
-        pendingCount: row.status === 'achieved' ? 0 : taskRows.filter(task => needsOwner(task.status)).length,
-        summary: taskRows.length === 0 ? '尚未关联工作' : `已关联 ${String(taskRows.length)} 项工作${confirmedCount === 0 ? '' : `，${String(confirmedCount)} 项已确认完成`}` },
+      progress: { linkedTaskCount: counts.total, countsByStatus: counts.byStatus,
+        pendingCount: row.status === 'achieved' ? 0 : counts.pending,
+        summary: counts.total === 0 ? '尚未关联工作' : `已关联 ${String(counts.total)} 项工作${confirmedCount === 0 ? '' : `，${String(confirmedCount)} 项已确认完成`}` },
     }
   }
 

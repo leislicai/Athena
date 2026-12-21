@@ -1,6 +1,8 @@
 /** Host-owned long-term goals and suggestion state. */
 
 import type { RemoteResult, RemoteStreamHandle } from '@athena/platform/typert-protocol'
+import { readRemote } from './read-remote.ts'
+import { readTaskPages } from './work/pages.ts'
 import type {
   AthenaGoalAnalysis,
   AthenaGoalSetMaterialsRequest,
@@ -110,6 +112,8 @@ export class GoalStore implements GoalStoreFace {
   private taskRequestId = 0
   private detailRequest = 0
   private listRequest = 0
+  private linkedPositions: ReadonlySet<string> = new Set()
+  private pendingPage: number | undefined
 
   /** @param remote - generated Athena Remote methods. */
   constructor(private readonly remote: GoalRemoteFace) {}
@@ -158,7 +162,7 @@ export class GoalStore implements GoalStoreFace {
     const read = ++this.listRequest
     this.patch({ loading: true, error: false })
     try {
-      const result = await this.remote.goalList()
+      const result = await readRemote(() => this.remote.goalList())
       if (this.disposed || read !== this.listRequest) return
       if (!result.ok) {
         console.warn('[athena-client] goalList rejected', result.error.code)
@@ -172,7 +176,7 @@ export class GoalStore implements GoalStoreFace {
         ++this.taskRequestId
         ++this.detailRequest
         this.patch({ ...INITIAL_STATE, goals, selectedGoalId, busy: this.state.busy, loading: selectedGoalId !== null })
-      } else this.patch({ goals, error: false, loading: false })
+      } else this.patch({ goals, error: false, loading: selectedGoalId !== null })
       if (selectedGoalId !== null) await this.refreshSelected(selectedGoalId)
     } catch (error: unknown) {
       if (this.disposed || read !== this.listRequest) return
@@ -184,29 +188,35 @@ export class GoalStore implements GoalStoreFace {
   /** Select a goal and load its work and saved suggestions. */
   async selectGoal(goalId: string): Promise<void> {
     ++this.taskRequestId
-    this.patch({ selectedGoalId: goalId, overview: undefined, taskChoices: [], taskChoicesCursor: undefined, analysis: undefined, materials: [], linkedTasks: [], linkedTaskCursor: undefined, suggestions: [], generations: [], loading: true })
+    if (this.state.selectedGoalId !== goalId) {
+      this.patch({ selectedGoalId: goalId, overview: undefined, taskChoices: [], taskChoicesCursor: undefined, analysis: undefined,
+        materials: [], linkedTasks: [], linkedTaskCursor: undefined, suggestions: [], generations: [], loading: true, error: false })
+    }
     await this.refreshSelected(goalId)
+  }
+
+  private linkedPage(goalId: string, read: number, append: boolean) {
+    return readTaskPages({ scope: 'goal', goalId }, async request => {
+      const result = await readRemote(() => this.remote.taskQuery(request))
+      return result.ok ? result.value : null
+    }, { rows: this.state.linkedTasks, cursor: this.state.linkedTaskCursor }, this.linkedPositions, append,
+    () => !this.disposed && read === this.detailRequest && this.state.selectedGoalId === goalId)
   }
 
   /** Load another page of work already linked to the selected goal. */
   async loadMoreLinkedTasks(): Promise<void> {
     const goalId = this.state.selectedGoalId
     const read = this.detailRequest
-    const cursor = this.state.linkedTaskCursor
-    if (goalId === null || cursor === undefined) return
+    if (goalId === null || this.state.linkedTaskCursor === undefined || this.state.loading || this.pendingPage === read) return
+    this.pendingPage = read
     try {
-      const result = await this.remote.taskQuery({ scope: 'goal', goalId, cursor })
+      const result = await this.linkedPage(goalId, read, true)
       if (this.disposed || read !== this.detailRequest || this.state.selectedGoalId !== goalId) return
-      if (!result.ok) {
-        console.warn('[athena-client] goal taskQuery rejected', result.error.code)
-        this.patch({ error: true })
-        return
-      }
-      this.patch({ linkedTasks: this.mergeTasks(this.state.linkedTasks, result.value.items), linkedTaskCursor: result.value.nextCursor })
-    } catch (error: unknown) {
-      if (this.disposed || read !== this.detailRequest || this.state.selectedGoalId !== goalId) return
-      console.warn('[athena-client] goal taskQuery failed', error)
-      this.patch({ error: true })
+      if (!result) { this.patch({ error: true }); return }
+      this.linkedPositions = result.visited
+      this.patch({ linkedTasks: result.rows, linkedTaskCursor: result.cursor })
+    } finally {
+      if (this.pendingPage === read) this.pendingPage = undefined
     }
   }
 
@@ -218,7 +228,7 @@ export class GoalStore implements GoalStoreFace {
     if (!goalId) return
     const requestId = ++this.taskRequestId
     try {
-      const result = await this.remote.taskQuery({ scope: 'goal-link', goalId, ...(cursor === undefined ? {} : { cursor }) })
+      const result = await readRemote(() => this.remote.taskQuery({ scope: 'goal-link', goalId, ...(cursor === undefined ? {} : { cursor }) }))
       if (this.disposed || requestId !== this.taskRequestId) return
       if (!result.ok) {
         console.warn('[athena-client] taskQuery for goal link rejected', result.error.code)
@@ -356,19 +366,20 @@ export class GoalStore implements GoalStoreFace {
   private async refreshSelected(goalId: string): Promise<void> {
     if (this.state.selectedGoalId !== goalId || this.disposed) return
     const read = ++this.detailRequest
+    if (!this.state.loading) this.patch({ loading: true })
     try {
       const [tasks, saved] = await Promise.all([
-        this.remote.taskQuery({ scope: 'goal', goalId }),
-        this.remote.goalSuggestions({ goalId }),
+        this.linkedPage(goalId, read, false),
+        readRemote(() => this.remote.goalSuggestions({ goalId })),
       ])
       if (this.disposed || read !== this.detailRequest || this.state.selectedGoalId !== goalId) return
-      if (!tasks.ok) console.warn('[athena-client] goal taskQuery rejected', tasks.error.code)
+      if (tasks) this.linkedPositions = tasks.visited
       if (!saved.ok) console.warn('[athena-client] goalSuggestions rejected', saved.error.code)
       this.patch({
-        ...(tasks.ok ? { linkedTasks: tasks.value.items, linkedTaskCursor: tasks.value.nextCursor } : {}),
+        ...(tasks ? { linkedTasks: tasks.rows, linkedTaskCursor: tasks.cursor } : {}),
         ...(saved.ok ? { overview: saved.value.overview, suggestions: saved.value.suggestions, generations: saved.value.generations, analysis: saved.value.analysis, materials: saved.value.materials ?? [] } : {}),
         loading: false,
-        error: !tasks.ok || !saved.ok,
+        error: !tasks || !saved.ok,
       })
       if (saved.ok && saved.value.overview) await this.loadTaskChoices()
       else {
