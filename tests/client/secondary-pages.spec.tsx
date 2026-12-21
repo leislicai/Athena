@@ -349,6 +349,42 @@ it('keeps original download available on a preview-only image when the host fail
   expect(props.onDownload).toHaveBeenCalledOnce()
 })
 
+it('blocks duplicate downloads, announces failures and allows the same version to be retried', async () => {
+  const pending = Promise.withResolvers<boolean>()
+  const download = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(true)
+  render(<ResourceReader {...readerProps()} onDownload={download} />)
+  const button = screen.getByRole('button', { name: '下载' })
+  fireEvent.click(button)
+  fireEvent.click(button)
+  expect(download).toHaveBeenCalledOnce()
+  expect(button.hasAttribute('disabled')).toBe(true)
+  pending.resolve(false)
+  expect((await screen.findByRole('alert')).textContent).toBe(t('library.readerActionError'))
+  fireEvent.click(button)
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(download).toHaveBeenCalledTimes(2)
+  expect(screen.getByText('核对清单')).toBeTruthy()
+})
+
+it('shows which historical version is open and retries a failed page in place', () => {
+  const props = { ...readerProps(), currentVersionNumber: 2, hasMore: true, retryLabel: '重试', onRetry: vi.fn() }
+  const view = render(<ResourceReader {...props} />)
+  const header = screen.getByRole('dialog').querySelector('header')!
+  expect(header.textContent).toContain('v1')
+  expect(header.textContent).toContain('历史版本')
+  const content = screen.getByText('核对清单')
+  view.rerender(<ResourceReader {...props} pageError />)
+  expect(screen.getByRole('alert').textContent).toContain('未能继续读取')
+  expect(screen.getByText('核对清单')).toBe(content)
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(props.onReadMore).toHaveBeenCalledOnce()
+  expect(props.onRetry).not.toHaveBeenCalled()
+  view.rerender(<ResourceReader {...props} pageError text="" lineCount={0} />)
+  expect(screen.getByRole('alert').textContent).toContain('不可用')
+  fireEvent.click(screen.getByRole('button', { name: '重试' }))
+  expect(props.onReadMore).toHaveBeenCalledTimes(2)
+})
+
 it('retains rendered content on pagination and never injects raw HTML', () => {
   const props = {...readerProps(), text:'# 第一页\n\n<script>throw 0</script>', hasMore:true }
   const view = render(<ResourceReader {...props}/>)

@@ -235,6 +235,139 @@ describe('Athena library client state', () => {
     expect(store.getSnapshot().readEof).toBe(true)
   })
 
+  it('rejects missing versions or foreign metadata without opening or caching the current file', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const read = vi.fn()
+    try {
+      const store = new LibraryStore(remote({
+        libraryFileGet: async ({ fileId }) => {
+          if (fileId === 'offline') throw new Error('sensitive path')
+          return ok({ file: file('one'), versions: [version('one-v1')] })
+        },
+        libraryFileRead: read,
+      }))
+      expect(await store.openFile('one', 'missing')).toBe(false)
+      expect(await store.openFile('two', 'one-v1')).toBe(false)
+      expect(await store.openFile('offline')).toBe(false)
+      expect(await store.loadFileVersions('two')).toBeNull()
+      expect(store.getSnapshot()).toMatchObject({ selectedFile: null, versionsByFileId: {}, reading: false, error: 'read' })
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive path')
+      expect(read).not.toHaveBeenCalled()
+    } finally { warn.mockRestore() }
+  })
+
+  it.each([
+    { fileId: 'wrong' }, { versionId: 'wrong' }, { offset: 1 }, { sha256: 'changed' },
+    { lines: 0, eof: false }, { lines: -1 }, { lines: 201 }, { offline: true },
+  ])('keeps the previous text and exact position after a failed next page %o', async failure => {
+    const calls: number[] = []
+    const store = new LibraryStore(remote({
+      libraryFileGet: async () => ok({ file: file('memo'), versions: [version('memo-v1')] }),
+      libraryFileRead: async ({ fileId, versionId, offset = 1 }) => {
+        calls.push(offset)
+        if (calls.length === 2 && 'offline' in failure) throw new Error('offline')
+        return ok({ fileId, versionId, offset, sha256: 'sha', lines: 1, eof: offset > 1,
+          text: calls.length === 2 ? 'foreign' : String(offset), ...(calls.length === 2 ? failure : {}) })
+      },
+    }))
+    await store.openFile('memo')
+    await store.readMore()
+    expect(store.getSnapshot()).toMatchObject({ readText: '1', readLines: 1, readOffset: 2, reading: false, readEof: false, error: 'read' })
+    expect(store.getSnapshot().readErrorMessage).toBeTruthy()
+    await store.readMore()
+    expect(calls).toEqual([1, 2, 2])
+    expect(store.getSnapshot()).toMatchObject({ readText: '1\n2', readLines: 2, reading: false, readEof: true, error: null, readErrorMessage: null })
+  })
+
+  it('ignores late transport failures after the reader closes and rejects misdirected previews', async () => {
+    let reject!: () => void
+    const store = new LibraryStore(remote({
+      libraryFileGet: async () => ok({ file: file('memo'), versions: [version('memo-v1')] }),
+      libraryFileRead: async ({ versionId, limit }) => limit === 14
+        ? ok({ fileId: 'other', versionId, offset: 1, text: 'unrelated', sha256: 'sha', lines: 1, eof: true })
+        : new Promise((_, fail) => { reject = () => fail(new Error('late')) }),
+    }))
+    const pending = store.openFile('memo')
+    await vi.waitFor(() => expect(store.getSnapshot().reading).toBe(true))
+    store.closeReader()
+    reject()
+    await pending
+    expect(store.getSnapshot()).toMatchObject({ selectedFile: null, reading: false, readErrorMessage: null, error: null })
+    expect(await store.previewVersion('memo', 'memo-v1', false)).toBe('')
+  })
+
+  it.each(['offline', 'file', 'version', 'extraction', 'cursor', 'ordinal'])('retries a failed Office page with the same extraction and cursor (%s)', async failure => {
+    const requests: AthenaLibraryDocumentReadRequest[] = []
+    const store = new LibraryStore(remote({
+      libraryFileGet: async () => ok({ file: { ...file('deck'), kind: 'office' }, versions: [version('deck-v1')] }),
+      libraryDocumentRead: async request => {
+        requests.push(request)
+        const issue = requests.length === 2 ? failure : ''
+        if (issue === 'offline') throw new Error('offline')
+        const ordinal = !request.cursor || issue === 'ordinal' ? 0 : 1
+        return ok({ fileId: issue === 'file' ? 'other' : request.fileId, versionId: issue === 'version' ? 'v2' : request.versionId,
+          extractionId: issue === 'extraction' ? 'other' : 'pinned', extractionState: 'ready', readable: true,
+          blocks: [{ blockId: String(ordinal), ordinal, kind: 'paragraph', text: issue || String(ordinal),
+            location: { kind: 'docx-paragraph', paragraph: ordinal } }],
+          ...(!request.cursor || issue === 'cursor' ? { nextCursor: 'next' } : {}) })
+      },
+    }))
+    await store.openFile('deck', 'deck-v1', 'pinned')
+    await store.readDocumentMore()
+    expect(store.getSnapshot()).toMatchObject({ readText: '0', readLines: 1, readBlockCursor: 'next', reading: false, error: 'read' })
+    await store.readDocumentMore()
+    await store.readDocumentMore()
+    expect(requests).toHaveLength(3)
+    expect(requests[2]).toEqual(requests[1])
+    expect(requests[2]).toMatchObject({ cursor: 'next', extractionId: 'pinned' })
+    expect(store.getSnapshot()).toMatchObject({ readText: '0\n1', readLines: 2, readEof: true, readErrorMessage: null, error: null })
+  })
+
+  it.each(['offline', 'sha', 'truncated', 'skipped', 'overlong', 'base64', 'mime'])('does not download an invalid version chunk (%s)', async issue => {
+    const create = vi.spyOn(URL, 'createObjectURL')
+    try {
+      const store = new LibraryStore(remote({
+        libraryFileGet: async () => ok({ file: file('memo'), versions: [version('memo-v1')] }),
+        libraryVersionBytesRead: async ({ fileId, versionId, offset }) => {
+          if (issue === 'offline' || offset) throw new Error('private path')
+          return ok({ fileId, versionId, offset, sha256: issue === 'sha' ? 'other' : 'sha',
+            mimeType: issue === 'mime' ? 'text/html' : 'text/plain',
+            bytesBase64: issue === 'base64' ? '!' : btoa(issue === 'overlong' ? 'long' : issue === 'truncated' ? 'ab' : 'abc'),
+            eof: issue !== 'skipped', ...(issue === 'skipped' ? { nextOffset: 6 } : {}) })
+        },
+      }))
+      await store.loadFileVersions('memo')
+      expect(await store.downloadVersion('memo', 'memo-v1', 'memo.txt')).toBe(false)
+      expect(store.getSnapshot().error).toBe('action')
+      expect(create).not.toHaveBeenCalled()
+    } finally { create.mockRestore() }
+  })
+
+  it('downloads a complete historical file in order and releases its temporary URL', async () => {
+    const request = vi.fn<LibraryRemoteFace['libraryVersionBytesRead']>(async ({ fileId, versionId, offset }) =>
+      ok({ fileId, versionId, offset, sha256: 'sha', mimeType: 'text/plain', eof: offset > 0,
+        ...(offset === 0 ? { nextOffset: 2 } : {}), bytesBase64: btoa(offset === 0 ? 'ab' : 'c') }))
+    const store = new LibraryStore(remote({
+      libraryFileGet: async () => ok({ file: { ...file('memo'), currentVersionId: 'memo-v2', currentVersionNumber: 2 },
+        versions: [{ ...version('memo-v2'), sha256: 'current' }, version('memo-v1')] }),
+      libraryVersionBytesRead: request,
+    }))
+    await store.loadFileVersions('memo')
+    const click = vi.fn()
+    const anchor = { href: '', download: '', click }
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
+    const release = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    vi.stubGlobal('document', { createElement: () => anchor })
+    try {
+      expect(await store.downloadVersion('memo', 'memo-v1', 'memo.txt')).toBe(true)
+      expect(request.mock.calls.map(([r]) => [r.versionId, r.offset])).toEqual([['memo-v1', 0], ['memo-v1', 2]])
+      expect(await (create.mock.calls[0]![0] as Blob).text()).toBe('abc')
+      expect(anchor).toMatchObject({ href: 'blob:test', download: 'memo.txt' })
+      expect(click).toHaveBeenCalledOnce()
+      expect(release).toHaveBeenCalledExactlyOnceWith('blob:test')
+    } finally { create.mockRestore(); release.mockRestore(); vi.unstubAllGlobals() }
+  })
+
   it('allows a supported Office version to be selected while extraction has not started', () => {
     const officeFile: AthenaLibraryFileValue = { ...file('deck'), kind: 'office', supported: true }
     const unextracted: AthenaLibraryVersionValue = { ...version('deck-v1'), contentKind: 'binary', readable: false,

@@ -1,5 +1,6 @@
 import type { AthenaResourceRef, AthenaDocumentLocation } from '@athena/contracts'
 import type { LibraryStoreAccess } from '../library.ts'
+import { readRemote } from '../read-remote.ts'
 import { type LibraryDraftResource } from './contracts.ts'
 
 type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'remote' | 'draftSignal' | 'readerRequestId' | 'quoteRequestId' | 'state'>
@@ -21,7 +22,7 @@ export async function stageVersionForNewWork(ctx: Access, fileId: string, versio
   current?: () => boolean): Promise<{ fileName: string; versionNumber: number } | null> {
   const scope = ctx.draftSignal
   const startingFiles = ctx.state.draftResources
-  const result = await ctx.remote.libraryFileGet({ fileId })
+  const result = await readRemote(() => ctx.remote.libraryFileGet({ fileId }))
   if (scope.aborted || ctx.state.draftResources !== startingFiles || current?.() === false) return null
   if (!result.ok) { ctx.fail('read', result.error.code); return null }
   const version = result.value.versions.find(item => item.versionId === versionId)
@@ -41,7 +42,7 @@ async function quote(ctx: Access, ref: AthenaResourceRef, stage?: StageCitation)
   const previous = selection()
   const current = () => !scope.aborted && reader === ctx.readerRequestId && request === ctx.quoteRequestId &&
     (stage !== undefined || selection() === previous)
-  const metadata = await ctx.remote.libraryFileGet({ fileId: ref.fileId })
+  const metadata = await readRemote(() => ctx.remote.libraryFileGet({ fileId: ref.fileId }))
   if (!current()) return false
   if (!metadata.ok) { ctx.fail('read', metadata.error.code); return false }
   const version = metadata.value.versions.find(item => item.versionId === ref.versionId)

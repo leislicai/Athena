@@ -2,36 +2,39 @@ import type {
   AthenaLibraryVersionValue, AthenaLibraryDocumentReadRequest, AthenaLibraryVersionActionRequest
 } from '@athena/contracts'
 import type { LibraryStoreAccess } from '../library.ts'
+import { readRemote } from '../read-remote.ts'
 import { TEXT_LINES, PAGE_SIZE } from './contracts.ts'
 
 type Access = Pick<LibraryStoreAccess, 'fail' | 'patch' | 'readDocumentMore' | 'readMore' | 'readerRequestId' | 'remote' | 'state'>
 
-/** Read file metadata and begin reading its exact current version. */
-export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string): Promise<void> {
+/** False means the requested version could not be selected. A superseded request has no result. */
+export async function openFile(ctx: Access, fileId: string, versionId?: string, sourceExtractionId?: string) {
   const readerRequestId = ++ctx.readerRequestId
-  const result = await ctx.remote.libraryFileGet({ fileId, opened: true })
+  const result = await readRemote(() => ctx.remote.libraryFileGet({ fileId, opened: true }))
   if (readerRequestId !== ctx.readerRequestId) return
-  if (!result.ok) return ctx.fail('read', result.error.code)
+  if (!result.ok || result.value.file.fileId !== fileId) {
+    ctx.fail('read', result.ok ? 'file-mismatch' : result.error.code)
+    return false
+  }
   const selectedVersionId = versionId ?? result.value.file.currentVersionId
   const version = result.value.versions.find(item => item.versionId === selectedVersionId)
-  ctx.patch({ versionsByFileId: { ...ctx.state.versionsByFileId, [fileId]: result.value.versions } })
-  ctx.patch({ selectedFile: result.value.file, versions: result.value.versions, readVersionId: selectedVersionId,
+  if (!version) {
+    ctx.fail('read', 'version-unavailable')
+    return false
+  }
+  ctx.patch({ versionsByFileId: { ...ctx.state.versionsByFileId, [fileId]: result.value.versions },
+    selectedFile: result.value.file, versions: result.value.versions, readVersionId: selectedVersionId,
     readText: '', readLines: 0, readOffset: 1, readEof: false, readBlocks: [], readExtractionId: sourceExtractionId ?? null,
-    readExtractionState: version?.extractionState ?? null, readBlockCursor: undefined, readErrorMessage: null,
+    readExtractionState: version.extractionState ?? null, readBlockCursor: undefined, readErrorMessage: null,
     reading: false, error: null })
   if (/\.(doc|ppt|xls|png|jpe?g|gif|webp|bmp|ico|svg)$/iu.test(result.value.file.name)) {
     ctx.patch({ readEof: true, readExtractionState: null })
-    return
-  }
-  if (result.value.file.kind === 'office' || version?.contentKind === 'binary') {
+  } else if (result.value.file.kind === 'office' || version.contentKind === 'binary') {
     await ctx.readDocumentMore()
-    return
-  }
-  if (version?.readable !== true) {
+  } else if (!version.readable) {
     ctx.patch({ reading: false, error: 'read', readEof: true })
-    return
-  }
-  await ctx.readMore()
+  } else await ctx.readMore()
+  return true
 }
 
 /** Re-read an open version when its exact pending extraction becomes durable. */
@@ -52,13 +55,22 @@ export async function loadFileVersions(ctx: Access, fileId: string): Promise<rea
     ?? (ctx.state.selectedFile?.fileId === fileId ? ctx.state.selectedFile.currentVersionId : undefined)
   if (cached !== undefined
     && (currentVersionId === undefined || cached.some(version => version.versionId === currentVersionId))) return cached
-  const result = await ctx.remote.libraryFileGet({ fileId })
-  if (!result.ok) {
-    ctx.fail('read', result.error.code)
+  const result = await readRemote(() => ctx.remote.libraryFileGet({ fileId }))
+  if (!result.ok || result.value.file.fileId !== fileId) {
+    ctx.fail('read', result.ok ? 'file-mismatch' : result.error.code)
     return null
   }
   ctx.patch({ versionsByFileId: { ...ctx.state.versionsByFileId, [fileId]: result.value.versions } })
   return result.value.versions
+}
+
+function rejectPage(ctx: Access, code: string) {
+  ctx.patch({ reading: false, error: 'read', readErrorMessage: code })
+}
+
+function appendPage(ctx: Access, text: string, lines: number) {
+  const separator = ctx.state.readLines > 0 && lines > 0 ? '\n' : ''
+  return { readText: ctx.state.readText + separator + text, readLines: ctx.state.readLines + lines, reading: false }
 }
 
 /** Read the next exact-version page. */
@@ -69,18 +81,18 @@ export async function readMore(ctx: Access): Promise<void> {
   if (ctx.state.reading) return
   const readerRequestId = ctx.readerRequestId
   const offset = ctx.state.readOffset
-  ctx.patch({ reading: true, error: null })
-  const result = await ctx.remote.libraryFileRead({ fileId: file.fileId, versionId, offset, limit: TEXT_LINES })
-  if (readerRequestId !== ctx.readerRequestId) return
-  if (!result.ok) {
-    ctx.patch({ reading: false, error: 'read' })
-    console.warn('[athena-client] libraryFileRead rejected', result.error.code)
-    return
+  const version = ctx.state.versions.find(item => item.versionId === versionId)
+  ctx.patch({ reading: true, error: null, readErrorMessage: null })
+  const result = await readRemote(() => ctx.remote.libraryFileRead({ fileId: file.fileId, versionId, offset, limit: TEXT_LINES }))
+  if (readerRequestId !== ctx.readerRequestId || file !== ctx.state.selectedFile || versionId !== ctx.state.readVersionId) return
+  if (!result.ok) return rejectPage(ctx, result.error.code)
+  const page = result.value
+  if (page.fileId !== file.fileId || page.versionId !== versionId || !version || page.sha256 !== version.sha256
+    || page.offset !== offset || !Number.isSafeInteger(page.lines) || page.lines < 0 || page.lines > TEXT_LINES
+    || (page.lines === 0 && (!page.eof || page.text !== ''))) {
+    return rejectPage(ctx, 'text-page-mismatch')
   }
-  ctx.patch({ readText: `${ctx.state.readText}${ctx.state.readLines > 0 ? '\n' : ''}${result.value.text}`,
-    readLines: ctx.state.readLines + result.value.lines,
-    readOffset: result.value.offset + result.value.lines,
-    readEof: result.value.eof, reading: false })
+  ctx.patch({ ...appendPage(ctx, page.text, page.lines), readOffset: offset + page.lines, readEof: page.eof })
 }
 
 /** Read an immutable, short preview without moving the active reader or its selection. */
@@ -112,7 +124,8 @@ export async function previewVersion(ctx: Access, fileId: string, versionId: str
       return lines.join('\n').slice(0, 640)
     }
     const lines = await ctx.remote.libraryFileRead({ fileId, versionId, offset: 1, limit: 14 })
-    return lines.ok && lines.value.versionId === versionId ? lines.value.text.replace(/^#+\s*/gmu, '').trim().slice(0, 640) : ''
+    return lines.ok && lines.value.fileId === fileId && lines.value.versionId === versionId && lines.value.offset === 1
+      ? lines.value.text.replace(/^#+\s*/gmu, '').trim().slice(0, 640) : ''
   } catch { return '' }
 }
 
@@ -120,7 +133,7 @@ export async function previewVersion(ctx: Access, fileId: string, versionId: str
 export async function readDocumentMore(ctx: Access): Promise<void> {
   const fileId = ctx.state.selectedFile?.fileId
   const versionId = ctx.state.readVersionId
-  if (fileId === undefined || versionId === null || ctx.state.reading) return
+  if (fileId === undefined || versionId === null || ctx.state.reading || ctx.state.readEof) return
   const requestId = ctx.readerRequestId
   const request: AthenaLibraryDocumentReadRequest = {
     fileId,
@@ -130,66 +143,79 @@ export async function readDocumentMore(ctx: Access): Promise<void> {
     limit: PAGE_SIZE,
   }
   ctx.patch({ reading: true, error: null, readErrorMessage: null })
-  const result = await ctx.remote.libraryDocumentRead(request)
-  if (requestId !== ctx.readerRequestId) return
-  if (!result.ok) {
-    ctx.patch({ reading: false, error: 'read', readErrorMessage: result.error.code })
-    return
+  const result = await readRemote(() => ctx.remote.libraryDocumentRead(request))
+  if (requestId !== ctx.readerRequestId || fileId !== ctx.state.selectedFile?.fileId || versionId !== ctx.state.readVersionId) return
+  if (!result.ok) return rejectPage(ctx, result.error.code)
+  const { blocks, extractionId, extractionState, nextCursor } = result.value
+  if (request.extractionId !== undefined && extractionId !== request.extractionId) return rejectPage(ctx, 'extraction-changed')
+  let last = ctx.state.readBlocks.at(-1)?.ordinal ?? -1
+  if (result.value.fileId !== fileId || result.value.versionId !== versionId || blocks.length > PAGE_SIZE
+    || (nextCursor !== undefined && (!extractionId || !nextCursor || nextCursor === request.cursor || !blocks.length))) {
+    return rejectPage(ctx, 'document-page-mismatch')
   }
-  const currentExtractionId = ctx.state.readExtractionId
-  if (currentExtractionId !== null && result.value.extractionId !== currentExtractionId) {
-    ctx.patch({ reading: false, error: 'read', readErrorMessage: 'extraction-changed' })
-    return
+  for (const block of blocks) {
+    if (!Number.isSafeInteger(block.ordinal) || block.ordinal <= last) return rejectPage(ctx, 'document-page-order')
+    last = block.ordinal
   }
-  ctx.patch({ readBlocks: [...ctx.state.readBlocks, ...result.value.blocks],
-    readExtractionId: result.value.extractionId ?? currentExtractionId,
-    readExtractionState: result.value.extractionState,
-    readBlockCursor: result.value.nextCursor,
-    readText: [...ctx.state.readBlocks, ...result.value.blocks].map(block => block.text).join('\n'),
-    readLines: ctx.state.readLines + result.value.blocks.length,
-    readEof: result.value.nextCursor === undefined && result.value.extractionState !== 'not_extracted' && result.value.extractionState !== 'extracting',
-    reading: false })
+  ctx.patch({ ...appendPage(ctx, blocks.map(block => block.text).join('\n'), blocks.length),
+    readBlocks: [...ctx.state.readBlocks, ...blocks], readExtractionId: extractionId ?? null,
+    readExtractionState: extractionState, readBlockCursor: nextCursor,
+    readEof: nextCursor === undefined && extractionState !== 'not_extracted' && extractionState !== 'extracting' })
 }
 
 /** Perform a Host validated open/reveal action for one exact immutable version. */
 export async function versionAction(ctx: Access, fileId: string, versionId: string, action: AthenaLibraryVersionActionRequest['action']): Promise<boolean> {
-  const result = await ctx.remote.libraryVersionAction({ fileId, versionId, action })
-  if (!result.ok) { ctx.fail('action', result.error.code); return false }
-  return result.value.status !== 'unavailable'
+  try {
+    const result = await ctx.remote.libraryVersionAction({ fileId, versionId, action })
+    if (result.ok && result.value.fileId === fileId && result.value.versionId === versionId
+      && result.value.status === (action === 'open' ? 'opened' : 'revealed')) return true
+  } catch { /* The host can disconnect while handing off to a native app. */ }
+  ctx.patch({ error: 'action' })
+  return false
 }
 
-/** Download the exact immutable version from Host supplied byte chunks. */
-export async function downloadVersion(ctx: Access, fileId: string, versionId: string, fileName: string): Promise<boolean> {
+/** A complete download must end exactly at the length advertised by the selected version. */
+async function readDownload(ctx: Access, fileId: string, version: AthenaLibraryVersionValue) {
+  const { versionId, mimeType } = version
   const chunks: BlobPart[] = []
+  const limit = 512 * 1024
   let offset = 0
-  let mimeType = 'application/octet-stream'
   do {
-    const result = await ctx.remote.libraryVersionBytesRead({ fileId, versionId, offset, limit: 1024 * 512 })
-    if (!result.ok) { ctx.fail('action', result.error.code); return false }
-    if (result.value.fileId !== fileId || result.value.versionId !== versionId || result.value.offset !== offset) {
-      ctx.fail('action', 'version-byte-mismatch')
-      return false
-    }
-    const binary = atob(result.value.bytesBase64)
+    const result = await ctx.remote.libraryVersionBytesRead({ fileId, versionId, offset, limit })
+    if (!result.ok) return null
+    const page = result.value
+    if (page.fileId !== fileId || page.versionId !== versionId || page.offset !== offset
+      || page.sha256 !== version.sha256 || page.mimeType !== mimeType) return null
+    const binary = atob(page.bytesBase64)
+    const end = offset + binary.length
+    if (binary.length > limit || end > version.bytes || page.eof !== (end === version.bytes)
+      || (!page.eof && (!binary.length || page.nextOffset !== end))) return null
     const bytes = new Uint8Array(binary.length)
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-    chunks.push(bytes.buffer as ArrayBuffer)
-    mimeType = result.value.mimeType
-    if (result.value.eof) break
-    if (result.value.nextOffset === undefined || result.value.nextOffset <= offset) {
-      ctx.fail('action', 'version-byte-cursor-invalid')
-      return false
+    chunks.push(bytes.buffer)
+    offset = end
+  } while (offset < version.bytes)
+  return new Blob(chunks, { type: mimeType })
+}
+
+/** Download only after all byte ranges have been checked. */
+export async function downloadVersion(ctx: Access, fileId: string, versionId: string, fileName: string): Promise<boolean> {
+  try {
+    const version = (await loadFileVersions(ctx, fileId))?.find(item => item.versionId === versionId)
+    const blob = version && await readDownload(ctx, fileId, version)
+    if (blob) {
+      const url = URL.createObjectURL(blob)
+      try {
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = fileName
+        anchor.click()
+        return true
+      } finally { URL.revokeObjectURL(url) }
     }
-    offset = result.value.nextOffset
-  } while (true)
-  const blob = new Blob(chunks, { type: mimeType })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = fileName
-  anchor.click()
-  URL.revokeObjectURL(url)
-  return true
+  } catch { /* No partial download or host error text should reach the user. */ }
+  ctx.patch({ error: 'action' })
+  return false
 }
 
 /** Close the reader without changing persistent references. */

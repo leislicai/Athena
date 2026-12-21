@@ -90,6 +90,7 @@ export class LibraryStore {
   /** Stop pending local debounce work and release subscribers. */
   dispose(): void {
     this.requestId += 1
+    this.readerRequestId += 1
     this.draftLifetime.abort()
     if (this.queryTimer !== undefined) clearTimeout(this.queryTimer)
     this.queryTimer = undefined
@@ -296,8 +297,8 @@ export class LibraryStore {
     return roots.dismissRelocation(this.access)
   }
 
-  /** Read file metadata and begin reading its exact current version. */
-  openFile(fileId: string, versionId?: string, sourceExtractionId?: string): Promise<void> {
+  /** Returns false if the selected file or exact version is unavailable. */
+  openFile(fileId: string, versionId?: string, sourceExtractionId?: string): Promise<boolean | undefined> {
     return reader.openFile(this.access, fileId, versionId, sourceExtractionId)
   }
 

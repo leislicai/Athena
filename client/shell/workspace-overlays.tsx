@@ -60,7 +60,7 @@ export function renderWorkspaceOverlays({
         onOpenTask={view === 'work' || view === 'goals' ? id => { void work.openTask(id, false) } : openTask}
       />
     ) : null}
-    {libraryState.selectedFile !== null ? (
+    {libraryState.selectedFile !== null && selectedReadVersion ? (
       <ResourceReader
         t={t}
         key={`${libraryState.selectedFile.fileId}:${libraryState.readVersionId ?? ''}`}
@@ -70,10 +70,8 @@ export function renderWorkspaceOverlays({
         previewOnly={readerFile?.supported===false}
         sourceNotice={readerFile?.sourceStatus==='missing' ? t('library.missing')
           : readerFile?.sourceChange==='changed' ? t('library.changed') : undefined}
-        versionNumber={
-          libraryState.versions.find(version => version.versionId === libraryState.readVersionId)?.versionNumber
-            ?? libraryState.selectedFile.currentVersionNumber
-        }
+        versionNumber={selectedReadVersion.versionNumber}
+        currentVersionNumber={libraryState.selectedFile.currentVersionNumber}
         displayPath={libraryState.selectedFile.displayPath}
         {...libraryState.selectedFile.sourcePath === undefined ? {} : { originPath: libraryState.selectedFile.sourcePath }}
         {...readerFile && readerVersionId && selectedReadVersion ? {
@@ -84,6 +82,7 @@ export function renderWorkspaceOverlays({
         extractionState={libraryState.readExtractionState}
         lineCount={libraryState.readLines}
         loading={libraryState.reading}
+        pageError={libraryState.readErrorMessage != null}
         readable={readingDocument
           ? libraryState.readBlocks.length > 0 && (libraryState.readExtractionState === 'ready' || libraryState.readExtractionState === 'partial')
           : selectedReadVersion?.readable === true}
@@ -134,13 +133,11 @@ export function renderWorkspaceOverlays({
             else if (view !== 'conversation' && !split) setView('conversation')
           })
         } } : {}}
-        {...readerFile === null || readerVersionId === null ? {} : { onOpenSource: () => {
-          void library.versionAction(readerFile.fileId, readerVersionId, 'open')
-        }, onDownload: () => {
-          void library.downloadVersion(readerFile.fileId, readerVersionId, readerFile.name)
-        }, onRevealVersion: () => {
-          void library.versionAction(readerFile.fileId, readerVersionId, 'reveal')
-        } }}
+        {...readerFile === null || readerVersionId === null ? {} : {
+          onOpenSource: () => library.versionAction(readerFile.fileId, readerVersionId, 'open'),
+          onDownload: () => library.downloadVersion(readerFile.fileId, readerVersionId, readerFile.name),
+          onRevealVersion: () => library.versionAction(readerFile.fileId, readerVersionId, 'reveal'),
+        }}
       />
     ) : null}
     </>

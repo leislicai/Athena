@@ -10,6 +10,8 @@ import { markdownQuote } from './markdown-quote.ts'
 import ui from '../theme/page.module.css'
 import css from './resource-reader.module.css'
 
+type FileAction = () => void | Promise<boolean>
+
 /** Presentation state for a single selected immutable version. */
 export interface ResourceReaderProps {
   readonly t: (key: AthenaKey) => string
@@ -17,6 +19,7 @@ export interface ResourceReaderProps {
   readonly identity: string
   readonly fileName: string
   readonly versionNumber: number
+  readonly currentVersionNumber?: number
   readonly displayPath: string
   readonly originPath?: string
   readonly relatedWork?: string | undefined
@@ -43,12 +46,13 @@ export interface ResourceReaderProps {
   readonly extractionState?: AthenaExtractionState | null
   readonly lineCount?: number
   readonly loading: boolean
+  readonly pageError?: boolean
   readonly readable: boolean
   readonly hasMore: boolean
   readonly onClose: () => void
-  readonly onOpenSource?: () => void
-  readonly onDownload?: () => void
-  readonly onRevealVersion?: () => void
+  readonly onOpenSource?: FileAction
+  readonly onDownload?: FileAction
+  readonly onRevealVersion?: FileAction
   readonly onJoin?: () => void
   readonly onQuote?: (excerpt: string, citation?: { readonly blockIds: readonly string[]; readonly location?: AthenaDocumentBlockValue['location'] }) => void
   readonly onReadMore: () => void
@@ -59,7 +63,7 @@ export function ResourceReader({
   t,
   identity, loadPreview,
   fileName,
-  versionNumber,
+  versionNumber, currentVersionNumber,
   displayPath,
   originPath, relatedWork, sourceNotice, previewOnly,
   versionLabel,
@@ -80,7 +84,7 @@ export function ResourceReader({
   blocks = [],
   extractionState,
   lineCount,
-  loading,
+  loading, pageError,
   readable,
   hasMore,
   onClose,
@@ -105,6 +109,18 @@ export function ResourceReader({
   const [selection, setSelection] = useState<{ readonly excerpt: string
     readonly blockIds: readonly string[]; readonly location?: AthenaDocumentBlockValue['location'] } | null>(null)
   const [hint, setHint] = useState<AthenaKey | null>(null)
+  const [fileAction, setFileAction] = useState<'busy' | 'failed' | null>(null)
+  function actionProps(action: FileAction) {
+    return { disabled: fileAction === 'busy', onClick: async () => {
+      if (fileAction === 'busy') return
+      setFileAction('busy')
+      try {
+        setFileAction(await action() === false ? 'failed' : null)
+      } catch {
+        setFileAction('failed')
+      }
+    } }
+  }
   const selectedText = selection?.excerpt ?? ''
   const canQuote = !!onQuote && !showVisual
   const rememberSelection = useCallback(() => {
@@ -145,6 +161,14 @@ export function ResourceReader({
   const selectionEvents = { 'data-reader-content': true, onMouseUp: rememberSelection, onKeyUp: rememberSelection }
   const retryExtraction = extractionState === 'not_extracted' || extractionState === 'extracting'
   const failedExtraction = extractionState === 'failed' || extractionState === 'unsupported' || extractionState === 'no_text'
+  const historical = currentVersionNumber !== undefined && currentVersionNumber !== versionNumber
+  const hasContent = !!text || !!lineCount || blocks.length > 0
+  const readFailure = pageError && !loading ? (
+    <div role="alert" className={hasContent ? css.pageError : css.message}>
+      {hasContent ? t('library.readerPageError') : unavailableLabel}
+      {retryLabel && <button type="button" onClick={onReadMore}>{retryLabel}</button>}
+    </div>
+  ) : null
   useEffect(() => { setSourceMode(false) }, [identity])
   useEffect(() => { setSelection(null); setHint(null) }, [identity, text, sourceMode])
   const fileInfo = <>
@@ -160,7 +184,9 @@ export function ResourceReader({
         <header className={css.header}>
           <div className={css.title}>
             <h2 title={fileName}>{fileName}</h2>
-            {!rich && <span>{versionLabel} {versionNumber}</span>}
+            <span data-historical={historical}>
+              {historical && t('library.readerHistorical') + ' '}v{versionNumber}
+            </span>
           </div>
           {rich && <>
             {textView && <div className={css.modes}>
@@ -168,7 +194,7 @@ export function ResourceReader({
               <button type="button" aria-pressed={sourceMode} onClick={() => setSourceMode(true)}>{t(markdown ? 'library.readerSource' : 'library.readerText')}</button>
             </div>}
             {onDownload && <button type="button" className={css.download} aria-label={downloadLabel}
-              onClick={onDownload}>{t('library.readerSave')}</button>}
+              {...actionProps(onDownload)}>{t('library.readerSave')}</button>}
           </>}
           <button type="button" className={css.close} aria-label={expanded?t('library.shrink'):t('library.showFull')} onClick={()=>expand(!expanded)}>{expanded?'↙':'↗'}</button>
           <button type="button" data-modal-autofocus className={css.close} aria-label={closeLabel} onClick={onClose}><IconCloseOutlineRegular size={18} /></button>
@@ -179,14 +205,16 @@ export function ResourceReader({
             <p><span>{t('library.name')}</span>{fileName}</p>
             <p>{versionLabel} {versionNumber}{lineCount !== undefined && !hasMore && ` · ${lineCount} ${linesLabel}`}</p>
             {fileInfo}
-            {onOpenSource && <button type="button" onClick={onOpenSource}>{openSourceLabel}</button>}
-            {onRevealVersion && <button type="button" onClick={onRevealVersion}>{revealLabel}</button>}
+            {onOpenSource && <button type="button" {...actionProps(onOpenSource)}>{openSourceLabel}</button>}
+            {onRevealVersion && <button type="button" {...actionProps(onRevealVersion)}>{revealLabel}</button>}
           </div>
         </details> : <div className={css.path}>{fileInfo}</div>}
+        {fileAction === 'failed' && <div role="alert" className={css.notice}>{t('library.readerActionError')}</div>}
         {sourceNotice && <div role="status" className={css.notice}>{sourceNotice}</div>}
         {previewOnly && <div className={css.notice}>{t('library.previewOnly')}</div>}
         {showVisual && loadPreview ? <BinaryPreview key={identity} identity={identity} fileName={fileName} load={loadPreview} t={t} />
-          : loading && !(markdown && text) ? <div className={css.message}>{loadingLabel}</div>
+          : loading && !hasContent ? <div role="status" className={css.message}>{loadingLabel}</div>
+          : readFailure && !hasContent ? readFailure
           : retryExtraction ? <div className={css.message}>{extractingLabel}</div>
             : !readable || text === undefined ? <div className={css.message}>{unavailableLabel} {onRetry && retryLabel ? <button type="button" onClick={onRetry}>{retryLabel}</button> : null}</div>
               : (
@@ -200,11 +228,11 @@ export function ResourceReader({
                   </div> : preview ? <div className={css.document} {...selectionEvents}>
                     <MarkdownText text={text} labels={labels} streaming={hasMore} omitHtml />
                   </div> : <pre className={css.text} {...selectionEvents}>{text}</pre>}
-                  {hasMore ? <button type="button" className={css.continue} disabled={loading} onClick={onReadMore}>{loading ? loadingLabel : continueLabel}</button> : null}
+                  {readFailure ?? (hasMore ? <button type="button" className={css.continue} disabled={loading} onClick={onReadMore}>{loading ? loadingLabel : continueLabel}</button> : null)}
                 </>
               )}
-        {!showVisual && failedExtraction ? <div className={css.message}>{extractionErrorLabel}</div> : null}
-        {!showVisual && retryExtraction && !loading ? <button type="button" className={css.continue} onClick={onReadMore}>{continueLabel}</button> : null}
+        {!showVisual && !pageError && failedExtraction ? <div className={css.message}>{extractionErrorLabel}</div> : null}
+        {!showVisual && !pageError && retryExtraction && !loading ? <button type="button" className={css.continue} onClick={onReadMore}>{continueLabel}</button> : null}
         {showVisual && textView && onQuote && readable && <div className={css.notice}>{t('library.previewQuote')}</div>}
         {!onJoin && !canQuote && (rich || (!onOpenSource && !onDownload && !onRevealVersion)) ? null : (
           <footer className={css.footer}>
@@ -214,9 +242,9 @@ export function ResourceReader({
                 blockIds: selection.blockIds, ...(selection.location === undefined ? {} : { location: selection.location }),
               }) }}>{quoteLabel}</button>}
             {onJoin && <button type="button" className={ui.primary} onClick={onJoin}>{t('library.join')}</button>}
-            {rich || onOpenSource === undefined ? null : <button type="button" onClick={onOpenSource}>{openSourceLabel}</button>}
-            {rich || onDownload === undefined ? null : <button type="button" onClick={onDownload}>{downloadLabel}</button>}
-            {rich || onRevealVersion === undefined ? null : <button type="button" onClick={onRevealVersion}>{revealLabel}</button>}
+            {rich || onOpenSource === undefined ? null : <button type="button" {...actionProps(onOpenSource)}>{openSourceLabel}</button>}
+            {rich || onDownload === undefined ? null : <button type="button" {...actionProps(onDownload)}>{downloadLabel}</button>}
+            {rich || onRevealVersion === undefined ? null : <button type="button" {...actionProps(onRevealVersion)}>{revealLabel}</button>}
           </footer>
         )}
       </section>
