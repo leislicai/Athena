@@ -1528,8 +1528,7 @@ export class AthenaAppApi extends TypertRemoteService {
   /** Query tasks in a stable scope-bound page. */
   @Remote('taskQuery')
   async taskQuery(request: AthenaTaskQueryRequest): Promise<AthenaTaskQueryValue> {
-    if (request.scope === 'goal' && !request.goalId) throw new Error('athena-work: goal scope requires goalId')
-    if (request.scope === 'recent' && request.cursor !== undefined) throw new Error('athena-work: recent scope does not accept a cursor')
+    if (request.limit !== undefined && !Number.isSafeInteger(request.limit)) throw new Error('athena-work: invalid task page size')
     const limit = request.scope === 'recent' ? 20 : Math.max(1, Math.min(100, request.limit ?? 50))
     const main = request.scope === 'goal-link' || request.scope === 'goal' ? await this.conversationSession() : undefined
     const page = this.work().queryTasks(request.scope, limit, request.goalId, request.cursor, main, request.filters)

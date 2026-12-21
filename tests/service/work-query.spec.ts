@@ -10,6 +10,19 @@ describe('Athena task query persistence', () => {
   let db: DatabaseSync | undefined
   afterEach(() => { db?.close(); db = undefined })
 
+  it('rejects unknown scopes and invalid wire filters without falling back to a broader page', async () => {
+    db = await openWorkDatabase(':memory:')
+    const store = new WorkStore(db)
+    for (const scope of ['ALL', 'goals', '', null]) expect(() => store.queryTasks(scope as never, 30)).toThrow(/scope/)
+    for (const limit of [-1, 0, 30.5, Number.NaN, 101]) expect(() => store.queryTasks('all', limit)).toThrow(/size/)
+    for (const filter of [null, [], 'all', { search: false }, { search: 'x'.repeat(257) }, { hasFiles: 'false' }, { history: 1 }]) {
+      expect(() => store.queryTasks('all', 30, undefined, undefined, undefined, filter as never)).toThrow(/filter/)
+    }
+    expect(() => store.queryTasks('goal', 30)).toThrow(/goal/)
+    expect(() => store.queryTasks('recent', 20, undefined, 'older')).toThrow(/cursor/)
+    expect(() => store.queryTasks('pinned', 30, 'wrong-goal')).toThrow(/goal/)
+  })
+
   it('migrates schema, exposes pinned summaries, and pages with scope-bound cursors', async () => {
     db = await openWorkDatabase(':memory:')
     const store = new WorkStore(db)

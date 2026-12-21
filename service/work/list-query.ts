@@ -34,11 +34,23 @@ export const currentFiles = `FROM executions e ${submittedFiles}
     AND ((t.status='confirmed' AND json_type(ref.json,'$.accepted')='true')
       OR (t.status='awaiting_confirm' AND json_type(ref.json,'$.accepted') IS NULL))`
 const delivered = "t.status IN ('awaiting_confirm','confirmed')"
+const scopes = new Set<AthenaTaskQueryRequest['scope']>(['recent', 'all', 'pinned', 'goal', 'goal-link'])
 
 /** Length-independent keyset pages. A cursor from another filter must never silently skip rows. */
 export function queryTasks(db: DatabaseSync, scope: AthenaTaskQueryRequest['scope'], limit: number,
   goalId?: string, cursor?: string, main?: string, options?: AthenaTaskFilters): { rows: TaskRow[]; nextCursor?: string } {
-  if (options && scope !== 'all' && scope !== 'pinned') throw new Error('athena-work: invalid filter scope')
+  if (!scopes.has(scope)) throw new Error('athena-work: invalid scope')
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('athena-work: invalid task page size')
+  const scoped = scope === 'goal' || scope === 'goal-link'
+  if (scoped ? !goalId || typeof goalId !== 'string' : goalId !== undefined) throw new Error('athena-work: invalid goal scope')
+  if (scope === 'recent' && cursor !== undefined) throw new Error('athena-work: recent scope does not accept a cursor')
+  if (options !== undefined) {
+    if (scope !== 'all' && scope !== 'pinned') throw new Error('athena-work: invalid filter scope')
+    if (!options || typeof options !== 'object' || Array.isArray(options)
+      || (options.search !== undefined && (typeof options.search !== 'string' || options.search.length > 256))
+      || (options.history !== undefined && typeof options.history !== 'boolean')
+      || (options.hasFiles !== undefined && typeof options.hasFiles !== 'boolean')) throw new Error('athena-work: invalid filters')
+  }
   const search = options?.search?.trim().normalize('NFC').toLowerCase() ?? ''
   const relation = options?.relation
   const status = options?.status
@@ -57,8 +69,7 @@ export function queryTasks(db: DatabaseSync, scope: AthenaTaskQueryRequest['scop
       after = decoded
     } catch { throw new Error('athena-work: invalid or mismatched task cursor') }
   }
-  const scoped = scope === 'goal' || scope === 'goal-link'
-  if (scope === 'goal-link' && (!goalId || !main)) throw new Error('athena-work: missing goal or session')
+  if (scope === 'goal-link' && !main) throw new Error('athena-work: missing session')
   const filters: string[] = []
   const args: (string | number)[] = []
   function add(sql: string, ...values: string[]) { filters.push(sql); args.push(...values) }

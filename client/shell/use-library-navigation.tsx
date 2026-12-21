@@ -30,18 +30,25 @@ export function useLibraryNavigation({
   const [fromActivity, setFromActivity] = useState(false)
   const returnToActivity = view === 'goals' && fromActivity
   const returnToWork = view === 'goals' && fromWork
+  const goalRequest = useRef(0)
+  useEffect(() => () => { goalRequest.current++ }, [view, workEntry.request])
   useEffect(() => {
     if (view !== 'goals') { setFromWork(false); setFromActivity(false) }
   }, [view])
   const showLinkedGoal = useCallback((id: string) => {
-    if (!goals.getSnapshot().goals?.some(goal => goal.goalId === id)) {
-      void work.refresh()
-      return
+    const request = ++goalRequest.current
+    const open = () => {
+      if (request !== goalRequest.current || !goals.getSnapshot().goals?.some(goal => goal.goalId === id)) return false
+      setFromWork(view === 'work' || returnToWork)
+      setFromActivity(view === 'activity' || returnToActivity)
+      navigate('goals')
+      void goals.selectGoal(id)
+      return true
     }
-    setFromWork(view === 'work' || returnToWork)
-    setFromActivity(view === 'activity' || returnToActivity)
-    navigate('goals')
-    void goals.selectGoal(id)
+    if (open()) return
+    // A fresh work page can arrive before the goal index or after a goal was removed.
+    void work.refresh()
+    void goals.refresh().then(open)
   }, [goals, navigate, work, view, returnToWork, returnToActivity])
 
   const showGoals = useCallback(() => {
@@ -94,28 +101,27 @@ export function useLibraryNavigation({
     // Writing to the external store here could re-enter selection before that commit.
   }, [libraryRelationId])
 
+  // The goals page already receives all approved versions in its overview. Only the library
+  // needs the complete artifact list, including drafts and in-progress files.
+  const libraryTasks = view === 'library' && libraryMode === 'goal' ? goalState.linkedTasks : undefined
   useEffect(() => {
-    if (view === 'goals') {
-      void work.loadRelationArtifacts(goalState.linkedTasks.filter(task => task.status === 'confirmed').map(task => task.taskId))
-      return
-    }
     if (view !== 'library' || libraryRelationId === undefined) {
       void work.loadRelationArtifacts([])
       return
     }
     if (libraryMode === 'work') {
       void work.loadRelationArtifacts([libraryRelationId])
-    } else if (libraryMode === 'goal') {
+    } else if (libraryTasks) {
       if (goalState.selectedGoalId !== libraryRelationId) {
         void work.loadRelationArtifacts([])
         void goals.selectGoal(libraryRelationId)
       }
-      else void work.loadRelationArtifacts(goalState.linkedTasks.map(task => task.taskId))
+      else void work.loadRelationArtifacts(libraryTasks.map(task => task.taskId))
     } else {
       void work.loadRelationArtifacts([])
     }
     return
-  }, [goalState.linkedTasks, goalState.selectedGoalId, goals, libraryMode, libraryRelationId, view, work, workState.artifactRevision])
+  }, [libraryTasks, goalState.selectedGoalId, goals, libraryMode, libraryRelationId, view, work, workState.artifactRevision])
 
   useEffect(() => {
     if (view !== 'library' || libraryRelationId === undefined || (libraryMode !== 'work' && libraryMode !== 'goal')) return

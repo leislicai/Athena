@@ -8,11 +8,54 @@ import type { RootView } from '../../client/shell/sidebar.tsx'
 
 afterEach(cleanup)
 
+it('does not look up an unused artifact list for every confirmed work item on the goal page', () => {
+  const work = { loadRelationArtifacts: vi.fn(), refresh: vi.fn() }
+  const linkedTasks = Array.from({ length: 55 }, (_, index) => ({ taskId: String(index), status: 'confirmed' }))
+  const goals = { selectGoal: vi.fn() }
+  const { rerender } = renderHook(({ view }: { view: RootView }) => useLibraryNavigation({
+    work, goals, view, libraryMode: 'goal', libraryRelationId: 'goal',
+    goalState: { linkedTasks, selectedGoalId: 'goal' }, workState: { extractionReadyEvent: null },
+    library: { links: vi.fn(async () => null) }, libraryRelationRequestId: { current: 0 },
+  } as unknown as Parameters<typeof useLibraryNavigation>[0]), { initialProps: { view: 'goals' as RootView } })
+  expect(work.loadRelationArtifacts.mock.calls.flat(2)).toEqual([])
+  rerender({ view: 'library' })
+  expect(work.loadRelationArtifacts).toHaveBeenLastCalledWith(linkedTasks.map(row => row.taskId))
+  rerender({ view: 'goals' })
+  expect(work.loadRelationArtifacts).toHaveBeenLastCalledWith([])
+})
+
+it('rechecks a linked goal missing from the local cache, without overriding later navigation', async () => {
+  const work = { loadRelationArtifacts: vi.fn(), refresh: vi.fn() }
+  let rows: { goalId: string }[] | null = null
+  const waiting = Promise.withResolvers<void>()
+  const goals = { selectGoal: vi.fn(), refresh: vi.fn(async () => waiting.promise), getSnapshot: () => ({ goals: rows }) }
+  const { result } = renderHook(() => {
+    const [view, navigate] = useState<RootView>('work')
+    const nav = useLibraryNavigation({ work, goals, view, navigate, goalState: { linkedTasks: [] },
+      workState: { extractionReadyEvent: null }, libraryState: {} } as unknown as Parameters<typeof useLibraryNavigation>[0])
+    return { nav, view, navigate }
+  })
+  act(() => result.current.nav.showLinkedGoal('recent'))
+  expect(goals.refresh).toHaveBeenCalledOnce()
+  act(() => result.current.navigate('library'))
+  rows = [{ goalId: 'recent' }]
+  await act(async () => { waiting.resolve() })
+  expect(result.current.view).toBe('library')
+  expect(goals.selectGoal).not.toHaveBeenCalled()
+  act(() => result.current.navigate('work'))
+  rows = []
+  goals.refresh.mockImplementationOnce(async () => { rows = [{ goalId: 'recent' }] })
+  await act(async () => { result.current.nav.showLinkedGoal('recent') })
+  expect(result.current.view).toBe('goals')
+  expect(result.current.nav.returnToWork).toBe(true)
+  expect(goals.selectGoal).toHaveBeenCalledExactlyOnceWith('recent')
+})
+
 it('only offers a return to work when a goal was opened from a work row', () => {
   const work = { loadRelationArtifacts: vi.fn(), refresh: vi.fn() }
   const goals = {
     getSnapshot: () => ({ goals: [{ goalId: 'active' }, { goalId: 'achieved' }] }),
-    refresh: vi.fn(), selectGoal: vi.fn(),
+    refresh: vi.fn(async () => {}), selectGoal: vi.fn(),
   }
   const { result } = renderHook(() => {
     const [view, navigate] = useState<RootView>('work')

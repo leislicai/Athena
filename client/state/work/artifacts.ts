@@ -61,6 +61,7 @@ export async function loadRelationArtifacts(ctx: Access, taskIds: readonly strin
   const requestId = ++ctx.relationArtifactRequestId
   const current = () => requestId === ctx.relationArtifactRequestId && !ctx.disposed
   const ids = [...new Set(taskIds)]
+  if (!ids.length && !ctx.state.relationArtifactsLoading && !ctx.state.relationArtifacts.length) return
   ctx.patch({ relationArtifacts: [], relationArtifactsLoading: ids.length > 0 })
   if (ids.length === 0) return
   const merged = new Map<string, AthenaArtifactValue>()
