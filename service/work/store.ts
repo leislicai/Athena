@@ -8,6 +8,7 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  */
 
 import { TranslationStore } from '../translation/store.ts'
+import { conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -724,11 +725,11 @@ export class WorkStore {
   }
 
   executions(taskId: string): ExecutionRow[] {
-    return WorkStore.row<ExecutionRow[]>(this.db.prepare('SELECT * FROM executions WHERE task_id = ? ORDER BY started_at ASC').all(taskId))
+    return WorkStore.row<ExecutionRow[]>(this.db.prepare('SELECT * FROM executions WHERE task_id = ? ORDER BY started_at ASC, rowid ASC').all(taskId))
   }
 
   latestExecution(taskId: string): ExecutionRow | undefined {
-    return WorkStore.row<ExecutionRow | undefined>(this.db.prepare('SELECT * FROM executions WHERE task_id = ? ORDER BY started_at DESC LIMIT 1').get(taskId))
+    return WorkStore.row<ExecutionRow | undefined>(this.db.prepare('SELECT * FROM executions WHERE task_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(taskId))
   }
 
   /** When no conversation explicitly requests a continuation, keep the prior execution destination. */
@@ -1328,47 +1329,50 @@ export class WorkStore {
   // --- projections ---------------------------------------------------------
 
   summary(row: TaskRow, forSession?: string): AthenaTaskSummary {
-    const approved = this.approvedPlan(row.task_id)
-    const proposed = this.proposedPlan(row.task_id)
-    const latest = this.latestExecution(row.task_id)
-    const steps = approved === undefined ? [] : this.steps(approved.plan_id)
-    const done = steps.filter(step => step.status === 'completed').length
-    const executions = this.executions(row.task_id)
-    const resultCount = executions.filter(execution => execution.result_ref_json !== null).length
-    const report = parse<AthenaWorkReport>(latest?.report_json ?? null)
-    const group = this.group(row, report)
-    const sourceDeleted = this.isDeletedChat(row.session_id) || (latest && this.isDeletedChat(latest.session_id))
-    const survivor = sourceDeleted && group
-      ? latest && !this.isDeletedChat(latest.session_id) ? latest.session_id : survivingChat(this.db, row.task_id, '')
-      : undefined
-    const continuation = survivor && this.db.prepare('SELECT chat_id FROM athena_side_chats WHERE session_id=?').get(survivor)
-    return {
-      taskId: row.task_id,
-      ...(sourceDeleted ? { sourceDeleted: true } : {}),
-      ...(continuation ? { continuationSideId: String(continuation.chat_id) } : {}),
-      pinned: row.pinned === 1,
-      title: row.title,
-      status: row.status,
-      ...(group === undefined ? {} : { group }),
-      complexity: row.complexity,
-      ...(row.goal_id === null ? {} : { goalId: row.goal_id }),
-      ...(approved === undefined ? {} : { planVersion: approved.version }),
-      ...(proposed === undefined ? {} : { pendingPlanVersion: proposed.version }),
-      stepCounts: { total: steps.length, done },
-      resultCount,
-      nextText: this.nextText(row, steps, report, proposed),
-      ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
-        : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
-      ...(sourceDeleted || row.origin_user_seq === null || (forSession !== undefined && row.session_id !== forSession)
-        ? {} : { originUserSeq: row.origin_user_seq }),
-      lastActivityAt: row.updated_at,
-      updatedAt: row.updated_at,
-      detailRevision: row.detail_revision,
-      summaryText: row.summary_text,
-      summarySourceRevision: row.summary_source_revision,
-      ...(row.summary_generated_at === null ? {} : { summaryGeneratedAt: row.summary_generated_at }),
-      summaryStatus: row.summary_status,
-    }
+    return this.summaries([row], forSession)[0]!
+  }
+
+  summaries(rows: readonly TaskRow[], forSession?: string): AthenaTaskSummary[] {
+    const facts = summaryFacts(this.db, rows)
+    return rows.map(row => {
+      const item = facts.get(row.task_id)
+      if (!item) throw new Error('athena-work: unknown task')
+      const { approved, proposed, done, total, inProgress, resultCount, lastSession } = item
+      const report = parse<AthenaWorkReport>(item.report)
+      const group = this.group(row, report)
+      const sourceDeleted = item.sourceDeleted || item.lastDeleted
+      const survivor = sourceDeleted && group
+        ? lastSession && !item.lastDeleted ? lastSession : survivingChat(this.db, row.task_id, '')
+        : undefined
+      const continuation = survivor && this.db.prepare('SELECT chat_id FROM athena_side_chats WHERE session_id=?').get(survivor)
+      return {
+        taskId: row.task_id,
+        ...(sourceDeleted ? { sourceDeleted: true } : {}),
+        ...(continuation ? { continuationSideId: String(continuation.chat_id) } : {}),
+        pinned: row.pinned === 1,
+        title: row.title,
+        status: row.status,
+        ...(group === undefined ? {} : { group }),
+        complexity: row.complexity,
+        ...(row.goal_id === null ? {} : { goalId: row.goal_id }),
+        ...(approved === null ? {} : { planVersion: approved }),
+        ...(proposed === null ? {} : { pendingPlanVersion: proposed }),
+        stepCounts: { total, done },
+        resultCount,
+        nextText: this.nextText(row, inProgress, report, proposed),
+        ...(row.status === 'plan_pending' ? { pendingKind: 'plan' as const }
+          : row.status === 'awaiting_confirm' ? { pendingKind: 'result' as const } : {}),
+        ...(sourceDeleted || row.origin_user_seq === null || (forSession !== undefined && row.session_id !== forSession)
+          ? {} : { originUserSeq: row.origin_user_seq }),
+        lastActivityAt: row.updated_at,
+        updatedAt: row.updated_at,
+        detailRevision: row.detail_revision,
+        summaryText: row.summary_text,
+        summarySourceRevision: row.summary_source_revision,
+        ...(row.summary_generated_at === null ? {} : { summaryGeneratedAt: row.summary_generated_at }),
+        summaryStatus: row.summary_status,
+      }
+    })
   }
 
   private group(row: TaskRow, report: AthenaWorkReport | undefined): AthenaWorkGroup | undefined {
@@ -1390,10 +1394,10 @@ export class WorkStore {
     }
   }
 
-  private nextText(row: TaskRow, steps: StepRow[], report: AthenaWorkReport | undefined, proposed: PlanRow | undefined): string {
+  private nextText(row: TaskRow, inProgress: string | null, report: AthenaWorkReport | undefined, proposed: number | null): string {
     switch (row.status) {
       case 'plan_pending':
-        return `等待你确认计划 v${String(proposed?.version ?? 1)}`
+        return `等待你确认计划 v${String(proposed ?? 1)}`
       case 'awaiting_start':
         return '等待你开始'
       case 'awaiting_confirm': {
@@ -1407,7 +1411,7 @@ export class WorkStore {
       case 'planning':
         return '正在整理计划'
       case 'running': {
-        return steps.find(step => step.status === 'in_progress')?.title ?? '正在执行'
+        return inProgress ?? '正在执行'
       }
       case 'paused':
         return '已暂停'
@@ -1504,8 +1508,9 @@ export class WorkStore {
       needsYou: [] as AthenaTaskSummary[], active: [] as AthenaTaskSummary[],
       needsMaterials: [] as AthenaTaskSummary[], needsResume: [] as AthenaTaskSummary[],
     }
-    for (const row of this.tasks()) {
-      const summary = this.summary(row)
+    const open = this.db.prepare(`SELECT * FROM tasks WHERE status NOT IN ('confirmed','cancelled')
+      ORDER BY updated_at DESC,task_id DESC`).all() as unknown as TaskRow[]
+    for (const summary of this.summaries(open)) {
       switch (summary.group) {
         case 'needs_you': groups.needsYou.push(summary); break
         case 'active': groups.active.push(summary); break
@@ -1660,13 +1665,15 @@ export class WorkStore {
       chat_id: string; session_id: string; title: string; updated_at: string; archived: number; config:string|null;first_request:string|null;input_digest:string|null
     }[]
     if (chats.length === 0) return []
-    const tasks = this.db.prepare('SELECT tasks.* FROM tasks JOIN athena_side_chats c ON c.session_id=tasks.session_id WHERE c.main_session=? ORDER BY tasks.updated_at DESC').all(main) as unknown as TaskRow[]
+    const tasks = this.db.prepare(`SELECT * FROM tasks WHERE session_id IN (SELECT value FROM json_each(?))
+      ORDER BY updated_at DESC,task_id DESC`).all(JSON.stringify(chats.map(chat => chat.session_id))) as unknown as TaskRow[]
     const bySession = new Map<string, AthenaTaskSummary[]>()
-    for (const task of tasks) {
-      const rows = bySession.get(task.session_id) ?? []
-      rows.push(this.summary(task))
-      bySession.set(task.session_id, rows)
-    }
+    this.summaries(tasks).forEach((summary, index) => {
+      const sessionId = tasks[index]!.session_id
+      const rows = bySession.get(sessionId) ?? []
+      rows.push(summary)
+      bySession.set(sessionId, rows)
+    })
     return chats.map(chat => ({ id: chat.chat_id,
       ...(chat.config ? this.translation.lab.describe(chat.config,chat.input_digest ?? undefined,chat.first_request ?? undefined) : {}),
       ...(chat.archived ? { archived: true } : {}), sessionId: chat.session_id, title: chat.title,
@@ -1677,31 +1684,18 @@ export class WorkStore {
     if (this.isDeletedChat(sessionId)) return { sessionId, sideChats: this.sideChats(sessionId), tasks: [], bindings: [], plans: [], results: [] }
     const bindings = this.sessionBindings(sessionId)
     const actions = this.conversationActions(sessionId)
-    const involved = new Set([...this.discussionTasks(sessionId), ...bindings.map(b => b.task_id), ...actions.map(card => card.taskId)])
+    const discussionTaskIds = this.discussionTasks(sessionId)
+    const involved = new Set([...discussionTaskIds, ...bindings.map(b => b.task_id), ...actions.map(card => card.taskId)])
     const tasks = this.personalTasks(sessionId).filter(row => row.session_id === sessionId || involved.has(row.task_id))
-    const plans = tasks.flatMap(row => this.plans(row.task_id)
-      .filter(plan => (plan.source_user_seq !== null || plan.status === 'approved')
-        && (this.planSession(plan.plan_id) ?? row.session_id) === sessionId)
-      .map(plan => ({
-        taskId: row.task_id, planId: plan.plan_id, version: plan.version, status: plan.status,
-        ...(plan.source_user_seq === null ? {} : { sourceUserSeq: plan.source_user_seq as number }),
-        ...(plan.source_user_seq === null ? {} : { sourceMessageId: String(plan.source_user_seq) }),
-      })))
-    const results = tasks.flatMap(row => this.executions(row.task_id).filter(execution => execution.session_id === sessionId).flatMap((execution) => {
-      const ref = parse<AthenaResultRef>(execution.result_ref_json)
-      return ref === undefined ? [] : [{
-        taskId: row.task_id, executionId: execution.execution_id,
-        messageSeq: ref.messageSeq, messageId: ref.messageId,
-        ...(ref.accepted === undefined ? {} : { accepted: ref.accepted }), status: execution.status,
-      }]
-    }))
+    const { plans, results } = conversationCards(this.db, sessionId, tasks)
+    const statusByTask = new Map(tasks.map(task => [task.task_id, task.status]))
     return {
       sessionId, sideChats: this.sideChats(sessionId),
-      tasks: tasks.map(row => this.summary(row, sessionId)),
-      discussionTaskIds: this.discussionTasks(sessionId),
+      tasks: this.summaries(tasks, sessionId),
+      discussionTaskIds,
       actions: actions.map(card => {
         if (card.status !== 'awaiting_plan' && card.status !== 'awaiting_input' && card.status !== 'awaiting_result') return card
-        const status = tasks.find(task => task.task_id === card.taskId)?.status
+        const status = statusByTask.get(card.taskId)
         if (status === 'confirmed') return { ...card, status: 'done' }
         if (status === 'cancelled') return { ...card, status: 'failed' }
         return card

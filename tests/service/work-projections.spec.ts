@@ -1,0 +1,78 @@
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { openWorkDatabase } from '../../service/work/schema.ts'
+import { WorkStore } from '../../service/work/store.ts'
+
+async function setup() {
+  const db = await openWorkDatabase(':memory:')
+  onTestFinished(() => db.close())
+  const store = new WorkStore(db)
+  const create = (title: string, sessionId = 'main') =>
+    store.createTask({ title, sessionId, objective: title, complex: false, originUserSeq: 7 }).task_id
+  return { db, store, create }
+}
+
+it('reads only open work for Today and batches the visible side-chat and main projections', async () => {
+  const { db, store, create } = await setup()
+  store.addSideSession('main', 'topic', 'side')
+  store.nameSideChat('side', 'Topic')
+  const first = create('Open')
+  const second = create('Other', 'side')
+  const prepare = vi.spyOn(db, 'prepare')
+  function read() {
+    prepare.mockClear()
+    const { active } = store.today().groups
+    const today = prepare.mock.calls.length
+    expect(active.map(task => task.taskId).sort()).toEqual([first, second].sort())
+    const chat = store.conversation('main')
+    return { today, chat, total: prepare.mock.calls.length }
+  }
+  try {
+    const initial = read()
+    for (let i = 0; i < 80; i++) {
+      const id = create('Archived ' + i, i % 2 ? 'main' : 'side')
+      store.updateTask(id, { status: i % 3 ? 'confirmed' : 'cancelled' })
+    }
+    const after = read()
+    expect(after.today).toBe(initial.today)
+    expect(after.total).toBe(initial.total)
+    expect(after.chat.tasks).toHaveLength(41)
+    expect(after.chat.sideChats?.[0]?.tasks).toHaveLength(41)
+    expect(store.summaries([])).toEqual([])
+  } finally { prepare.mockRestore() }
+})
+
+it('keeps the current plan, in-progress step and submitted plan distinct, without leaking source positions', async () => {
+  const { store, create } = await setup()
+  const id = create('Plan')
+  const plan = store.createPlan(id, 'First', [{ title: 'Done', stepId: 'done' }, { title: 'Review', stepId: 'review' }], 7)
+  store.approvePlan(plan.plan_id, plan.version)
+  store.updateStep(plan.plan_id, plan.version, 'done', 'completed')
+  store.updateStep(plan.plan_id, plan.version, 'review', 'in_progress')
+  store.updateTask(id, { status: 'running' })
+  const current = () => store.summaries([store.task(id)!], 'other')[0]!
+  expect(current()).toMatchObject({ nextText: 'Review', stepCounts: { total: 2, done: 1 }, planVersion: 1 })
+  expect(current().originUserSeq).toBeUndefined()
+  store.createPlan(id, 'Next', [{ title: 'Follow up' }], 8)
+  expect(current()).toMatchObject({ pendingKind: 'plan', pendingPlanVersion: 2, nextText: '等待你确认计划 v2' })
+  expect(store.conversation('main').plans.map(plan => plan.sourceUserSeq)).toEqual([8, 7])
+})
+
+it('resolves same-time executions by insertion order and retains each result only in its own chat', async () => {
+  const { db, store, create } = await setup()
+  store.addSideSession('main', 'topic', 'side')
+  store.nameSideChat('side', 'Review')
+  const taskId = create('Draft')
+  const start = (sessionId: string) => store.startExecution({ taskId, sessionId }).execution_id
+  const first = start('main')
+  store.finalizeResult(first, { messageSeq: 23, report: { status: 'done', summary: 'v1' } })
+  store.requestChanges(taskId, first, 'Update')
+  const last = start('side')
+  store.upsertBinding({ sessionId: 'side', requestId: 'r', taskId, origin: 'human' })
+  store.report(last, { status: 'blocked', reasonKind: 'materials', summary: 'Names' })
+  db.prepare("UPDATE executions SET started_at='2026-12-01' WHERE task_id=?").run(taskId)
+  expect(store.latestExecution(taskId)?.execution_id).toBe(last)
+  expect(store.detail(store.task(taskId)!).execution?.executionId).toBe(last)
+  expect(store.today().groups.needsMaterials).toMatchObject([{ taskId, resultCount: 1, nextText: '等待资料：Names' }])
+  expect(store.conversation('main').results).toMatchObject([{ executionId: first, accepted: false }])
+  expect(store.conversation('side').results).toEqual([])
+})
