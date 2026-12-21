@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { GoalStore } from '../service/goal/store.ts'
+import { catalogRows } from '../service/library/catalog.ts'
 import { openWorkDatabase } from '../service/work/schema.ts'
 import { WorkStore } from '../service/work/store.ts'
 
@@ -23,6 +24,8 @@ function seedDeliveries() {
     INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at)
       SELECT task_id,'复核_' || substr(task_id,6) || '%.md','imported','v2-' || task_id,created_at,updated_at
       FROM tasks WHERE status='confirmed';
+    INSERT INTO library_sources(file_id,source_key,display_path)
+      SELECT file_id,file_id,name FROM library_files;
     INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,created_at)
       SELECT 'v1-' || file_id,file_id,1,'first',10,'text/markdown','synthetic',created_at FROM library_files
       UNION ALL
@@ -34,6 +37,10 @@ function seedDeliveries() {
     UPDATE executions SET result_ref_json=json_set(result_ref_json,'$.report.artifactVersions',
       json_array(json_object('artifactId',task_id,'versionId','v1-' || task_id))) WHERE status='confirmed';
     UPDATE executions SET report_json=json_extract(result_ref_json,'$.report') WHERE status='confirmed';
+    INSERT INTO business_events(type,at,task_id,execution_id,payload_json)
+      SELECT 'task.awaiting_confirm',started_at,task_id,execution_id,'{}' FROM executions WHERE status='confirmed';
+    INSERT INTO business_events(type,at,task_id,execution_id,payload_json)
+      SELECT 'task.confirmed',started_at,task_id,execution_id,'{}' FROM executions WHERE status='confirmed';
     COMMIT`)
 }
 
@@ -91,7 +98,15 @@ try {
   const goals = new GoalStore(db, work, () => 'main')
   const count = goals.list().reduce((n, item) => n + item.progress.linkedTaskCount, 0)
   assert.equal(count, archived + open)
-  const deliveries = [measure('goals', () => goals.list().length, goalCount)]
+  const deliveries = [
+    measure('goals', () => goals.list().length, goalCount),
+    measure('activityResults', () => {
+      const page = work.activityPage('before', archived * 2 + 1, 50, true, true)
+      return page.items.filter(row => row.type === 'task.confirmed' && row.files?.[0]?.versionId === 'v1-' + row.taskId).length
+    }, 50),
+    measure('catalogResults', () => catalogRows(db, { view: 'results', limit: 50 }).rows
+      .filter(row => row.current_version_number === 1).length, 50),
+  ]
   if (work.listSummaries) {
     function listed(filters) {
       const { rows } = work.queryTasks('all', 30, undefined, undefined, undefined, filters)

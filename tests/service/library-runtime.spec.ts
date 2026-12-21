@@ -83,6 +83,37 @@ describe('Athena library versions, execution manifests, and message bindings', (
     expect(work.listSummaries([work.task(first)!])[0]?.deliveryFiles).toBeUndefined()
   })
 
+  it('keeps activity and the library on the same submitted pins as work, even with a broken neighbor', async () => {
+    const sessionId = 'activity'
+    const taskId = work.createTask({ title: 'Report', objective: 'Archive', complex: false, sessionId }).task_id
+    const id = work.startExecution({ taskId, sessionId }).execution_id
+    const path = join(directory, 'Café_10%.md')
+    writeFileSync(path, 'Reviewed')
+    const { file: { fileId }, version: { versionId } } = await library.importFile(path)
+    const artifactId = work.registerArtifact({ taskId, executionId: id, fileId, versionId, kind: 'deliverable', description: 'Report' })
+    const pin = { artifactId, versionId }
+    const report = { status: 'done', summary: 'Filed', artifactVersions: [pin] } as const
+    work.finalizeResult(id, { messageSeq: 4, report })
+    const raw = JSON.parse(work.execution(id)!.result_ref_json!)
+    const set = (value: unknown) => db.prepare('UPDATE executions SET result_ref_json=? WHERE execution_id=?')
+      .run(JSON.stringify(value), id)
+    const activity = () => work.activityPage('before', work.lastSeq + 1, 10, true, true).items[0]!
+    const list = async (query?: string) => (await library.list({ view: 'results', query })).items
+    set({ ...raw, executionId: 'other' })
+    expect(activity().files).toEqual([])
+    expect(await list()).toEqual([])
+    const mixed = { ...report, artifactVersions: ['malformed', pin, pin, null] }
+    set({ ...raw, report: mixed })
+    db.prepare('UPDATE executions SET report_json=? WHERE execution_id=?').run(JSON.stringify(mixed), id)
+    expect(activity().files).toEqual([{ fileId, versionId, name: 'Café_10%.md' }])
+    expect(await list('CAFE\u0301_10%')).toMatchObject([{ fileId, currentVersionId: versionId }])
+    expect(await list('CaféX10')).toEqual([])
+    work.requestChanges(taskId, id, 'Please revise')
+    expect(await list()).toEqual([])
+    expect(work.activityPage('before', work.lastSeq + 1, 20).items.find(row => row.type === 'task.awaiting_confirm')
+      ?.files?.[0]?.versionId).toBe(versionId)
+  })
+
   it('checks the exact pending output before accepting it and rejects a second decision', async () => {
     const sessionId = 'review'
     const task = work.createTask({ title: '清单', objective: '准备清单', complex: false, sessionId })

@@ -1,8 +1,20 @@
 /** Read only the facts used by lists. The detail view still owns full plans and execution history. */
-import { currentFiles, latestExecutionRow } from './list-query.ts'
+import { currentFiles, latestExecutionRow } from './delivery-query.ts'
 import type { DatabaseSync } from 'node:sqlite'
-import type { AthenaResultRef, AthenaWorkConversationValue } from '../../contracts/types.ts'
+import type { AthenaResultRef, AthenaWorkConversationValue, AthenaWorkReport } from '../../contracts/types.ts'
 import type { ExecutionRow, PlanRow, TaskRow } from './store.ts'
+
+/** Tolerate unreadable rows only for list projections. Detail, recovery and decisions keep their strict checks. */
+function readProjection<T>(text: string | null): T | undefined {
+  if (text === null) return undefined
+  try { return JSON.parse(text) as T } catch { return undefined }
+}
+
+export function blockedReport(text: string | null) {
+  const report = readProjection<AthenaWorkReport>(text)
+  if (report?.status === 'blocked' && typeof report.summary === 'string') return report
+  return undefined
+}
 
 interface SummaryFacts {
   taskId: string
@@ -65,13 +77,16 @@ export function conversationCards(db: DatabaseSync, session: string, tasks: read
       taskId: plan.task_id, planId: plan.plan_id, version: plan.version, status: plan.status,
       ...(plan.source_user_seq === null ? {} : { sourceUserSeq: plan.source_user_seq, sourceMessageId: String(plan.source_user_seq) }),
     })),
-    results: results.map(execution => {
-      const ref = JSON.parse(execution.result_ref_json!) as AthenaResultRef
-      return {
+    results: results.flatMap(execution => {
+      const ref = readProjection<AthenaResultRef>(execution.result_ref_json)
+      if (ref?.executionId !== execution.execution_id || ref.report?.status !== 'done'
+        || !Number.isSafeInteger(ref.messageSeq) || ref.messageSeq < 0 || ref.messageId !== String(ref.messageSeq)
+        || (ref.accepted !== undefined && typeof ref.accepted !== 'boolean')) return []
+      return [{
         taskId: execution.task_id, executionId: execution.execution_id,
         messageSeq: ref.messageSeq, messageId: ref.messageId,
         ...(ref.accepted === undefined ? {} : { accepted: ref.accepted }), status: execution.status,
-      }
+      }]
     }),
   }
 }

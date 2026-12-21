@@ -1,4 +1,5 @@
 /** Personal library projection. Filing metadata never owns versions or execution inputs. */
+import { reviewableDelivery, submittedFiles } from '../work/delivery-query.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AthenaLibraryListRequest, AthenaLibraryOrganizeRequest } from '../../contracts/types.ts'
 
@@ -15,12 +16,9 @@ export interface FileRow {
 // A submitted work version may differ from the latest editable copy of the same file.
 const deliveries = `LEFT JOIN (
   SELECT a.file_id, av.version_id, a.artifact_id, COALESCE(e.ended_at,av.created_at) delivered_at,
-    ROW_NUMBER() OVER (PARTITION BY a.file_id ORDER BY COALESCE(e.ended_at,av.created_at) DESC, e.execution_id DESC) rn
-  FROM executions e JOIN json_each(CASE WHEN json_valid(e.report_json) THEN e.report_json END,'$.artifactVersions') ref
-  JOIN athena_artifact_versions av ON av.execution_id=e.execution_id AND av.task_id=e.task_id
-    AND av.artifact_id=json_extract(ref.value,'$.artifactId') AND av.version_id=json_extract(ref.value,'$.versionId')
-  JOIN athena_artifacts a ON a.artifact_id=av.artifact_id AND a.task_id=e.task_id
-  WHERE av.kind='deliverable' AND e.status IN ('awaiting_confirm','confirmed')
+    ROW_NUMBER() OVER (PARTITION BY a.file_id ORDER BY COALESCE(e.ended_at,av.created_at) DESC, e.rowid DESC, ref.key) rn
+  FROM executions e JOIN tasks t ON t.task_id=e.task_id ${submittedFiles}
+  WHERE ${reviewableDelivery}
 ) d ON d.file_id=f.file_id AND d.rn=1`
 
 function projection(results = false) {
@@ -68,7 +66,7 @@ export function catalogRows(db: DatabaseSync, request: AthenaLibraryListRequest,
   const filters = [request.view === 'removed' ? 'removed_at IS NOT NULL' : 'removed_at IS NULL']
   const values: string[] = []
   const add = (rule: string, value: string) => { filters.push(rule); values.push(value) }
-  if (request.query?.trim()) add('instr(lower(name),lower(?))>0', request.query.trim())
+  if (request.query?.trim()) add('instr(athena_fold(name),athena_fold(?))>0', request.query.trim())
   if (request.rootId !== undefined) add('root_id=?', request.rootId)
   if (request.sourceKind) add('source_kind=?', request.sourceKind)
   if (request.origin) add('origin=?', request.origin)

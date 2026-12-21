@@ -8,9 +8,10 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
  */
 
 import { TranslationStore } from '../translation/store.ts'
-import { personalWorkScope, queryTasks, submittedFiles } from './list-query.ts'
+import { personalWorkScope, queryTasks } from './list-query.ts'
+import { submittedFiles } from './delivery-query.ts'
 import { artifactPage } from './artifact-query.ts'
-import { conversationCards, summaryFacts } from './projections.ts'
+import { blockedReport, conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
@@ -22,6 +23,7 @@ import type {
   AthenaPlanStepValue,
   AthenaPlanValue,
   AthenaResultRef,
+  AthenaResultFile,
   AthenaStepStatus,
   AthenaTaskDetail,
   AthenaTaskFilters,
@@ -1291,7 +1293,7 @@ export class WorkStore {
       const item = facts.get(row.task_id)
       if (!item) throw new Error('athena-work: unknown task')
       const { approved, proposed, done, total, inProgress, resultCount, lastSession } = item
-      const report = parse<AthenaWorkReport>(item.report)
+      const report = blockedReport(item.report)
       const files = parse<AthenaWorkFile[]>(item.files) ?? []
       const group = this.group(row, report)
       const sourceDeleted = item.sourceDeleted || item.lastDeleted
@@ -1486,18 +1488,6 @@ export class WorkStore {
       WHERE id=1 AND EXISTS (SELECT 1 FROM business_events WHERE seq=? AND type='task.awaiting_confirm')`)
       .run(throughSeq, throughSeq)
     return Number(this.db.prepare('SELECT through_seq FROM athena_result_reads WHERE id=1').get()?.through_seq)
-  }
-
-  /** Resolve only the exact versions submitted in this execution. */
-  private resultFiles(taskId: string, executionId: string) {
-    return this.db.prepare(`SELECT DISTINCT a.file_id AS fileId, av.version_id AS versionId, f.name
-      FROM executions e JOIN json_each(CASE WHEN json_valid(e.report_json) THEN e.report_json END,'$.artifactVersions') ref
-      JOIN athena_artifact_versions av ON av.execution_id=e.execution_id AND av.task_id=e.task_id
-        AND av.artifact_id=json_extract(ref.value,'$.artifactId') AND av.version_id=json_extract(ref.value,'$.versionId')
-      JOIN athena_artifacts a ON a.artifact_id=av.artifact_id AND a.task_id=e.task_id
-      JOIN library_files f ON f.file_id=a.file_id
-      WHERE e.task_id=? AND e.execution_id=? AND av.kind='deliverable' ORDER BY ref.key`)
-      .all(taskId, executionId) as unknown as { fileId: string; versionId: string; name: string }[]
   }
 
   focus(): AthenaWorkFocusValue {
@@ -1740,13 +1730,23 @@ export class WorkStore {
     const order = direction === 'before' ? 'DESC' : 'ASC'
     // Page by submission, including when a later confirmation changes its label.
     const filter = resultsOnly ? visibleDelivery : visibleActivity
-    const preview = resultsOnly ? `(SELECT CASE WHEN json_valid(report_json)
-        THEN substr(json_extract(report_json, '$.summary'), 1, 180) END FROM executions
-        WHERE execution_id = event.execution_id AND task_id = event.task_id)` : 'NULL'
+    const preview = resultsOnly ? `(SELECT CASE WHEN json_valid(result_ref_json) THEN
+        CASE WHEN json_extract(result_ref_json,'$.executionId')=execution_id
+          AND json_extract(result_ref_json,'$.report.status')='done'
+          AND json_type(result_ref_json,'$.report.summary')='text'
+          THEN substr(json_extract(result_ref_json,'$.report.summary'),1,180) END END
+        FROM executions WHERE execution_id=event.execution_id AND task_id=event.task_id)` : 'NULL'
     const rows = this.db.prepare(`SELECT event.*, ${preview} AS result_preview,
         ${resultsOnly ? `EXISTS (SELECT 1 FROM business_events decision
           WHERE decision.task_id=event.task_id AND decision.execution_id IS event.execution_id
             AND decision.seq>event.seq AND decision.type='task.confirmed')` : '0'} AS accepted,
+        CASE WHEN event.type='step.updated' THEN (SELECT s.title FROM plan_steps s
+          JOIN plan_versions p ON p.plan_id=s.plan_id AND p.task_id=event.task_id
+          WHERE s.plan_id=event.plan_id AND s.step_id=json_extract(event.payload_json,'$.stepId')) END AS step_title,
+        CASE WHEN event.type IN ('task.awaiting_confirm','task.confirmed') THEN (
+          SELECT json_group_array(DISTINCT json_object('fileId',f.file_id,'versionId',v.version_id,'name',f.name) ORDER BY ref.key)
+          FROM tasks t JOIN executions e ON e.task_id=t.task_id ${submittedFiles}
+          WHERE t.task_id=event.task_id AND e.execution_id=event.execution_id) END AS result_files,
         (SELECT title FROM tasks WHERE tasks.task_id = event.task_id) AS task_title
       FROM business_events event WHERE seq ${op} ? AND ${filter}
       ${day === undefined ? '' : "AND date(at,'localtime') = ?"}
@@ -1754,6 +1754,8 @@ export class WorkStore {
       task_title: string | null
       accepted: number
       result_preview: string | null
+      step_title: string | null
+      result_files: string | null
       seq: number
       type: AthenaWorkEventType
       at: string
@@ -1782,11 +1784,9 @@ export class WorkStore {
         case 'requirement.added': summary = `补充要求：${payload.text ?? ''}`; break
         case 'requirement.met': summary = '已满足一项补充要求'; break
         case 'step.updated': {
-          const step = event.planId && payload.stepId
-            ? this.db.prepare('SELECT title FROM plan_steps WHERE plan_id = ? AND step_id = ?').get(event.planId, payload.stepId) as { title?: string } | undefined
-            : undefined
+          const stepTitle = pageRows[index]?.step_title
           const status = payload.status === 'completed' ? '已完成' : payload.status === 'in_progress' ? '正在进行' : payload.status === 'blocked' ? '受阻' : '等待开始'
-          summary = `${step?.title ?? '计划步骤'}：${status}`
+          summary = `${stepTitle ?? '计划步骤'}：${status}`
           break
         }
         case 'execution.started': summary = `开始执行计划${payload.planVersion === undefined ? '' : ` v${payload.planVersion}`}`; break
@@ -1818,7 +1818,7 @@ export class WorkStore {
       if (resultsOnly) summary = pageRows[index]?.result_preview?.trim() ?? ''
       return { seq: event.seq, at: event.at, type: event.type as AthenaActivityType,
         ...((resultsOnly || event.type === 'task.awaiting_confirm' || event.type === 'task.confirmed') && event.taskId && event.executionId
-          ? { files: this.resultFiles(event.taskId, event.executionId) } : {}),
+          ? { files: parse<AthenaResultFile[]>(pageRows[index]?.result_files ?? null) ?? [] } : {}),
         ...(taskTitle ? { taskTitle } : {}),
         ...(event.taskId ? { taskId: event.taskId } : {}), ...(event.goalId ? { goalId: event.goalId } : {}),
         ...(event.planId ? { planId: event.planId } : {}), ...(event.executionId ? { executionId: event.executionId } : {}), summary }

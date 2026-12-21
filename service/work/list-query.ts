@@ -1,4 +1,5 @@
 /** The work page searches public labels only. Never infer a submitted version from a file's current pointer. */
+import { currentFiles } from './delivery-query.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AthenaTaskFilters, AthenaTaskQueryRequest, AthenaTaskStatus } from '../../contracts/types.ts'
 import type { TaskRow } from './store.ts'
@@ -13,26 +14,6 @@ export const personalWorkScope = `(t.session_id=? OR t.session_id IN (
   SELECT s.session_id FROM athena_side_chats s WHERE s.main_session=?
     AND NOT EXISTS (SELECT 1 FROM tr_experiment x WHERE x.session=s.session_id)))`
 
-// Both the search predicate and the links shown on a row use this same execution and report.
-// Never substitute earlier drafts when the most recent attempt is missing its pins.
-export const latestExecutionRow = `SELECT rowid FROM executions WHERE task_id=t.task_id
-  ORDER BY started_at DESC,rowid DESC LIMIT 1`
-// json_each also walks objects and scalar values. Only array positions have integer keys.
-// Use the checked input (ref.json) and guard string elements before applying JSON paths.
-const pin = "CASE WHEN ref.type='object' THEN ref.value END"
-export const submittedFiles = `JOIN json_each(CASE WHEN json_valid(e.result_ref_json) THEN e.result_ref_json END, '$.report.artifactVersions') ref
-    ON typeof(ref.key)='integer' AND json_extract(ref.json,'$.executionId')=e.execution_id
-      AND json_extract(ref.json,'$.report.status')='done'
-  JOIN athena_artifact_versions av ON av.task_id=t.task_id AND av.execution_id=e.execution_id AND av.kind='deliverable'
-    AND av.artifact_id=json_extract(${pin},'$.artifactId') AND av.version_id=json_extract(${pin},'$.versionId')
-  JOIN athena_artifacts a ON a.artifact_id=av.artifact_id AND a.task_id=t.task_id
-  JOIN library_files f ON f.file_id=a.file_id
-  JOIN library_file_versions v ON v.file_id=f.file_id AND v.version_id=av.version_id`
-
-export const currentFiles = `FROM executions e ${submittedFiles}
-  WHERE e.rowid=(${latestExecutionRow}) AND e.status=t.status
-    AND ((t.status='confirmed' AND json_type(ref.json,'$.accepted')='true')
-      OR (t.status='awaiting_confirm' AND json_type(ref.json,'$.accepted') IS NULL))`
 const delivered = "t.status IN ('awaiting_confirm','confirmed')"
 const scopes = new Set<AthenaTaskQueryRequest['scope']>(['recent', 'all', 'pinned', 'goal', 'goal-link'])
 

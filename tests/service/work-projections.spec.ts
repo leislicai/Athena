@@ -121,3 +121,64 @@ it('does not present a broken historical report as an approved file', async () =
     expect(store.queryTasks('all', 10, undefined, undefined, undefined, { search: 'bad' }).rows).toHaveLength(0)
   }
 })
+
+it('ignores an unusable result card without losing the other messages or their tasks', async () => {
+  const { db, store, create } = await setup()
+  const submit = (title: string, messageSeq: number) => {
+    const taskId = create(title)
+    const id = store.startExecution({ taskId, sessionId: 'main' }).execution_id
+    store.finalizeResult(id, { messageSeq, report: { status: 'done', summary: title } })
+    return id
+  }
+  const first = submit('First', 4)
+  const second = submit('Second', 8)
+  const raw = JSON.parse(store.execution(second)!.result_ref_json!)
+  for (const value of ['{', 'null', ...[{ executionId: first }, { messageSeq: 4 }, { messageSeq: 1.5, messageId: '1.5' },
+    { accepted: 'true' }, { report: null }].map(change => JSON.stringify({ ...raw, ...change }))]) {
+    db.prepare('UPDATE executions SET result_ref_json=? WHERE execution_id=?').run(value, second)
+    const chat = store.conversation('main')
+    expect(chat.tasks).toHaveLength(2)
+    expect(chat.results).toMatchObject([{ executionId: first, messageId: '4' }])
+    expect(store.execution(second)!.result_ref_json).toBe(value)
+  }
+})
+
+it('keeps a blocked task visible if its reason is unreadable, without inferring a request for materials', async () => {
+  const { db, store, create } = await setup()
+  const taskId = create('Blocked')
+  create('Still running')
+  const id = store.startExecution({ taskId, sessionId: 'main' }).execution_id
+  store.report(id, { status: 'blocked', reasonKind: 'materials', summary: 'List' })
+  for (const text of ['{', '{"status":"blocked","summary":{},"reasonKind":"materials"}', '{"status":"done","reasonKind":"materials"}']) {
+    db.prepare('UPDATE executions SET report_json=? WHERE execution_id=?').run(text, id)
+    const { active, needsMaterials, needsYou } = store.today().groups
+    expect(active).toHaveLength(1)
+    expect(needsMaterials).toHaveLength(0)
+    expect(needsYou).toMatchObject([{ taskId, nextText: '需要你决定如何继续' }])
+    expect(needsYou[0]?.blocker).toBeUndefined()
+  }
+})
+
+it('reads one whole activity page including step labels and delivery links in a single statement', async () => {
+  const { db, store, create } = await setup()
+  const taskId = create('Steps')
+  const plan = store.createPlan(taskId, 'Steps', [{ title: 'Prepare', stepId: 'prep' }])
+  store.approvePlan(plan.plan_id, plan.version)
+  store.updateStep(plan.plan_id, plan.version, 'prep', 'completed')
+  for (let index = 0; index < 12; index++) {
+    const item = create('Delivery ' + index)
+    const id = store.startExecution({ taskId: item, sessionId: 'main' }).execution_id
+    store.finalizeResult(id, { messageSeq: index + 1, report: { status: 'done', summary: 'Submitted' } })
+  }
+  const prepare = vi.spyOn(db, 'prepare')
+  try {
+    const { items } = store.activityPage('before', store.lastSeq + 1, 100)
+    expect(items.find(item => item.type === 'step.updated')?.summary).toContain('Prepare')
+    expect(items.filter(item => item.files)).toHaveLength(12)
+    expect(prepare).toHaveBeenCalledTimes(1)
+    prepare.mockClear()
+    const results = store.activityPage('before', store.lastSeq + 1, 100, true, true)
+    expect(results.items).toHaveLength(12)
+    expect(prepare).toHaveBeenCalledTimes(1)
+  } finally { prepare.mockRestore() }
+})
