@@ -1,6 +1,7 @@
 /** In-memory, synthetic read benchmark. Run with node --experimental-transform-types scripts/benchmark-work.mjs */
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
+import { GoalStore } from '../service/goal/store.ts'
 import { openWorkDatabase } from '../service/work/schema.ts'
 import { WorkStore } from '../service/work/store.ts'
 
@@ -9,6 +10,32 @@ const work = new WorkStore(db)
 const archived = 2000
 const open = 40
 const rounds = 11
+const goalCount = 100
+
+// The timing baseline above and below uses the same file-free task set. Populate a second
+// scenario afterwards to exercise a worst-position name hit, a miss and the goal list.
+function seedDeliveries() {
+  db.exec('BEGIN')
+  const goal = db.prepare(`INSERT INTO goals(goal_id,title,status,revision,created_at,updated_at)
+    VALUES (?,?,'active',1,'2026-01-01','2026-01-01')`)
+  for (let i = 0; i < goalCount; i++) goal.run('goal-' + i, 'Café 试点 ' + i)
+  db.exec(`UPDATE tasks SET goal_id='goal-' || (CAST(substr(task_id,6) AS INTEGER) % ${goalCount});
+    INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at)
+      SELECT task_id,'复核_' || substr(task_id,6) || '%.md','imported','v2-' || task_id,created_at,updated_at
+      FROM tasks WHERE status='confirmed';
+    INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,created_at)
+      SELECT 'v1-' || file_id,file_id,1,'first',10,'text/markdown','synthetic',created_at FROM library_files
+      UNION ALL
+      SELECT current_version_id,file_id,2,'second',12,'text/markdown','synthetic',created_at FROM library_files;
+    INSERT INTO athena_artifacts(artifact_id,task_id,kind,file_id,current_version_id,description,created_at)
+      SELECT file_id,file_id,'deliverable',file_id,'v1-' || file_id,'report',created_at FROM library_files;
+    INSERT INTO athena_artifact_versions(artifact_id,version_id,task_id,execution_id,kind,description,created_at)
+      SELECT artifact_id,current_version_id,task_id,task_id,kind,description,created_at FROM athena_artifacts;
+    UPDATE executions SET result_ref_json=json_set(result_ref_json,'$.report.artifactVersions',
+      json_array(json_object('artifactId',task_id,'versionId','v1-' || task_id))) WHERE status='confirmed';
+    UPDATE executions SET report_json=json_extract(result_ref_json,'$.report') WHERE status='confirmed';
+    COMMIT`)
+}
 
 try {
   // Equal timestamps also exercise the deterministic task-id tie break.
@@ -60,7 +87,30 @@ try {
       return (work.listSummaries ? work.listSummaries(rows) : rows.map(row => work.summary(row))).length
     }, 30),
   ]
-  console.log(JSON.stringify({ node: process.version, archived, open, rounds, tests }, null, 2))
+  seedDeliveries()
+  const goals = new GoalStore(db, work, () => 'main')
+  const count = goals.list().reduce((n, item) => n + item.progress.linkedTaskCount, 0)
+  assert.equal(count, archived + open)
+  const deliveries = [measure('goals', () => goals.list().length, goalCount)]
+  if (work.listSummaries) {
+    function listed(filters) {
+      const { rows } = work.queryTasks('all', 30, undefined, undefined, undefined, filters)
+      const matches = work.listSummaries(rows)
+      for (const row of matches) {
+        assert.equal(row.deliveryFiles?.[0]?.versionId, 'v1-' + row.taskId)
+        assert.equal(row.deliveryFiles[0].versionNumber, 1)
+      }
+      return matches.length
+    }
+    deliveries.push(
+      measure('withFiles', () => listed({ hasFiles: true }), 30),
+      measure('lastFilename', () => listed({ search: '复核_00000%' }), 1),
+      measure('missingFilename', () => listed({ search: '未交付.md' }), 0),
+      measure('associatedGoal', () => listed({ history: true, search: 'CAFE\u0301 试点 98' }), archived / goalCount),
+    )
+  }
+  console.log(JSON.stringify({ node: process.version, archived, open, rounds, tests,
+    withDeliveries: { goals: goalCount, submittedFiles: archived, tests: deliveries } }, null, 2))
 } finally {
   db.close()
 }
