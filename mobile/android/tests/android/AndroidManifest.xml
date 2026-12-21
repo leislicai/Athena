@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Own process, UID and storage. No launcher, external access or user permissions. -->
+    <application android:label="Athena Workspace Checks" android:allowBackup="false"
+        android:theme="@style/AppTheme" android:enableOnBackInvokedCallback="true">
+        <activity android:name="cn.athena.mobile.MainActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+    </application>
+    <instrumentation android:name="cn.athena.mobile.JourneyChecks" android:targetPackage="cn.athena.mobile.checks"/>
+    <instrumentation android:name="cn.athena.mobile.WorkspaceChecks" android:targetPackage="cn.athena.mobile.checks"/>
+</manifest>

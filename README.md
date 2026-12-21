@@ -6,6 +6,8 @@
 
 > 个人版开发预览处于 S05。最新进展见[语音输入验收报告](docs/reviews/2026-12-21-voice-input.md)和[工作检索、目标与交付版本复验报告](docs/reviews/2026-12-21-work-discovery.md)。S06 暂缓，真实对话模型和 Mac 独立应用包尚待验收。团队协作尚未开放。
 
+**Android 预览**　[原生工程、构建与试用](mobile/android/README.md) · [首轮工程验收](docs/reviews/2026-12-22-android-preview.md)。手机可在本机整理清单、跟进工作、核对交付和设置提醒。电脑端联调只操作隔离的合成任务。个人账号、在线模型和正式同步尚未接通。
+
 ## 核心能力
 
 [主动澄清与智能写作的设计、试验和边界](docs/reviews/2026-12-20-active-clarification.md) · [研发记录](docs/reviews/2026-12-20-work-log.md)
@@ -73,6 +75,7 @@ Athena 通过 Cordis 接入 DeepSeek Harness（DSH）。客户端负责交互，
 | 目录 | 主要职责 |
 | --- | --- |
 | [client](client/) | React 页面、组件、主题、文案和视图状态 |
+| [mobile/android](mobile/android/) | Android 原生应用、离线工作库、隔离联调与设备测试 |
 | [service](service/) | 目标、工作、执行上下文、成果和资料管理 |
 | [contracts](contracts/) | 请求、响应和事件类型 |
 | [adapters/dsh](adapters/dsh/) | Cordis 注册、Remote、宿主接线、版本清单与补丁 |
