@@ -14,14 +14,22 @@ import java.util.function.Supplier;
 final class Workspace extends SQLiteOpenHelper {
     private static Workspace instance;
     static synchronized Workspace open(Context context) {
-        if (instance == null) instance = new Workspace(context.getApplicationContext());
+        if (instance == null) {
+            Workspace fresh=new Workspace(context.getApplicationContext());
+            new Personal(fresh).recover();
+            instance=fresh;
+        }
         return instance;
     }
 
     Workspace(Context context) { this(context,"athena-local.db"); }
-    Workspace(Context context,String name) { super(context,name,null,2); }
+    Workspace(Context context,String name) { super(context,name,null,3); }
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
     @Override public void onCreate(SQLiteDatabase db) {
+        createBase(db);
+        Personal.migrate(db);
+    }
+    static void createBase(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE threads(id INTEGER PRIMARY KEY, title TEXT NOT NULL, draft TEXT NOT NULL DEFAULT '', " +
                 "draft_doc INTEGER, updated INTEGER NOT NULL)");
         db.execSQL("INSERT INTO threads(id,title,updated) VALUES(1,'主聊',0)");
@@ -47,12 +55,13 @@ final class Workspace extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX document_task ON documents(task_id,version)");
         db.execSQL("CREATE INDEX task_order ON tasks(updated DESC,id DESC)");
     }
-    private void createDraftStorage(SQLiteDatabase db){
+    private static void createDraftStorage(SQLiteDatabase db){
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS single_alarm ON reminders(task_id) WHERE state<>'closed'");
         db.execSQL("CREATE TABLE IF NOT EXISTS editor_drafts(owner TEXT PRIMARY KEY, heading TEXT NOT NULL, body TEXT)");
     }
     @Override public void onUpgrade(SQLiteDatabase db, int old, int next) {
-        if(old==1&&next==2){createDraftStorage(db);return;}
+        if(old==1){createDraftStorage(db);old=2;}
+        if(old==2&&next==3){Personal.migrate(db);return;}
         throw new IllegalStateException("需要迁移本机工作库，请保留原始数据");
     }
 
@@ -80,7 +89,9 @@ final class Workspace extends SQLiteOpenHelper {
     }
 
     static final class Task {
-        final long id, thread, rev, delivery, accepted, updated, sourceDoc;
+        final long id, thread, rev, delivery, accepted, updated, sourceDoc, goal;
+        final boolean pinned;
+        final String plan, extra, goalName, operation, change;
         final String title, source, status, due, fileKey;
         final boolean example, fresh;
         final int version;
@@ -90,6 +101,8 @@ final class Workspace extends SQLiteOpenHelper {
             accepted=c.getLong(8); example=c.getInt(9)==1; updated=c.getLong(10); fileKey=c.getString(11);
             sourceDoc=c.getLong(12); version=c.getInt(13);
             fresh=Rules.REVIEW.equals(status) && version>0 && c.getInt(14)==0;
+            goal=c.getLong(15);goalName=c.getString(16);pinned=c.getInt(17)==1;
+            plan=c.getString(18);extra=c.getString(19);operation=c.getString(20);change=c.getString(21);
         }
         String label() { return Rules.label(status) + (version>0 ? " · v"+version : ""); }
     }
@@ -97,12 +110,15 @@ final class Workspace extends SQLiteOpenHelper {
     static final class Doc {
         final long id, task, created;
         final int version;
-        final String fileKey, name, body, kind, note;
+        final String fileKey, name, body, kind, note, format, path;
+        final boolean pinned,hidden;
+        final long opened;
         final boolean seen;
         Doc(Cursor c) {
             id=c.getLong(0); fileKey=c.getString(1); version=c.getInt(2); task=c.getLong(3);
             name=c.getString(4); body=c.getString(5); kind=c.getString(6); seen=c.getInt(7)==1;
             note=c.getString(8); created=c.getLong(9);
+            pinned=c.getInt(10)!=0;hidden=c.getInt(11)!=0;opened=c.getLong(12);format=c.getString(13);path=c.getString(14);
         }
         String label() { return name+" · v"+version; }
     }
@@ -110,15 +126,17 @@ final class Workspace extends SQLiteOpenHelper {
     static final class Chat {
         final long id, ref;
         final String name, draft, last;
+        final boolean pinned;
         Chat(Cursor c) {
-            id=c.getLong(0); name=c.getString(1); draft=c.getString(2); ref=c.getLong(3); last=c.getString(4);
+            id=c.getLong(0); name=c.getString(1); draft=c.getString(2); ref=c.getLong(3); last=c.getString(4);pinned=c.getInt(5)!=0;
         }
     }
 
     static final class Line {
         final long id, task, doc;
-        final String role, text;
-        Line(Cursor c) { id=c.getLong(0); role=c.getString(1); text=c.getString(2); task=c.getLong(3); doc=c.getLong(4); }
+        final String role, text, model, analysis;
+        final long elapsed,tokens;
+        Line(Cursor c) { id=c.getLong(0); role=c.getString(1); text=c.getString(2); task=c.getLong(3); doc=c.getLong(4); model=c.getString(5);elapsed=c.getLong(6);tokens=c.getLong(7);analysis=c.getString(8); }
     }
 
     static final class Bell {
@@ -130,21 +148,22 @@ final class Workspace extends SQLiteOpenHelper {
         }
     }
 
-    private static final String TASKS = "SELECT t.id,t.thread_id,t.title,t.source,t.status,t.due,t.revision,t.delivery,t.accepted," +
-            "t.example,t.updated,t.file_key,t.source_doc,d.version,d.seen FROM tasks t LEFT JOIN documents d ON t.delivery=d.id ";
+    static final String TASKS = "SELECT t.id,t.thread_id,t.title,t.source,coalesce(t.phase,t.status),t.due,t.revision,t.delivery,t.accepted," +
+            "t.example,t.updated,t.file_key,t.source_doc,d.version,d.seen,t.goal_id,coalesce(g.title,''),t.pinned,t.plan,t.extra,t.operation,t.change_note " +
+            "FROM tasks t LEFT JOIN documents d ON t.delivery=d.id LEFT JOIN goals g ON g.id=t.goal_id ";
     private static final String CHATS = "SELECT t.id,t.title,t.draft,t.draft_doc,coalesce((SELECT substr(text,1,90) FROM messages " +
-            "WHERE thread_id=t.id ORDER BY id DESC LIMIT 1),'') FROM threads t ";
+            "WHERE thread_id=t.id ORDER BY id DESC LIMIT 1),''),t.pinned FROM threads t ";
     private static final String BELLS = "SELECT r.id,r.task_id,r.delivery,r.at,r.state,t.title FROM reminders r JOIN tasks t ON t.id=r.task_id ";
-    private SQLiteDatabase db() { return getWritableDatabase(); }
-    private Cursor rows(String sql, Object... args) {
+    SQLiteDatabase db() { return getWritableDatabase(); }
+    Cursor rows(String sql, Object... args) {
         String[] params=new String[args.length];
         for(int i=0;i<args.length;i++) params[i]=String.valueOf(args[i]);
         return db().rawQuery(sql,params);
     }
-    private long scalar(String sql, Object... args) {
+    long scalar(String sql, Object... args) {
         try(Cursor c=rows(sql,args)){return c.moveToFirst()?c.getLong(0):0;}
     }
-    private long insert(String table, Object... fields) {
+    long insert(String table, Object... fields) {
         ContentValues v=new ContentValues();
         for(int i=0;i<fields.length;i+=2){
             String k=(String)fields[i];Object value=fields[i+1];
@@ -154,15 +173,15 @@ final class Workspace extends SQLiteOpenHelper {
         }
         return db().insertOrThrow(table,null,v);
     }
-    private <T> T write(Supplier<T> operation) {
+    <T> T write(Supplier<T> operation) {
         SQLiteDatabase db=db();
         db.beginTransaction();
         try{ T result=operation.get();db.setTransactionSuccessful();return result; }
         finally{db.endTransaction();}
     }
-    private static Long optional(long id){return id==0?null:id;}
+    static Long optional(long id){return id==0?null:id;}
     private static long now(){return System.currentTimeMillis();}
-    private static void check(boolean ok){if(!ok)throw new IllegalArgumentException("内容已变化，请重新打开核对");}
+    static void check(boolean ok){if(!ok)throw new IllegalArgumentException("内容已变化，请重新打开核对");}
 
     Task task(long id) {
         try(Cursor c=rows(TASKS+"WHERE t.id=?",id)){
@@ -171,11 +190,11 @@ final class Workspace extends SQLiteOpenHelper {
     }
     List<Task> tasks() {
         List<Task> result=new ArrayList<>();
-        try(Cursor c=rows(TASKS+"ORDER BY t.updated DESC,t.id DESC")){while(c.moveToNext())result.add(new Task(c));}
+        try(Cursor c=rows(TASKS+"ORDER BY t.pinned DESC,t.updated DESC,t.id DESC")){while(c.moveToNext())result.add(new Task(c));}
         return result;
     }
-    int pending(){return (int)scalar("SELECT count(*) FROM tasks WHERE status IN ('blocked','awaiting_start','awaiting_confirm')");}
-    boolean unread(){return scalar("SELECT 1 FROM tasks t JOIN documents d ON d.id=t.delivery WHERE t.status='awaiting_confirm' AND d.seen=0 LIMIT 1")==1;}
+    int pending(){return (int)scalar("SELECT count(*) FROM tasks WHERE coalesce(phase,status) IN ('blocked','awaiting_start','awaiting_confirm','paused','plan_pending','interrupted')");}
+    boolean unread(){return scalar("SELECT 1 FROM tasks t JOIN documents d ON d.id=t.delivery WHERE t.status='awaiting_confirm' AND t.phase IS NULL AND d.seen=0 LIMIT 1")==1;}
     long example(){return scalar("SELECT id FROM tasks WHERE example=1 ORDER BY id DESC LIMIT 1");}
 
     Doc doc(long id) {
@@ -183,12 +202,12 @@ final class Workspace extends SQLiteOpenHelper {
     }
     List<Doc> documents(long task) {
         List<Doc> out=new ArrayList<>();
-        String sql="SELECT id,file_key,version,task_id,name,substr(body,1,140),kind,seen,note,created FROM documents ";
+        String sql="SELECT id,file_key,version,task_id,name,substr(body,1,140),kind,seen,note,created,pinned,hidden,opened,format,path FROM documents ";
         try(Cursor c=task>0?rows(sql+"WHERE task_id=? ORDER BY version DESC",task):
-                rows(sql+"ORDER BY id DESC")){while(c.moveToNext())out.add(new Doc(c));}
+                rows(sql+"WHERE hidden=0 ORDER BY pinned DESC,id DESC")){while(c.moveToNext())out.add(new Doc(c));}
         return out;
     }
-    void read(long doc) {db().execSQL("UPDATE documents SET seen=1 WHERE id=? AND seen=0",new Object[]{doc});}
+    void read(long doc) {db().execSQL("UPDATE documents SET seen=1,opened=? WHERE id=?",new Object[]{now(),doc});}
     long importText(String name,String text) {
         return insert("documents","file_key",UUID.randomUUID(),"version",1,"name",Rules.required(name,180),
                 "body",Rules.document(text),"kind","import","seen",1,"note","","created",now());
@@ -210,19 +229,28 @@ final class Workspace extends SQLiteOpenHelper {
     }
     List<Chat> chats(){
         List<Chat> out=new ArrayList<>();
-        try(Cursor c=rows(CHATS+"ORDER BY (t.id=1) DESC,t.updated DESC,t.id DESC")){while(c.moveToNext())out.add(new Chat(c));}
+        try(Cursor c=rows(CHATS+"ORDER BY (t.id=1) DESC,t.pinned DESC,t.updated DESC,t.id DESC")){while(c.moveToNext())out.add(new Chat(c));}
         return out;
     }
     List<Line> messages(long chat,int limit){
         List<Line> out=new ArrayList<>();
-        try(Cursor c=rows("SELECT id,role,text,task_id,doc_id FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT ?",chat,limit)){
+        try(Cursor c=rows("SELECT id,role,text,task_id,doc_id,model,elapsed,tokens,analysis FROM messages WHERE thread_id=? ORDER BY id DESC LIMIT ?",chat,limit)){
             while(c.moveToNext())out.add(new Line(c));}
         java.util.Collections.reverse(out);
         return out;
     }
+    List<Line> questions(long thread,long doc){
+        List<Line> result=new ArrayList<>();
+        try(Cursor c=rows(Personal.LINES+"WHERE thread_id=? AND task_id IS NULL AND ((doc_id=? AND role='user') OR " +
+                "(role IN ('assistant','interrupted','stopped','stream') AND origin IN (SELECT id FROM messages WHERE thread_id=? AND doc_id=? AND role='user' AND task_id IS NULL))) "+
+                "ORDER BY id DESC LIMIT 12",thread,doc,thread,doc)){
+            while(c.moveToNext())result.add(new Line(c));
+        }
+        java.util.Collections.reverse(result);return result;
+    }
     List<Line> events(int limit){
         List<Line> out=new ArrayList<>();
-        try(Cursor c=rows("SELECT id,role,text,task_id,doc_id FROM messages WHERE role='local' AND task_id IS NOT NULL ORDER BY id DESC LIMIT ?",limit)){
+        try(Cursor c=rows("SELECT id,role,text,task_id,doc_id,model,elapsed,tokens,analysis FROM messages WHERE role='local' AND task_id IS NOT NULL ORDER BY id DESC LIMIT ?",limit)){
             while(c.moveToNext())out.add(new Line(c));
         }
         return out;
@@ -233,9 +261,10 @@ final class Workspace extends SQLiteOpenHelper {
         if(doc!=0)check(scalar("SELECT 1 FROM documents WHERE id=?",doc)==1);
         db().execSQL("UPDATE threads SET draft=?,draft_doc=? WHERE id=?",new Object[]{text,optional(doc),chat});
     }
-    private void message(long chat,String role,String text,long task,long doc) {
-        insert("messages","thread_id",chat,"role",role,"text",text,"task_id",optional(task),"doc_id",optional(doc),"created",now());
+    long message(long chat,String role,String text,long task,long doc) {
+        long mid=insert("messages","thread_id",chat,"role",role,"text",text,"task_id",optional(task),"doc_id",optional(doc),"created",now());
         db().execSQL("UPDATE threads SET updated=? WHERE id=?",new Object[]{now(),chat});
+        return mid;
     }
     void send(long chat,String raw,long doc) {
         String text=Rules.required(raw,8000);
@@ -260,7 +289,7 @@ final class Workspace extends SQLiteOpenHelper {
                     "status",sample?Rules.BLOCKED:Rules.START,"example",sample?1:0,"updated",now(),
                     "file_key",UUID.randomUUID(),"source_doc",optional(reference));
             message(thread,"user",input,id,reference);
-            message(thread,"local",sample?"这份示例清单需要补充交付日期。":"已加入待我处理，打开工作可生成本机清单。",id,0);
+            message(thread,"local",sample?"这份示例清单需要补充交付日期。":"已加入待我处理。打开工作后，可以先制订计划，也可以直接执行。",id,0);
             if(clearDraft)draft(thread,"",0);
             return id;
         });
@@ -274,6 +303,7 @@ final class Workspace extends SQLiteOpenHelper {
                 catch(java.time.format.DateTimeParseException error){throw new IllegalArgumentException("请选择有效的日期");}
             }
             String body=Rules.compose(t.source,due,t.example,false);
+            if(!t.extra.isEmpty())body+="\n\n补充要求\n"+t.extra;
             return deliver(t,body,due,"");
         });
     }
@@ -292,15 +322,15 @@ final class Workspace extends SQLiteOpenHelper {
             return deliver(t,clean,t.due,reason);
         });
     }
-    private long deliver(Task t,String body,String due,String note) {
+    long deliver(Task t,String body,String due,String note) {
         if(t.delivery>0)dropEditor(Editor.revision(t.delivery));
         int version=t.version+1;
         long id=insert("documents","file_key",t.fileKey,"task_id",t.id,"version",version,"name",t.title,
                 "body",body,"kind","delivery","seen",0,"note",note,"created",now());
-        db().execSQL("UPDATE tasks SET delivery=?,status='awaiting_confirm',due=?,revision=revision+1,updated=? WHERE id=?",
+        db().execSQL("UPDATE tasks SET delivery=?,status='awaiting_confirm',phase=NULL,operation='',change_note='',due=?,revision=revision+1,updated=? WHERE id=?",
                 new Object[]{id,due,now(),t.id});
         db().execSQL("UPDATE reminders SET state='closed' WHERE task_id=? AND delivery IS NOT NULL",new Object[]{t.id});
-        message(t.thread,"local","已按本机规则整理 v"+version+"，请核对这次交付。",t.id,id);
+        message(t.thread,"local","已提交 v"+version+"，请核对这次交付。",t.id,id);
         return id;
     }
     void decide(long id,long revision,long delivery){
@@ -317,7 +347,7 @@ final class Workspace extends SQLiteOpenHelper {
         write(()->{
             Task t=task(id);check(t.rev==revision && Rules.undecided(t.status));
             if(t.delivery>0)dropEditor(Editor.revision(t.delivery));
-            db().execSQL("UPDATE tasks SET status='cancelled',revision=revision+1,updated=? WHERE id=?",new Object[]{now(),id});
+            db().execSQL("UPDATE tasks SET status='cancelled',phase=NULL,operation='',change_note='',revision=revision+1,updated=? WHERE id=?",new Object[]{now(),id});
             message(t.thread,"local","工作已取消，历史资料保留。",id,0);
             closeTaskBells(id);
             return null;

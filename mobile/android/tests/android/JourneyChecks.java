@@ -21,9 +21,9 @@ import java.util.concurrent.FutureTask;
  * Repeatable native view test, compiled into cn.athena.mobile.checks only. No system UI
  * dispatcher, network access, other apps, user storage, external intents or permission grants.
  */
-public final class JourneyChecks extends Instrumentation {
-    private final StringBuilder results=new StringBuilder();
-    private MainActivity app;
+public class JourneyChecks extends Instrumentation {
+    final StringBuilder results=new StringBuilder();
+    MainActivity app;
     private int count;
 
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
@@ -32,28 +32,32 @@ public final class JourneyChecks extends Instrumentation {
         Context ctx=getTargetContext();
         try {
             if(!"cn.athena.mobile.checks".equals(ctx.getPackageName()))throw new AssertionError("Requires the self-contained test APK");
-            // Only this test runner has an entry point in the checks package.
+            // Each runner is isolated from the installed personal application.
             ctx.deleteDatabase("athena-local.db");
             ctx.getSharedPreferences("local-settings",0).edit().clear().commit();
+            ctx.getSharedPreferences("models",0).edit().clear().commit();
             app=(MainActivity)startActivitySync(new Intent(ctx,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitForIdleSync();
-            versions();
-            drafts();
-            reminderLinks();
-            belowFold();
+            expect("个人版首次启动直达主聊，默认离线模型并提供语音",()->app.route().page.equals("chat")&&app.route().id==1&&has("语音输入")&&has("本机 Qwen3*"));
+            exercise();
             result=Activity.RESULT_OK;
-            results.append("\nJOURNEY_OK ").append(count).append('\n');
-        }catch(Throwable t){results.append("\nJOURNEY_FAILED ").append(Log.getStackTraceString(t));}
+            results.append("\n"+suite()+"_OK ").append(count).append('\n');
+        }catch(Throwable t){results.append("\n"+suite()+"_FAILED ").append(Log.getStackTraceString(t));}
         finally{
             if(app!=null)runOnMainSync(()->app.finish());
             Bundle out=new Bundle();out.putString("stream",results.toString());finish(result,out);
         }
     }
-    private <T>T ui(Callable<T> action)throws Exception{
+    void exercise()throws Exception{
+        tap("工作");versions();drafts();reminderLinks();belowFold();resultVersions();pdfRecovery();
+    }
+    String suite(){return "JOURNEY";}
+    <T>T ui(Callable<T> action)throws Exception{
         FutureTask<T> f=new FutureTask<>(action);runOnMainSync(f);return f.get();
     }
-    private void expect(String label,Callable<Boolean> check)throws Exception{
-        long end=SystemClock.uptimeMillis()+2500;
+    void expect(String label,Callable<Boolean> check)throws Exception{await(label,2500,check);}
+    void await(String label,long millis,Callable<Boolean> check)throws Exception{
+        long end=SystemClock.uptimeMillis()+millis;
         while(!ui(check)){
             if(SystemClock.uptimeMillis()>=end)throw new AssertionError(label);
             waitForIdleSync();SystemClock.sleep(32);
@@ -81,13 +85,13 @@ public final class JourneyChecks extends Instrumentation {
         }
         return null;
     }
-    private boolean has(String label){return find(surface(),label)!=null;}
-    private View require(String label){
+    boolean has(String label){return find(surface(),label)!=null;}
+    View require(String label){
         View v=find(surface(),label);
         if(v==null)throw new AssertionError("Not found on "+app.route().page+" – "+label);
         return v;
     }
-    private void tap(String label)throws Exception{
+    void tap(String label)throws Exception{
         waitForIdleSync();
         ui(()->{
             View v=require(label);
@@ -99,11 +103,11 @@ public final class JourneyChecks extends Instrumentation {
         });
         waitForIdleSync();
     }
-    private void enter(String label,String text)throws Exception{
+    void enter(String label,String text)throws Exception{
         ui(()->{((EditText)require(label)).setText(text);return null;});
         waitForIdleSync();
     }
-    private void back()throws Exception{
+    void back()throws Exception{
         ui(()->{app.back();return null;});waitForIdleSync();
     }
     private void versions()throws Exception{
@@ -199,6 +203,48 @@ public final class JourneyChecks extends Instrumentation {
         expect("跳转后原对话草稿仍可编辑",()->has(draft)&&app.db.chat(1).draft.equals(draft));
         ui(()->{app.db.cancel(due.task,app.db.task(due.task).rev);return null;});
         tap("工作");
+    }
+    private void resultVersions()throws Exception{
+        Workspace.Task review=ui(()->{
+            long id=app.db.create("不得显示在通知的标题","仅供测试",1,0,false,false);
+            app.personal.savePlan(app.db.task(id),"核对资料");
+            return app.db.task(id);
+        });
+        android.app.Notification plan=ui(()->WorkNotices.build(app,review,app.db.pending()));
+        expect("计划通知不含工作名或内容",()->!plan.extras.toString().contains(review.title)&&plan.actions==null
+                &&plan.visibility==android.app.Notification.VISIBILITY_PRIVATE);
+        plan.contentIntent.send();
+        expect("通知只到待核对计划，没有自动执行",()->app.route().page.equals("task")&&app.route().id==review.id&&has("确认计划并执行"));
+        long doc=ui(()->app.personal.complete(app.personal.start(review,"execute",""),"草拟的正文内容"));
+        android.app.Notification result=ui(()->WorkNotices.build(app,app.db.task(review.id),app.db.pending()));
+        plan.contentIntent.send();
+        expect("过期计划通知不能直接打开新交付",()->app.route().page.equals("work")&&!app.db.doc(doc).seen);
+        result.contentIntent.send();
+        expect("成果通知准确定位已提交的版本",()->app.route().page.equals("read")&&app.route().id==doc&&app.db.doc(doc).seen);
+        ui(()->{app.db.decide(review.id,app.db.task(review.id).rev,doc);return null;});
+        result.contentIntent.send();
+        expect("重复打开旧通知不会重复验收",()->app.route().page.equals("work")&&app.db.task(review.id).accepted==doc);
+        plan.contentIntent.cancel();result.contentIntent.cancel();
+    }
+    private void pdfRecovery()throws Exception{
+        long source=ui(()->app.db.importText("阅读测试.md","这一页必须保留"));
+        java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+        PortableFiles.export(app,app.db.doc(source),"pdf",data);
+        long id=PortableFiles.store(app,app.db,"单页.pdf","application/pdf",new java.io.ByteArrayInputStream(data.toByteArray()));
+        Workspace.Doc doc=app.db.doc(id);
+        ui(()->{app.read(id);return null;});
+        String label=doc.label()+" 第 1 页";
+        await("PDF 首页加载",8000,()->has(label)&&has("放大"));
+        // Request a missing page to force the same loader and retry path as a broken PDF page.
+        ui(()->{
+            android.widget.LinearLayout pages=(android.widget.LinearLayout)require(label).getParent().getParent();
+            app.files.page(pages,doc,1,1f);return null;
+        });
+        await("下一页失败仍可看上一页",8000,()->has("重试本页")&&has(label)&&has("放大"));
+        tap("重试本页");
+        await("原位重试不移除已读内容",8000,()->has("重试本页")&&has(label));
+        tap("放大");
+        await("操作原页恢复阅读",8000,()->!has("重试本页")&&has(label)&&has("150%"));
     }
     private void belowFold()throws Exception{
         long doc=ui(()->{

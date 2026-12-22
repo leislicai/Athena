@@ -1,0 +1,79 @@
+// Keep multi-hundred MB runtime files outside Git. prepare.py verifies the full set.
+def dataRoot = rootProject.file("../../.tooling/personal")
+def checks = project.name == "checks"
+def weight = providers.gradleProperty("athenaModel").getOrElse("balanced")
+if (!(weight in ["lite", "balanced"])) throw new GradleException("Unknown athenaModel: " + weight)
+def balanced = weight == "balanced"
+def assetsRoot = new File(dataRoot, balanced ? "assets-balanced" : "assets")
+
+android {
+    namespace = "cn.athena.mobile"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = checks ? "cn.athena.mobile.checks" : "cn.athena.mobile.preview"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 2
+        versionName = "0.2.0"
+        buildConfigField("boolean", "BALANCED", balanced.toString())
+        ndk { abiFilters "arm64-v8a" }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    buildFeatures { buildConfig = true }
+    androidResources { noCompress += ["onnx", "gguf"] }
+    sourceSets.main {
+        if (checks) {
+            manifest.srcFile rootProject.file("tests/android/AndroidManifest.xml")
+            java.srcDirs = [rootProject.file("tests/android"), rootProject.file("app/src/main/java")]
+            res.srcDirs = [rootProject.file("app/src/main/res")]
+            assets.srcDir new File(dataRoot,"samples")
+            assets.srcDir rootProject.file("app/src/main/assets")
+        }
+        assets.srcDir assetsRoot
+        jniLibs.srcDir new File(dataRoot,"jni")
+    }
+    def previewKey = rootProject.file(".debug/debug.keystore")
+    if (previewKey.isFile()) {
+        signingConfigs {
+            debug {
+                storeFile = previewKey
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+    if (!checks) {
+        buildTypes {
+            personal {
+                initWith release
+                debuggable = false
+                minifyEnabled = false
+                // Internal upgrade build only. Keep the installed preview's identity.
+                signingConfig = signingConfigs.debug
+                matchingFallbacks = ["release"]
+            }
+        }
+    }
+}
+dependencies {
+    implementation files(new File(dataRoot, "sherpa.aar"),new File(dataRoot, "kotlin.jar"))
+}
+tasks.register("verifyPersonalFiles") {
+    doLast {
+        execVerifyInputs(dataRoot, assetsRoot)
+    }
+}
+def execVerifyInputs(File dir, File assets) {
+    for (name in ["voice/model.int8.onnx","voice/tokens.txt","voice/silero_vad.onnx","llm/qwen.gguf"]) {
+        if (!new File(assets,name).isFile()) throw new GradleException("Missing " + name + ". Run prepare.py for this model")
+    }
+    for (name in ["sherpa.aar","kotlin.jar",
+            "jni/arm64-v8a/libathena_llm.so"]) {
+        if (!new File(dir, name).isFile()) throw new GradleException("Missing " + name + ". Run python3 prepare.py --download")
+    }
+}
+tasks.named("preBuild").configure { dependsOn("verifyPersonalFiles") }

@@ -1,28 +1,18 @@
 package cn.athena.mobile;
 
-import android.content.Intent;
-import android.database.Cursor;
-import android.net.Uri;
-import android.provider.OpenableColumns;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 final class LibraryPages extends Ui {
-    private static final ExecutorService IO=Executors.newSingleThreadExecutor();
     LibraryPages(MainActivity a){super(a);}
 
     void list(){
-        top("资料","本机资料库");topIcon(R.drawable.ic_upload,"导入文本",this::chooseFile);profile();
+        top("资料","本机资料库");topIcon(R.drawable.ic_library,"文件夹",()->a.push("folders",0));topIcon(R.drawable.ic_upload,"导入文件",a.files::choose);profile();
         MainActivity.Route route=a.route();
         LinearLayout p=a.body;
         EditText query=add(p,field("搜索名称、版本或修改说明",route.query,100,1));gap(p,10);
@@ -32,23 +22,44 @@ final class LibraryPages extends Ui {
             TextView tab=grow(tabs,link(labels[i],()->{route.filter=pos;route.scroll=0;a.render();}));
             if(route.filter==i){tab.setBackground(round(accent,12,0));tab.setSelected(true);}else tab.setTextColor(muted);
         }
+        LinearLayout other=add(p,row());
+        for(int index=3;index<=5;index++){
+            final int target=index;String label=index==3?"最近使用":index==4?"已置顶":"已移出";
+            TextView tab=grow(other,link(label,()->{route.filter=target;route.scroll=0;a.render();}));
+            if(route.filter==index){tab.setBackground(round(accent,12,0));tab.setSelected(true);}else tab.setTextColor(muted);
+        }
         LinearLayout result=add(p,col());List<Workspace.Doc> docs=db.documents(0);
+        if(route.filter==5){
+            docs.clear();
+            try(android.database.Cursor c=db.rows("SELECT id,file_key,version,task_id,name,substr(body,1,140),kind,seen,note,created,pinned,hidden,opened,format,path FROM documents WHERE hidden=1 ORDER BY id DESC")){
+                while(c.moveToNext())docs.add(new Workspace.Doc(c));
+            }
+        }
+        if(route.filter==3)docs.sort((x,y)->Long.compare(y.opened,x.opened));
+        java.util.HashMap<Long,String> goals=new java.util.HashMap<>();
+        for(Workspace.Task t:db.tasks())goals.put(t.id,t.goalName+" "+t.title);
         Runnable redraw=()->{
             result.removeAllViews();
             List<Workspace.Doc> pinned=new ArrayList<>(),others=new ArrayList<>();
             for(Workspace.Doc d:docs){
-                if(!matches(d.label()+" "+d.note,route.query))continue;
+                if(route.filter==3&&d.opened==0||route.filter==4&&!d.pinned)continue;
+                if(!matches(d.label()+" "+d.note+" "+goals.getOrDefault(d.task,""),route.query))continue;
                 if(d.kind.equals("delivery")){if(route.filter!=2)pinned.add(d);}
                 else if(route.filter!=1)others.add(d);
             }
-            display(result,pinned,"交付记录");
-            display(result,others,"个人资料");
+            if(route.filter==3){
+                pinned.addAll(others);pinned.sort((x,y)->Long.compare(y.opened,x.opened));
+                display(result,pinned,"最近使用");others.clear();
+            }else{
+                display(result,pinned,"交付记录");
+                display(result,others,route.filter==5?"已移出":"个人资料");
+            }
             if(pinned.isEmpty()&&others.isEmpty()){
                 empty(result,R.drawable.ic_library,docs.isEmpty()?"把资料带进工作":"没有匹配的资料",
-                        docs.isEmpty()?"导入一份文本，或先从工作页生成清单。每个版本都能单独打开。":"试试其他关键词或筛选。");
+                        docs.isEmpty()?"选择文件导入，或把助手回复保存为资料。每个版本都能单独打开。":"试试其他关键词或筛选。");
             }
-            gap(result,18);add(result,soft("导入文本文件",this::chooseFile));
-            gap(result,8);add(result,small("支持 UTF-8 文本、Markdown 与 CSV，单个文件不超过 256 KB。只保存你选择的文件副本。"));
+            gap(result,18);add(result,pair(soft("文件夹",()->a.push("folders",0)),action("导入文件",a.files::choose)));
+            gap(result,8);add(result,small("文本、Markdown、CSV 和 TSV 最多 256 KiB。图片、PDF 和 Office 原件最多 50 MiB，XLSX 预览上限为 16 MiB。"));
         };
         watch(query,s->{route.query=s;redraw.run();});redraw.run();
     }
@@ -59,11 +70,11 @@ final class LibraryPages extends Ui {
             String state=state(d);
             if(state.equals("待确认")&&!d.seen)state+=" · 未读";
             option(panel,d.kind.equals("delivery")?R.drawable.ic_checkfile:R.drawable.ic_doc,
-                    d.label(),state+" · "+timestamp(d.created),()->a.read(d.id));
+                    d.label(),(d.pinned?"已置顶 · ":"")+state+" · "+timestamp(d.opened!=0?d.opened:d.created),()->a.read(d.id));
         }
     }
     private String state(Workspace.Doc d) {
-        if(d.kind.equals("import"))return "本机导入";
+        if(d.kind.equals("import"))return "个人资料";
         if(d.kind.equals("copy"))return "资料副本";
         Workspace.Task t=db.task(d.task);
         if(t.accepted==d.id)return "已确认版";
@@ -73,6 +84,7 @@ final class LibraryPages extends Ui {
     void read(long id){
         Workspace.Doc d=db.doc(id);String state=state(d);
         Workspace.Task t=d.task>0?db.task(d.task):null;
+        if(t!=null&&t.delivery==id)WorkNotices.dismiss(a,t.id);
         top("版本阅读",null);topIcon(R.drawable.ic_more,"文件操作",()->fileOptions(d));
         LinearLayout p=a.body;
         LinearLayout meta=add(p,row());fit(meta,tag(state+" · v"+d.version,
@@ -91,22 +103,61 @@ final class LibraryPages extends Ui {
         LinearLayout paper=add(p,panel());add(paper,small(timestamp(d.created)+" · 仅此设备"));
         gap(paper,13);add(paper,text(d.name,23,ink,true));
         gap(paper,13);divider(paper);gap(paper,17);
-        TextView body=add(paper,text(d.body,16,ink,false));body.setLineSpacing(dp(4),1.27f);body.setTextIsSelectable(true);
+        boolean source=a.route().filter==1;
+        String ext=OfficeFiles.extension(d.name);
+        boolean table=ext.equals("csv")||ext.equals("tsv")||d.format.equals("xlsx");
+        boolean image=d.format.equals("image")||d.format.startsWith("pdf");
+        if(Assistant.canRead(d)){
+            String hint=source?"切换到阅读视图":image?"查看提取文字":"查看原文";
+            add(paper,link(hint,()->{a.route().filter=source?0:1;a.refresh();}));
+        }
+        if(!source&&table){
+            LinearLayout grid=add(paper,col());
+            a.files.table(grid,d,0,0);
+            if(!d.seen)markWhenVisible(grid,id);
+        }else if(!source&&image){
+            a.files.page(add(paper,col()),d,0,1f);
+        }else{
+            if(d.format.equals("docx")||d.format.equals("pptx"))add(paper,hint("当前为文字预览。完整排版可导出原始文件查看。"));
+            boolean markdown=!source&&(ext.equals("md")||d.task>0||d.format.equals("pptx"));
+            String content=d.body;
+            int items=markdown&&d.kind.equals("delivery")?WritingReview.checklistStart(content):-1;
+            boolean checklist=items>=0;
+            CharSequence plain=markdown?RichText.render(checklist?content.substring(0,items):content,this):content;
+            TextView body=add(paper,text(plain,16,ink,false));body.setLineSpacing(dp(4),1.27f);body.setTextIsSelectable(true);
+            if(!d.seen)markWhenVisible(body,id);
+            if(checklist)steps(paper,id,content.substring(items+1).split("\\n"));
+        }
+        if(d.seen)db.read(d.id);
         if(t!=null){gap(p,10);add(p,link("查看关联工作",()->a.task(t.id)));}
         if(t!=null&&t.delivery==id&&t.status.equals(Rules.REVIEW)){
             footer(pair(soft("要求修改",()->revision(d,t)),action("确认此版本",()->confirm(d,t))));
-        }else footer(soft("带入对话",()->reference(d)));
-        // A laid-out body may still be below the fold (large fonts, a long revision note).
-        // Keep the dot until the first visible line of this exact version is ready for drawing.
-        if(!d.seen)markWhenVisible(body,id);
+        }else if(Assistant.canRead(d))footer(pair(soft("带入对话",()->reference(d)),action("边读边问",()->a.push("study",d.id))));
+        else footer(soft("导出原件",()->a.files.save(d,"original")));
+
     }
-    private void markWhenVisible(TextView body,long id){
+    private void steps(LinearLayout parent,long version,String[] items){
+        gap(parent,6);add(parent,small("勾选状态只记在本机，不改变成果正文或验收结果。"));
+        for(int i=0;i<items.length;i++){
+            String key="checked."+version+"."+i;
+            android.widget.CheckBox box=add(parent,new android.widget.CheckBox(a));
+            box.setTag(key);box.setText(RichText.render(items[i].substring(6),this));
+            box.setContentDescription("跟进事项 "+(i+1)+"，"+box.getText());
+            box.setTextSize(16);box.setTextColor(ink);box.setMinHeight(dp(48));
+            box.setButtonTintList(android.content.res.ColorStateList.valueOf(violet));
+            box.setChecked(a.local.getBoolean(key,false));
+            box.setOnCheckedChangeListener((button,checked)->a.local.edit().putBoolean(key,checked).apply());
+        }
+    }
+
+    private void markWhenVisible(View body,long id){
         android.view.ViewTreeObserver observer=body.getViewTreeObserver();
         android.view.ViewTreeObserver.OnPreDrawListener check=new android.view.ViewTreeObserver.OnPreDrawListener(){
             @Override public boolean onPreDraw(){
                 android.graphics.Rect shown=new android.graphics.Rect();
-                if(body.isShown()&&body.getLayout()!=null&&body.getGlobalVisibleRect(shown)
-                        &&shown.height()>=Math.min(body.getHeight(),body.getLineHeight())){
+                int minimum=body instanceof TextView?((TextView)body).getLineHeight():dp(45);
+                if(body.isShown()&&body.getHeight()>0&&body.getGlobalVisibleRect(shown)
+                        &&shown.height()>=Math.min(body.getHeight(),minimum)){
                     body.getViewTreeObserver().removeOnPreDrawListener(this);
                     a.guard(()->db.read(id));
                 }
@@ -124,7 +175,7 @@ final class LibraryPages extends Ui {
     private void confirm(Workspace.Doc d,Workspace.Task t){
         if(!db.doc(d.id).seen){a.toast("请先滑动查看本版正文");return;}
         boolean draft=db.editor(Workspace.Editor.revision(d.id))!=null;
-        a.confirm("确认清单 v"+d.version+"？",d.name+"\n\n本次验收会固定 v"+d.version+"，并结束这项工作和关联提醒。"+
+        a.confirm("确认成果 v"+d.version+"？",d.name+"\n\n本次验收会固定 v"+d.version+"，并结束这项工作和关联提醒。"+
                 (draft?"\n\n还有未提交的修改草稿，继续确认将舍弃该草稿。":""),
                 "确认 v"+d.version,()->{
                     a.mutate(()->db.decide(t.id,t.rev,d.id));
@@ -143,9 +194,20 @@ final class LibraryPages extends Ui {
         })));
         EditText note=add(p,field("具体要改什么？",draft==null?"":draft.heading,500,4));gap(p,8);
         watch(note,s->a.guard(()->db.saveEditor(key,s,draft!=null&&draft.heading.equals(s)?draft.body:null)));
+        if(!t.example){
+            LinearLayout status=add(p,col()),voice=add(p,row());
+            VoiceInput.Binding binding=a.voice.new Binding(note,status,500);
+            grow(voice,small("语音补充修改意见"));
+            fit(voice,link("导入录音",binding::choose));add(voice,binding.microphone(),48,48);
+            add(p,action("让助手修改并生成新版",()->{
+                if(a.voice.busy())throw new IllegalArgumentException("请先完成录音");
+                Assistant.work(a,t,"revision",Rules.required(note.getText().toString(),500));
+            }));gap(p,10);
+        }
         if(!d.body.contains("负责人"))add(p,soft("加一列负责人",()->{note.setText("加一列负责人");note.setSelection(note.length());}));
         gap(p,12);
         add(p,action("预览修改",()->{
+            if(a.voice.busy())throw new IllegalArgumentException("请先完成录音");
             String reason=Rules.required(note.getText().toString(),500);
             Workspace.Editor saved=db.editor(key);
             String content=saved!=null&&saved.body!=null&&saved.heading.trim().equals(reason)?
@@ -182,9 +244,12 @@ final class LibraryPages extends Ui {
     private void fileOptions(Workspace.Doc d) {
         LinearLayout p=a.sheet("文件操作");
         LinearLayout g=add(p,group());
-        option(g,R.drawable.ic_chat,"带入对话","固定 v"+d.version+"，发送前可移除",()->reference(d));
+        if(Assistant.canRead(d)){
+            option(g,R.drawable.ic_chat,"带入对话","固定 v"+d.version+"，发送前可移除",()->reference(d));
+            option(g,R.drawable.ic_layers,"边读边问","在阅读页里追问，可选定一段文字",()->a.push("study",d.id));
+        }else add(p,hint("没有可用的文字层。可手动粘贴文字提问，原件保留在本机。"));
         if(d.task>0)option(g,R.drawable.ic_layers,"版本记录",null,()->versions(d));
-        if(db.latest(d)&&(d.task==0||Rules.DONE.equals(db.task(d.task).status))){
+        if(d.path.isEmpty()&&db.latest(d)&&(d.task==0||Rules.DONE.equals(db.task(d.task).status))){
             option(g,R.drawable.ic_copy,"另存资料副本","创建独立的下一个版本",()->{
                 LinearLayout f=a.sheet("另存资料副本");
                 add(f,hint("本次只更新资料库。原件和正式交付记录保持不变。"));gap(f,10);
@@ -192,49 +257,17 @@ final class LibraryPages extends Ui {
                 add(f,action("保存副本 v"+(d.version+1),()->a.read(db.copy(d.id,body.getText().toString()))));
             });
         }
-        option(g,R.drawable.ic_download,"导出为文本","导出副本由系统管理",()->{
-            a.closeSheet();a.confirm("导出 v"+d.version+"？","仅导出当前版本的正文。选择第三方服务或共享目录时，副本可能离开设备。","选择保存位置",()->{
-                a.exportId=d.id;
-                Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("text/plain").putExtra(Intent.EXTRA_TITLE,d.name.replace('/','-')+"-v"+d.version+".txt");
-                try{a.startActivityForResult(i,MainActivity.EXPORT);}catch(android.content.ActivityNotFoundException e){a.toast("此设备没有文件保存器");}
-            });
+        option(g,R.drawable.ic_pin,d.pinned?"取消置顶":"置顶这份资料","固定 v"+d.version,()->{
+            a.personal.pin("documents",d.id,!d.pinned);a.closeSheet();a.refresh();
         });
-    }
-    private void chooseFile(){
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-            .putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"text/plain","text/markdown","text/csv","text/tab-separated-values"});
-        try{a.startActivityForResult(i,MainActivity.IMPORT);}catch(android.content.ActivityNotFoundException e){a.toast("此设备没有文件选择器");}
-    }
-    void fileChosen(int request,Uri uri){
-        if(!"content".equals(uri.getScheme())){a.toast("文件来源不可用");return;}
-        long export=a.exportId;
-        IO.execute(()->{
-            try {
-                if(request==MainActivity.IMPORT){
-                    String label="导入的文本";
-                    try(Cursor c=a.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
-                        if(c!=null&&c.moveToFirst()&&!c.isNull(0))label=c.getString(0);
-                    }
-                    String body;
-                    try(InputStream in=a.getContentResolver().openInputStream(uri)){
-                        body=TextFiles.readDocument(in);
-                    }
-                    final String name=label.replaceAll("[\\p{Cntrl}/\\\\]","_");
-                    a.runOnUiThread(()->{
-                        if(a.isFinishing()||a.isDestroyed())return;
-                        a.confirm("导入到本机？",name+"\n\n只保存所选文本的副本，不持续访问原文件。","导入",()->a.read(db.importText(name,body)));
-                    });
-                }else if(request==MainActivity.EXPORT&&export>0){
-                    byte[] data=db.doc(export).body.getBytes(StandardCharsets.UTF_8);
-                    try(OutputStream out=a.getContentResolver().openOutputStream(uri,"wt")){
-                        if(out==null)throw new java.io.IOException();out.write(data);
-                    }
-                    a.runOnUiThread(()->a.toast("已导出当前版本"));
-                }
-            }catch(Exception ex){
-                a.runOnUiThread(()->a.toast(request==MainActivity.IMPORT?"无法导入，请选择不超过 256 KB 的 UTF-8 文本":"导出未完成，请重新选择位置"));
-            }
-        });
+        option(g,R.drawable.ic_download,"导出文件与格式",Assistant.canRead(d)?"Word、Excel、演示、PDF、图片等":"仅支持原始文件",()->a.files.exportOptions(d));
+        if(Assistant.canRead(d))option(g,R.drawable.ic_download,"导出为文本","仅包含本版可读正文",()->a.files.save(d,"txt"));
+        if(!d.kind.equals("delivery")){
+            option(g,R.drawable.ic_x,d.hidden?"恢复到资料库":"从资料库移出","不删除版本和已有引用",()->a.confirm("调整资料可见性？",
+                    "文件和原工作保持不变，移出后可在「已移出」中找回。","确定",()->{
+                        db.db().execSQL("UPDATE documents SET hidden=? WHERE id=?",new Object[]{d.hidden?0:1,d.id});
+                        a.closeSheet();a.back();
+                    }));
+        }
     }
 }

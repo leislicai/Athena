@@ -5,6 +5,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.EditText;
 import java.util.List;
 
 /** Navigation, application-local assistant and lightweight reminders. */
@@ -12,7 +13,7 @@ final class Chrome extends Ui {
     Chrome(MainActivity a){super(a);}
     void navigation(LinearLayout container){
         divider(container);
-        LinearLayout nav=add(container,pad(row(),6,7,6,7));nav.setBackgroundColor(card);
+        LinearLayout nav=add(container,pad(row(),6,7,6,7));nav.setTag("bottom-navigation");nav.setBackgroundColor(card);
         tab(nav,"chat","对话",R.drawable.ic_chat,0,false);
         tab(nav,"work","工作",R.drawable.ic_work,db.pending(),false);
         tab(nav,"library","资料",R.drawable.ic_library,0,db.unread());
@@ -38,12 +39,39 @@ final class Chrome extends Ui {
     }
     void quick(){
         LinearLayout p=a.sheet("Athena 快捷面板");
+        Workspace.Chat thread=db.chat(a.selectedChat);
+        add(p,small("继续对话 · "+thread.name));gap(p,6);
+        EditText compose=add(p,field("输入或说出想法",thread.draft,8000,3));
+        compose.setMinLines(1);
+        if(thread.ref>0)add(p,small("引用 · "+db.doc(thread.ref).label()));
+        watch(compose,value->a.guard(()->{
+            db.draft(thread.id,value,thread.ref);
+            if(a.route().page.equals("chat")&&a.route().id==thread.id)a.refreshWhenFree=true;
+        }));
+        LinearLayout status=add(p,col()),actions=add(p,row());
+        VoiceInput.Binding binding=a.voice.new Binding(compose,status,8000);
+        add(actions,binding.microphone(),48,48);
+        grow(actions,link("在对话中打开",()->a.thread(thread.id)));
+        add(actions,icon(R.drawable.ic_send,violet,"发送草稿",()->{
+            if(a.voice.busy()){a.toast("请先完成语音输入");return;}
+            a.closeSheet();new ChatPages(a).send(thread.id,compose.getText().toString(),thread.ref);
+        }),48,48);
+        gap(p,12);
+        Assistant.Turn active=Assistant.active();
+        if(active!=null){
+            LinearLayout progress=add(p,group());
+            String name=active.task!=null?active.task.title:"对话 · "+db.chat(active.chat).name;
+            option(progress,R.drawable.ic_spark,name,active.stage,()->{
+                if(active.task!=null)a.task(active.task.id);else a.thread(active.chat);
+            });
+            gap(p,14);
+        }
         LinearLayout stats=add(p,row());fit(stats,tag("待我处理 "+db.pending(),violet,accent));gap(stats,10);
         fit(stats,tag(db.unread()?"有未读成果":"成果已读",teal,tealTint));
         section(p,"待我处理");
         LinearLayout list=add(p,group());
         for(Workspace.Task t:db.tasks()){
-            if(Rules.pending(t.status)&&list.getChildCount()<9)option(list,R.drawable.ic_work,t.title,t.label(),()->a.task(t.id));
+            if(Rules.pending(t.status)&&list.getChildCount()<9)option(list,R.drawable.ic_list,t.title,t.label(),()->a.task(t.id));
         }
         if(list.getChildCount()==0)option(list,R.drawable.ic_ok,"待处理已清空","新工作会显示在这里",null);
         gap(p,12);add(p,soft("全部工作",()->a.push("all",0)));
@@ -68,6 +96,13 @@ final class Chrome extends Ui {
                 });
             }
         }
+    }
+    void resultNotice(Workspace.Task task){
+        a.alerts.removeAllViews();
+        LinearLayout row=add(a.alerts,pad(row(),14,2,5,2));row.setBackgroundColor(tealTint);
+        add(row,glyph(R.drawable.ic_checkfile,teal),20,20);
+        grow(row,link(WorkNotices.label(task),()->{if(task.fresh)a.read(task.delivery);else a.task(task.id);}));
+        add(row,icon(R.drawable.ic_x,teal,"收起横幅",a.alerts::removeAllViews),48,48);
     }
     void banner(Workspace.Bell bell){
         a.alerts.removeAllViews();

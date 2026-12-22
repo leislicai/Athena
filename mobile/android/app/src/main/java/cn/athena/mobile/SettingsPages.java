@@ -19,22 +19,63 @@ final class SettingsPages extends Ui {
     SettingsPages(MainActivity a){super(a);}
 
     @Override void profile(){
-        top("我的",null);
+        top("我的","个人版");
         LinearLayout p=a.body;
-        LinearLayout title=add(p,panel());
-        fit(title,tag("仅此设备",teal,tealTint));gap(title,13);
-        add(title,text("本机工作空间",22,ink,true));gap(title,8);
-        add(title,para("尚未接入账号、云同步和在线模型。对话、工作、提醒与导入的资料只保存在此应用中。"));
-        gap(title,9);add(title,small("卸载或清除应用数据会移除本机内容，请先导出需要保留的资料。"));
-        section(p,"助手与提醒");LinearLayout list=add(p,group());
-        option(list,R.drawable.ic_bell,"本机提醒",db.bells().size()+" 条未结束",()->a.push("reminders",0));
+        String name=a.local.getString("displayName","").trim();
+        String assistant=a.local.getString("assistantName","Athena");
+        LinearLayout title=add(p,panel()),identity=add(title,row());
+        add(identity,tile(R.drawable.ic_user,violet,accent),47,47);gap(identity,13);
+        LinearLayout heading=grow(identity,col());
+        add(heading,limit(text(name.isEmpty()?"本机个人空间":name,21,ink,true),1));gap(heading,5);
+        add(heading,small("我的助手 · "+assistant));
+        add(identity,icon(R.drawable.ic_edit,secondary,"编辑称呼",this::names),48,48);
+        gap(title,14);add(title,small("对话和资料保存在这台手机上。当前未连接账号，也不会自动同步到 Mac。"));
+        section(p,"我的助手");LinearLayout ai=add(p,group());
+        option(ai,R.drawable.ic_spark,"模型与连接",a.models.current().label()+" · 可添加自己的模型",()->a.push("models",0));
+        option(ai,R.drawable.ic_mic,"语音输入设置","SenseVoice · "+LocalSpeech.label(a)+" · 本机转写",a.voice::settings);
+        option(ai,R.drawable.ic_user,"个人记忆","管理偏好和习惯",()->a.push("memory",0));
+        option(ai,R.drawable.ic_layers,"Athena 实验室",ModelPages.mode(a)+" · 旁聊对照",()->a.push("mode",0));
+        section(p,"工作与提醒");LinearLayout list=add(p,group());
+        option(list,R.drawable.ic_target,"长期目标","查看关联工作和已确认的成果",()->a.push("goals",0));
+        option(list,R.drawable.ic_clock,"定时任务","提醒、日报和运行记录",()->a.push("schedules",0));
+        option(list,R.drawable.ic_bell,"工作提醒",db.bells().size()+" 条未结束",()->a.push("reminders",0));
         preferences(list);
-        section(p,"本机体验");
-        LinearLayout more=add(p,group());
+        section(p,"偏好与数据");LinearLayout more=add(p,group());
+        option(more,dark?R.drawable.ic_moon:R.drawable.ic_sun,"外观",themeLabel(a.local.getString("theme","system")),this::theme);
+        option(more,R.drawable.ic_library,"本机文件夹","管理只读访问和文件导入",()->a.push("folders",0));
         option(more,R.drawable.ic_checklist,db.example()==0?"体验示例工作":"查看示例工作","虚构的拜访任务和负责人",()->new WorkPages(a).example());
-        option(more,R.drawable.ic_library,"管理资料","导入文本，按版本导出副本",()->a.tab("library"));
+        option(more,R.drawable.ic_doc,"组件与许可","语音识别与本机模型",()->a.push("licenses",0));
         if(BuildConfig.DEBUG)option(more,R.drawable.ic_desktop,"隔离联调","只读写独立的电脑端示例工作",()->a.push("lab",0));
-        gap(p,16);add(p,small("Athena Android · 0.1.0 预览版"));
+        gap(p,15);add(p,hint("默认在手机上处理。使用在线模型前，会请你核对发给服务商的文字。卸载或清除应用数据会清空本机内容，请先导出要保留的文件。"));
+        gap(p,16);add(p,small("Athena Android · "+BuildConfig.VERSION_NAME+" 个人版"));
+    }
+    private void names(){
+        LinearLayout p=a.sheet("编辑称呼");
+        add(p,small("我的昵称"));gap(p,6);
+        android.widget.EditText user=add(p,field("可留空",a.local.getString("displayName",""),24,1));
+        gap(p,14);add(p,small("助手名称"));gap(p,6);
+        android.widget.EditText assistant=add(p,field("Athena",a.local.getString("assistantName","Athena"),24,1));
+        gap(p,16);add(p,action("保存",()->{
+            String label=assistant.getText().toString().trim();
+            a.local.edit().putString("displayName",user.getText().toString().trim())
+                    .putString("assistantName",label.isEmpty()?"Athena":label).apply();
+            a.closeSheet();a.refresh();
+        }));
+    }
+    private String themeLabel(String id){
+        return "dark".equals(id)?"深色":"light".equals(id)?"浅色":"跟随系统";
+    }
+    private void theme(){
+        LinearLayout g=add(a.sheet("外观"),group());
+        String current=a.local.getString("theme","system");
+        for(String id:new String[]{"system","light","dark"}){
+            option(g,id.equals(current)?R.drawable.ic_ok:id.equals("dark")?R.drawable.ic_moon:R.drawable.ic_sun,
+                    themeLabel(id),null,()->{
+                        a.closeSheet();
+                        if(id.equals(current))return;
+                        a.local.edit().putString("theme",id).apply();a.recreate();
+                    });
+        }
     }
     private void preferences(LinearLayout list){
         boolean enabled=ReminderReceiver.enabled(a), quiet=ReminderReceiver.quiet(a);
@@ -50,7 +91,7 @@ final class SettingsPages extends Ui {
     private void notificationSettings(){
         if(Build.VERSION.SDK_INT>=33&&a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
                 &&(!a.local.getBoolean("asked",false)||a.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))){
-            a.confirm("允许工作提醒？","只有手动设置的提醒会请求系统通知。即使不允许，也可以在工作页查看。",
+            a.confirm("允许工作提醒？","允许后可收到计划、成果和定时任务更新。通知不含工作名称和正文。即使不允许，应用内仍会保留记录。",
                 "继续",()->{
                     a.local.edit().putBoolean("asked",true).apply();
                     a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},MainActivity.NOTIFICATIONS);

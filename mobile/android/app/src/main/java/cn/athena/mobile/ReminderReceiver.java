@@ -48,7 +48,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
         c.getSharedPreferences("local-settings",0).edit().putBoolean("quiet",value).apply();
         if(value)manager(c).cancelAll();
     }
-    private static String tapKey(Context c) {
+    static String tapKey(Context c) {
         android.content.SharedPreferences prefs=c.getSharedPreferences("local-settings",0);
         String key=prefs.getString("tap",null);
         if(key==null){key=java.util.UUID.randomUUID().toString();prefs.edit().putString("tap",key).apply();}
@@ -94,6 +94,7 @@ public final class ReminderReceiver extends BroadcastReceiver {
     }
 
     static void reconcile(Context c,boolean rearm) {
+        Schedules.reconcile(c,rearm);
         Workspace db=Workspace.open(c);
         for(Workspace.Bell b:db.bells()){
             if(!"waiting".equals(b.state))continue;
@@ -136,7 +137,8 @@ public final class ReminderReceiver extends BroadcastReceiver {
     }
     @Override public void onReceive(Context c,Intent i) {
         String action=i.getAction();
-        if(FIRE.equals(action))deliver(c,id(i));
+        if(Schedules.FIRE.equals(action))Schedules.deliver(c,Schedules.id(i),i.getLongExtra("revision",0));
+        else if(FIRE.equals(action))deliver(c,id(i));
         else if(LATER.equals(action))snooze(c,id(i));
         else if(Intent.ACTION_BOOT_COMPLETED.equals(action)||Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 ||Intent.ACTION_TIME_CHANGED.equals(action))reconcile(c,true);

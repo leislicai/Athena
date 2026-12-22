@@ -51,7 +51,7 @@ final class Rules {
     }
 
     static boolean undecided(String status) {
-        return START.equals(status) || BLOCKED.equals(status) || REVIEW.equals(status);
+        return !DONE.equals(status) && !CANCELLED.equals(status) && !group(status,false).isEmpty();
     }
 
     static boolean canDecide(String status, long delivery, long selected, long revision, long expected, boolean read) {
@@ -84,6 +84,15 @@ final class Rules {
     static String title(String raw) {
         String s = required(raw, 8000).split("[\\n。！？]", 2)[0].trim();
         return s.isEmpty() ? "新工作" : s.substring(0, s.offsetByCodePoints(0, Math.min(36, s.codePointCount(0, s.length()))));
+    }
+
+    /** Spoken commands open an editable form. Only an explicit tap creates a work item. */
+    private static final java.util.regex.Pattern ASSIGN=java.util.regex.Pattern.compile(
+            "^(?:请)?(?:帮我|为我|给我)?(?:交办[：:,，]|(?:新建|创建|添加|交办|记录)(?:一)?(?:项|个|条)?(?:工作|任务|待办)(?:[：:,，。 ]+|内容是|叫做|叫|是))\\s*(.+)$",
+            java.util.regex.Pattern.DOTALL);
+    static String assignment(String request){
+        java.util.regex.Matcher match=ASSIGN.matcher(request.trim());
+        return match.matches()&&!match.group(1).trim().isEmpty()?match.group(1).trim():null;
     }
 
     static List<String> lines(String source) {
