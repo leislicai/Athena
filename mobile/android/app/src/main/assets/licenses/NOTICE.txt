@@ -1,0 +1,29 @@
+Athena Android 个人版 · 第三方组件与模型
+
+SenseVoiceSmall（INT8）由阿里巴巴集团、FunAudioLLM 团队发布。ONNX 转换与词表由 k2-fsa / csukuangfj 提供。按 FunASR Model Open Source License Agreement 1.1 使用，保留原模型名称和出处。
+https://github.com/FunAudioLLM/SenseVoice
+https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
+见 FunASR-LICENSE.txt。
+
+Silero VAD 来自 Silero Team，使用 MIT 许可。见 Silero-LICENSE.txt。
+https://github.com/snakers4/silero-vad
+
+sherpa-onnx 1.13.8 来自 k2-fsa，使用 Apache License 2.0。
+https://github.com/k2-fsa/sherpa-onnx
+静态链接的 ONNX Runtime 来自 Microsoft，见 ORT-LICENSE.txt。
+
+本机 Qwen3 模型由阿里巴巴 Qwen 团队发布，使用 Apache License 2.0。
+每个应用包内仅含一种权重，规格可在「我的 → 模型与连接」查看。
+1.7B 版使用 llama.cpp b6760 将官方 Q8_0 文件重新量化为 Q5_K_M，修改日期 2026-12-22。
+https://modelscope.cn/models/Qwen/Qwen3-1.7B-GGUF
+0.6B 版使用官方 Q8_0 文件。
+https://huggingface.co/Qwen/Qwen3-0.6B-GGUF
+
+llama.cpp b6760 来自 ggml authors，使用 MIT 许可。见 llama-LICENSE.txt。
+https://github.com/ggml-org/llama.cpp
+
+Kotlin 标准库 2.2.21 来自 JetBrains，使用 Apache License 2.0。
+https://github.com/JetBrains/kotlin
+
+Apache License 2.0 全文见 Sherpa-LICENSE.txt。
