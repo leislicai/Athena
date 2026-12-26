@@ -148,6 +148,8 @@ const DDL: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS goal_suggestions_goal ON athena_goal_suggestions(goal_id, created_at DESC, suggestion_id DESC)',
   'CREATE INDEX IF NOT EXISTS goal_suggestions_generation ON athena_goal_suggestions(generation_id, created_at, suggestion_id)',
   'CREATE INDEX IF NOT EXISTS turn_bindings_session ON turn_bindings(session_id, turn_seq)',
+  'CREATE INDEX IF NOT EXISTS athena_bindings_task ON turn_bindings(task_id, created_at) WHERE task_id IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS athena_requirements_task ON task_requirements(task_id, created_at)',
   `CREATE TABLE IF NOT EXISTS library_roots (
     root_id TEXT PRIMARY KEY, root_kind TEXT NOT NULL, display_name TEXT NOT NULL, absolute_path TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL, attached_at TEXT NOT NULL)`,
@@ -276,7 +278,9 @@ const DDL: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS library_files_updated ON library_files(updated_at DESC, file_id DESC)',
   'CREATE INDEX IF NOT EXISTS resource_links_target ON resource_links(target_kind, target_id, created_at)',
   'CREATE INDEX IF NOT EXISTS resource_links_file ON resource_links(file_id, version_id)',
+  "CREATE INDEX IF NOT EXISTS athena_message_file_use ON resource_links(file_id, created_at) WHERE target_kind='message'",
   'CREATE INDEX IF NOT EXISTS execution_file_inputs_execution ON execution_file_inputs(execution_id)',
+  'CREATE INDEX IF NOT EXISTS athena_input_file_use ON execution_file_inputs(file_id, execution_id)',
   `CREATE TABLE IF NOT EXISTS athena_assistants (
     assistant_id TEXT PRIMARY KEY, category TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
     head_version_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, created_by TEXT NOT NULL)`,

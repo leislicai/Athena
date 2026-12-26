@@ -93,7 +93,8 @@ ${context.text}`)
   private prompt(generationId: string, goalId: string, sessionId: string): string {
     const goal = this.goals.get(goalId)
     if (goal === undefined) throw new Error('athena-goal: unknown goal')
-    const linked = this.work.personalTasks(sessionId).filter(row => row.goal_id === goalId).map(row => ({ ...this.work.summary(row), objective: row.objective }))
+    const tasks = this.work.personalTasks(sessionId, { goalId })
+    const linked = this.work.summaries(tasks).map((task, index) => ({ ...task, objective: tasks[index]!.objective }))
     const lines = [
       ...goalEvidenceInstructions,
       '结合所提供的资料正文、工作成果与上轮分析，判断当前情况、距离目标的差距，以及下一步应该开展的工作。',

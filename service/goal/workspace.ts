@@ -30,12 +30,13 @@ export function goalOverview(work: WorkStore, main: string, goalId: string, mate
   const selection = selectionOf(materials)
   if (achieved) return { action: 'achieved', acceptedFiles, selection }
   const next = pickGoalWork(tasks)
-  const blockedTasks = tasks.filter(item => item.status === 'blocked' || item.status === 'interrupted')
-    .slice(0, 3).map(item => work.summary(work.task(item.task_id)!))
+  const blocked = tasks.filter(item => item.status === 'blocked' || item.status === 'interrupted')
+    .slice(0, 3).map(item => item.task_id)
+  const summaries = work.summariesById(next ? [next.id, ...blocked] : blocked)
   return {
     action: next?.action ?? (tasks.length ? 'review' : 'empty'),
-    ...(next ? { nextTask: work.summary(work.task(next.id)!) } : {}),
-    blockedTasks, acceptedFiles, selection,
+    ...(next ? { nextTask: summaries.get(next.id)! } : {}),
+    blockedTasks: blocked.map(id => summaries.get(id)!), acceptedFiles, selection,
   }
 }
 

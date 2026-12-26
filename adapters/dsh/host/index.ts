@@ -1637,10 +1637,7 @@ export class AthenaAppApi extends TypertRemoteService {
     inputRefs: readonly AthenaResourceLinkValue[]
   } {
     const store = this.work()
-    const plans = store.plans(request.taskId)
-    const plan = request.planVersion === undefined
-      ? plans.find(candidate => candidate.status === 'proposed') ?? plans.find(candidate => candidate.status === 'approved')
-      : plans.find(candidate => candidate.version === request.planVersion)
+    const plan = store.taskPlan(request.taskId, request.planVersion)
     const selection = this.libraryStore().selection(request.taskId)
     return { ...(plan === undefined ? {} : { plan: store.planValue(plan) }),
       selectionRevision: selection.revision, inputRefs: selection.refs }

@@ -1,5 +1,6 @@
 /** Athena library metadata, immutable text versions, and execution input manifests. */
 
+import { isUtf8 } from 'node:buffer'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, readFileSync } from 'node:fs'
 import { access, constants, chmod, mkdir, open, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
@@ -16,6 +17,8 @@ import type {
 } from '../../contracts/types.ts'
 import { editLocalDirectory, writableDirectory } from './local-directories.ts'
 import { catalogFile, catalogRows, organizeFiles, type FileRow } from './catalog.ts'
+import { executionInputPage, goalMaterials, linkById, linkPage, messageLinks, messageRefs, taskSelection } from './reference-query.ts'
+import { textPage } from './text-page.ts'
 import type { WorkStore } from '../work/store.ts'
 import { AthenaWorkingDirectory } from '../working-directory.ts'
 import {
@@ -53,38 +56,6 @@ interface VersionRow {
   storage_locator: string
   source_modified_at: string | null
   created_at: string
-}
-interface LinkRow {
-  link_id: string
-  file_id: string
-  file_name: string
-  version_id: string
-  version_number: number
-  target_kind: AthenaResourceTarget
-  target_id: string
-  purpose: string
-  excerpt: string | null
-  source_request_id: string | null
-  source_extraction_id: string | null
-  block_ids_json: string | null
-  location_json: string | null
-  excerpt_sha256: string | null
-  created_at: string
-}
-interface InputRow {
-  execution_id: string
-  file_id: string
-  file_name: string
-  version_id: string
-  version_number: number
-  sha256: string
-  purpose: string
-  excerpt: string | null
-  source_request_id: string | null
-  source_extraction_id: string | null
-  block_ids_json: string | null
-  location_json: string | null
-  excerpt_sha256: string | null
 }
 interface SendRow { request_id: string; session_id: string; mode: 'queue' | 'steer'; refs_json: string; status: string; message_seq: number | null; created_at: string }
 interface ExtractionRow {
@@ -283,12 +254,11 @@ export class LibraryStore {
 
   /** Return exact text or a parser-cited projection of one exact binary version. */
   async readAllContent(fileId: string, versionId: string, citation?: Citation): Promise<LibraryContentValue> {
-    const version = this.version(fileId, versionId)
     const ref = { ...citation, fileId, versionId, purpose:'read' }
-    const pinned = this.validateReference(ref, true)
+    const { version, pinned } = this.validateReference(ref, true)
     if (pinned) return documentContent(pinned.extraction,pinned.blocks,ref.excerpt)
     if (isTextMime(version.mime_type)) {
-      const content = citation?.excerpt ?? await this.readAllText(fileId, versionId)
+      const content = citation?.excerpt ?? await this.verifiedText(version)
       return { content, ...(citation?.excerpt === undefined ? {} : { excerptSha256: sha256(Buffer.from(content)) }) }
     }
     const first = await this.readDocument({ fileId, versionId, limit:1 }, await this.documentParser())
@@ -660,31 +630,37 @@ export class LibraryStore {
 
   /** Get a file value and all immutable versions, newest first. */
   async fileDetail(fileId: string, opened = false): Promise<{ file: AthenaLibraryFileValue; versions: readonly AthenaLibraryVersionValue[] }> {
-    const versions = this.db.prepare('SELECT * FROM library_file_versions WHERE file_id = ? ORDER BY version_number DESC').all(fileId) as unknown as VersionRow[]
+    const versions = this.versionDisplays(fileId)
     if (opened && versions.length) {
       this.db.prepare(`INSERT INTO library_preferences(file_id,opened_at) VALUES(?,?)
         ON CONFLICT(file_id) DO UPDATE SET opened_at=excluded.opened_at`).run(fileId,new Date().toISOString())
     }
-    return { file: this.file(fileId), versions: versions.map(row => this.versionDisplay(row)) }
+    return { file: this.file(fileId), versions }
   }
 
   /** Read one version's display fields after verifying that it belongs to the file. */
   versionValueFor(fileId: string, versionId: string): AthenaLibraryVersionValue {
-    return this.versionDisplay(this.version(fileId, versionId))
+    const value = this.versionDisplays(fileId, versionId)[0]
+    if (!value) throw new Error('athena-library: unknown file version')
+    return value
   }
 
   /** Validate the bounded source once per read. Do not retain file contents across requests. */
-  private async verifiedText(version: VersionRow): Promise<string> {
+  private async textBytes(version: VersionRow) {
     if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: text version exceeds the readable size limit')
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(await this.verifiedBytes(version))
-    if (text.includes('\0')) throw new Error('athena-library: binary files are not readable as text')
-    return text
+    const bytes = await this.verifiedBytes(version)
+    if (bytes.includes(0)) throw new Error('athena-library: binary files are not readable as text')
+    return bytes
+  }
+
+  private async verifiedText(version: VersionRow) {
+    const bytes = await this.textBytes(version)
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n')
   }
 
   /** Model inputs use the same line endings as quoted passages, with a single verified read. */
   async readAllText(fileId: string, versionId: string): Promise<string> {
-    const text = await this.verifiedText(this.version(fileId, versionId))
-    return text.replace(/\r\n/g, '\n')
+    return this.verifiedText(this.version(fileId, versionId))
   }
 
   /** Read an exact version with bounded 1-based line paging and content-hash verification. */
@@ -699,8 +675,8 @@ export class LibraryStore {
   }> {
     if (!Number.isSafeInteger(offset) || offset < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAGE_LINES) throw new Error('athena-library: invalid text page')
     const version = this.version(fileId, versionId)
-    const text = await this.verifiedText(version)
-    return { fileId, versionId, sha256: version.sha256, offset, ...textPage(text, offset, limit) }
+    const bytes = await this.textBytes(version)
+    return { fileId, versionId, sha256: version.sha256, offset, ...textPage(bytes, offset, limit) }
   }
 
   /** Read a bounded byte range from a verified immutable version. */
@@ -724,11 +700,11 @@ export class LibraryStore {
     return {
       fileId, versionId, sha256: version.sha256, mimeType: version.mime_type, offset,
       ...(end < bytes.byteLength ? { nextOffset: end } : {}), eof: end === bytes.byteLength,
-      bytesBase64: Buffer.from(bytes.subarray(offset, end)).toString('base64'),
+      bytesBase64: bytes.toString('base64', offset, end),
     }
   }
 
-  private async verifiedBytes(version: VersionRow, signal?: AbortSignal): Promise<Uint8Array> {
+  private async verifiedBytes(version: VersionRow, signal?: AbortSignal): Promise<Buffer> {
     const bytes = await readFile(this.blobPath(version.storage_locator), { signal })
     if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
     return bytes
@@ -911,7 +887,6 @@ export class LibraryStore {
   link(
     input: AthenaResourceRef & { targetKind: AthenaResourceTarget; targetId: string; sourceRequestId?: string },
   ): AthenaResourceLinkValue {
-    this.version(input.fileId, input.versionId)
     this.validateReference(input)
     const prior = this.db.prepare('SELECT link_id FROM resource_links WHERE file_id=? AND version_id=? AND target_kind=? AND target_id=? AND purpose=?')
       .get(input.fileId, input.versionId, input.targetKind, input.targetId, input.purpose) as { link_id: string } | undefined
@@ -924,7 +899,7 @@ export class LibraryStore {
         input.sourceRequestId ?? null, new Date().toISOString(), ...citation)
     else this.db.prepare('UPDATE resource_links SET excerpt=?,source_request_id=?,source_extraction_id=?,block_ids_json=?,location_json=?,excerpt_sha256=? WHERE link_id=?')
       .run(input.excerpt ?? null, input.sourceRequestId ?? null, ...citation, linkId)
-    return this.linkById(linkId)
+    return linkById(this.db, linkId)
   }
 
   /** Remove one relation without deleting its file. */
@@ -932,11 +907,12 @@ export class LibraryStore {
 
   /** Page references and attach display labels for the referenced version. */
   links(targetKind: AthenaResourceTarget, targetId: string, cursor?: string, limit = 50): AthenaLibraryPageValue<AthenaResourceLinkValue> {
-    const rows = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
-      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
-      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
-      WHERE l.target_kind=? AND l.target_id=? ORDER BY l.created_at,l.link_id`).all(targetKind, targetId) as unknown as LinkRow[]
-    return page(rows.map(linkValue), cursor, limit)
+    return linkPage(this.db, targetKind, targetId, cursor, limit)
+  }
+
+  /** All references are needed to build or compare a goal selection. */
+  goalMaterials(goalId: string): AthenaResourceLinkValue[] {
+    return goalMaterials(this.db, goalId)
   }
 
   /** Read a bounded transcript page. Only the last requested send needs an identity lookup. */
@@ -945,36 +921,7 @@ export class LibraryStore {
     messageSeqs: readonly number[],
     lastRequestId?: string,
   ): Readonly<Record<string, readonly AthenaResourceLinkValue[]>> {
-    const seqs = [...new Set(messageSeqs)].filter(seq => Number.isSafeInteger(seq) && seq > 0)
-    if (seqs.length > 500) throw new Error('athena-library: too many message sequences')
-    const result: Record<string, AthenaResourceLinkValue[]> = Object.fromEntries(seqs.map(seq => [String(seq), []]))
-    if (seqs.length === 0) return result
-    const targetIds = seqs.map(seq => `${sessionId}:${String(seq)}`)
-    const placeholders = targetIds.map(() => '?').join(',')
-    const rows = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
-      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
-      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
-      WHERE l.target_kind='message' AND l.target_id IN (${placeholders}) ORDER BY l.created_at,l.link_id`).all(...targetIds) as unknown as LinkRow[]
-    const submitted = lastRequestId && rows.some(row => row.source_request_id===lastRequestId)
-      ? this.boundSubmission(sessionId,lastRequestId) : undefined
-    for (const row of rows) {
-      const seq = row.target_id.slice(sessionId.length + 1)
-      const link = linkValue(row)
-      if (lastRequestId && submitted && row.source_request_id === lastRequestId && submitted.seq === Number(seq)) {
-        const index = submitted.refs.findIndex(ref => ref.fileId===link.fileId &&
-          ref.versionId===link.versionId && isDeepStrictEqual(ref,resourceRef(link)))
-        if (index !== -1) {
-          result[seq]?.push({...link,submittedRequestId:lastRequestId,submission:{index,count:submitted.refs.length}})
-          continue
-        }
-      }
-      result[seq]?.push(link)
-    }
-    // Newly attached files can share a millisecond. Never use random link IDs
-    // to decide the order of the original submission in the transcript.
-    if (submitted) result[String(submitted.seq)]?.sort((a,b)=>
-      (a.submission?.index ?? submitted.refs.length) - (b.submission?.index ?? submitted.refs.length))
-    return result
+    return messageLinks(this.db, sessionId, messageSeqs, lastRequestId)
   }
 
   /** Persist a resource-send request before invoking the real Session prompt. */
@@ -1009,26 +956,9 @@ export class LibraryStore {
     return created
   }
 
-  private boundSubmission(sessionId:string, requestId:string) {
-    const send = this.db.prepare("SELECT message_seq,refs_json FROM resource_sends WHERE request_id=? AND session_id=? AND status='bound'")
-      .get(requestId, sessionId) as Pick<SendRow,'message_seq'|'refs_json'> | undefined
-    if (send?.message_seq == null) return
-    return { seq:send.message_seq, refs:JSON.parse(send.refs_json) as AthenaResourceRef[] }
-  }
-
   /** Read durable message refs for the exact requestId that submitted the prompt. */
   messageRefsForRequest(sessionId: string, requestId: string, expectedSeq?: number): readonly AthenaResourceRef[] {
-    const send = this.boundSubmission(sessionId,requestId)
-    if (!send) return []
-    if (expectedSeq !== undefined && send.seq !== expectedSeq) throw new Error('athena-library: different request message')
-    // Use the submitted order, not link timestamps. Editable links must never turn
-    // a passage into a whole file or add a different source to this request.
-    const {refs,seq} = send
-    const links = this.messageLinksForSequences(sessionId,[seq])[String(seq)] ?? []
-    const linked = new Map(links.map(link => [JSON.stringify([link.fileId,link.versionId,link.purpose]),resourceRef(link)]))
-    if (refs.some(ref => !isDeepStrictEqual(ref,linked.get(JSON.stringify([ref.fileId,ref.versionId,ref.purpose])))))
-      throw new Error('athena-library: original message citation changed')
-    return refs
+    return messageRefs(this.db, sessionId, requestId, expectedSeq)
   }
 
   /** Read refs for the exact in-flight request before its user message gets a durable sequence. */
@@ -1096,14 +1026,7 @@ export class LibraryStore {
 
   /** Read the explicit next-run selection, including an empty revision-zero selection. */
   selection(taskId: string): { revision: number; refs: readonly AthenaResourceLinkValue[] } {
-    const row = this.db.prepare('SELECT selection_revision,refs_json,updated_at FROM task_file_input_selections WHERE task_id=?').get(taskId) as { selection_revision: number; refs_json: string; updated_at: string } | undefined
-    if (row === undefined) return { revision: 0, refs: [] }
-    const refs = JSON.parse(row.refs_json) as AthenaResourceRef[]
-    return { revision: row.selection_revision, refs: refs.map((ref) => {
-      const version = this.version(ref.fileId, ref.versionId)
-      return { ...resourceRef(ref), linkId: '', fileName: this.file(ref.fileId).name,
-        versionNumber: version.version_number, targetKind: 'task', targetId: taskId, createdAt: row.updated_at }
-    }) }
+    return taskSelection(this.db, taskId)
   }
 
   /** Create one immutable execution manifest, including a durable zero-input record. */
@@ -1146,14 +1069,7 @@ export class LibraryStore {
 
   /** Read the manifest's immutable file inputs with display labels. */
   executionInputs(executionId: string, cursor?: string, limit = 100): AthenaExecutionFileInputsValue {
-    const manifest = this.db.prepare('SELECT selection_revision FROM execution_input_manifests WHERE execution_id=?').get(executionId) as { selection_revision: number } | undefined
-    if (manifest === undefined) return { executionId, frozen: false, items: [] }
-    const rows = this.db.prepare(`SELECT i.execution_id,i.file_id,f.name AS file_name,i.version_id,v.version_number,i.sha256,i.purpose,i.excerpt,i.source_request_id,
-      i.source_extraction_id,i.block_ids_json,i.location_json,i.excerpt_sha256
-      FROM execution_file_inputs i JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id)
-      WHERE i.execution_id=? ORDER BY f.name,i.file_id`).all(executionId) as unknown as InputRow[]
-    const result = page(rows.map(inputValue), cursor, limit)
-    return { executionId, frozen: true, selectionRevision: manifest.selection_revision, ...result }
+    return executionInputPage(this.db, executionId, cursor, limit)
   }
 
   /** Return frozen manifest state and selection revision for plan confirmation. */
@@ -1177,13 +1093,21 @@ export class LibraryStore {
     return row
   }
 
-  private versionDisplay(row: VersionRow): AthenaLibraryVersionValue {
-    const value = versionValue(row)
-    if (isTextMime(row.mime_type)) return value
-    const extraction = this.db.prepare('SELECT extraction_id,state FROM library_document_extractions WHERE file_id=? AND version_id=? ORDER BY updated_at DESC LIMIT 1')
-      .get(row.file_id, row.version_id) as { extraction_id: string; state: AthenaExtractionState } | undefined
-    return { ...value, extractionState: extraction?.state ?? (value.supported ? 'not_extracted' : 'unsupported'),
-      ...(extraction === undefined ? {} : { extractionId: extraction.extraction_id }) }
+  /** Single-version and history views use the same latest parser result for each immutable version. */
+  private versionDisplays(fileId: string, versionId?: string): AthenaLibraryVersionValue[] {
+    const rows = this.db.prepare(`SELECT v.*, e.extraction_id, e.state FROM library_file_versions v
+      LEFT JOIN library_document_extractions e ON e.rowid=(
+        SELECT rowid FROM library_document_extractions
+        WHERE file_id=v.file_id AND version_id=v.version_id ORDER BY updated_at DESC, rowid DESC LIMIT 1)
+      WHERE v.file_id=? ${versionId === undefined ? '' : 'AND v.version_id=?'} ORDER BY v.version_number DESC`)
+      .all(fileId, ...(versionId === undefined ? [] : [versionId])) as unknown as
+        (VersionRow & { extraction_id: string | null; state: AthenaExtractionState | null })[]
+    return rows.map(row => {
+      const value = versionValue(row)
+      if (isTextMime(row.mime_type)) return value
+      return { ...value, extractionState: row.state ?? (value.supported ? 'not_extracted' : 'unsupported'),
+        ...(row.extraction_id === null ? {} : { extractionId: row.extraction_id }) }
+    })
   }
 
   private async writeBlob(fileId: string, versionId: string, bytes: Uint8Array): Promise<string> {
@@ -1227,7 +1151,6 @@ export class LibraryStore {
     for (const ref of refs) {
       const purpose = ref.purpose.trim()
       if (!purpose || purpose.length > 256) throw new Error('athena-library: each resource needs a short purpose')
-      this.version(ref.fileId, ref.versionId)
       this.validateReference(ref)
       const key = `${ref.fileId}:${ref.versionId}`
       if (seen.has(key)) continue
@@ -1247,14 +1170,14 @@ export class LibraryStore {
       throw new Error('athena-library: excerpt hash does not match its text')
     if (isTextMime(version.mime_type)) {
       if (ref.sourceExtractionId !== undefined || ref.blockIds !== undefined || ref.location !== undefined) throw new Error('athena-library: text references cannot carry Office extraction citations')
-      this.validateExcerpt(ref.fileId, ref.versionId, ref.excerpt)
-      return
+      if (ref.excerpt !== undefined) this.validateExcerpt(version, ref.excerpt)
+      return { version }
     }
     if (ref.sourceExtractionId === undefined) {
       if (ref.excerpt !== undefined || ref.blockIds !== undefined || ref.location !== undefined || ref.excerptSha256 !== undefined) throw new Error('athena-library: document excerpts require an exact extraction id')
-      return
+      return { version }
     }
-    return this.documentCitation({...ref,sourceExtractionId:ref.sourceExtractionId}, reading)
+    return { version, pinned: this.documentCitation({ ...ref, sourceExtractionId: ref.sourceExtractionId }, reading) }
   }
 
   /** Validate the same rows we actually read. Pinned citations never run a new extractor. */
@@ -1290,11 +1213,8 @@ export class LibraryStore {
     return { extraction, blocks }
   }
 
-  private validateExcerpt(fileId: string, versionId: string, excerpt: string | undefined): void {
-    if (excerpt === undefined) return
+  private validateExcerpt(version: VersionRow, excerpt: string): void {
     const selected = excerpt.trim()
-    if (selected.length === 0 || selected.length > 2000) throw new Error('athena-library: excerpt must contain at most 2000 characters of selected text')
-    const version = this.version(fileId, versionId)
     if (version.bytes > MAX_TEXT_BYTES) throw new Error('athena-library: excerpt source exceeds the readable size limit')
     const bytes = readFileSync(this.blobPath(version.storage_locator))
     if (bytes.byteLength !== version.bytes || sha256(bytes) !== version.sha256) throw new Error('athena-library: immutable version integrity check failed')
@@ -1303,36 +1223,6 @@ export class LibraryStore {
     const present = text.includes(selected) || (selected.includes('\n') && text.replace(/\r\n/g, '\n').includes(selected))
     if (text.includes('\0') || !present) throw new Error('athena-library: excerpt does not belong to the selected file version')
   }
-
-  private linkById(linkId: string): AthenaResourceLinkValue {
-    const row = this.db.prepare(`SELECT l.link_id,l.file_id,f.name AS file_name,l.version_id,v.version_number,l.target_kind,l.target_id,l.purpose,l.excerpt,l.source_request_id,
-      l.source_extraction_id,l.block_ids_json,l.location_json,l.excerpt_sha256,l.created_at
-      FROM resource_links l JOIN library_files f USING(file_id) JOIN library_file_versions v USING(version_id) WHERE l.link_id=?`).get(linkId) as unknown as LinkRow | undefined
-    if (row === undefined) throw new Error('athena-library: missing resource link')
-    return linkValue(row)
-  }
-
-}
-
-/** Keep the final empty line after a delimiter. Allocate strings only for the requested page. */
-function textPage(text: string, offset: number, limit: number) {
-  let start = 0
-  for (let skipped = 1; skipped < offset; skipped++) {
-    const end = text.indexOf('\n', start)
-    if (end === -1) return { text: '', lines: 0, eof: true }
-    start = end + 1
-  }
-  const lines: string[] = []
-  while (lines.length < limit) {
-    const end = text.indexOf('\n', start)
-    if (end === -1) {
-      lines.push(text.slice(start))
-      return { text: lines.join('\n'), lines: lines.length, eof: true }
-    }
-    lines.push(text.slice(start, text[end - 1] === '\r' ? end - 1 : end))
-    start = end + 1
-  }
-  return { text: lines.join('\n'), lines: lines.length, eof: false }
 }
 
 /** Normalize root-relative paths and reject traversal before filesystem access. */
@@ -1359,7 +1249,7 @@ function textMime(name: string, bytes: Uint8Array): string {
   const mime = MIME_BY_EXTENSION[extname(name).toLowerCase()]
   if (mime === undefined || bytes.byteLength > MAX_TEXT_BYTES) throw new Error('athena-library: only bounded UTF-8 text, Markdown, CSV, JSON, and source files are supported')
   if (bytes.includes(0)) throw new Error('athena-library: binary content is not supported in M3A')
-  try { new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error('athena-library: source file is not valid UTF-8') }
+  if (!isUtf8(bytes)) throw new Error('athena-library: source file is not valid UTF-8')
   return mime
 }
 function fileMime(name: string, bytes: Uint8Array): string {
@@ -1418,23 +1308,4 @@ function versionValue(row: VersionRow): AthenaLibraryVersionValue {
     ...(row.source_modified_at === null ? {} : { sourceModifiedAt: row.source_modified_at }),
     contentKind: isTextMime(row.mime_type) ? 'utf8' : 'binary', supported: isTextMime(row.mime_type) || isDocumentMime(row.mime_type, ''),
     ...(isTextMime(row.mime_type) ? {} : { extractionState: 'not_extracted' as const }), readable: isTextMime(row.mime_type) }
-}
-function linkValue(row: LinkRow): AthenaResourceLinkValue {
-  return { linkId: row.link_id, fileId: row.file_id, fileName: row.file_name, versionId: row.version_id,
-    versionNumber: row.version_number, targetKind: row.target_kind, targetId: row.target_id, purpose: row.purpose,
-    ...(row.excerpt === null ? {} : { excerpt: row.excerpt }),
-    ...(row.source_extraction_id === null ? {} : { sourceExtractionId: row.source_extraction_id }),
-    ...(row.block_ids_json === null ? {} : { blockIds: JSON.parse(row.block_ids_json) as string[] }),
-    ...(row.location_json === null ? {} : { location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }),
-    ...(row.excerpt_sha256 === null ? {} : { excerptSha256: row.excerpt_sha256 }), createdAt: row.created_at }
-}
-function inputValue(row: InputRow): AthenaExecutionFileInputValue {
-  return { executionId: row.execution_id, fileId: row.file_id, fileName: row.file_name, versionId: row.version_id,
-    versionNumber: row.version_number, sha256: row.sha256, purpose: row.purpose,
-    ...(row.excerpt === null ? {} : { excerpt: row.excerpt }),
-    ...(row.source_extraction_id === null ? {} : { sourceExtractionId: row.source_extraction_id }),
-    ...(row.block_ids_json === null ? {} : { blockIds: JSON.parse(row.block_ids_json) as string[] }),
-    ...(row.location_json === null ? {} : { location: JSON.parse(row.location_json) as AthenaDocumentBlockValue['location'] }),
-    ...(row.excerpt_sha256 === null ? {} : { excerptSha256: row.excerpt_sha256 }),
-    ...(row.source_request_id === null ? {} : { sourceRequestId: row.source_request_id }) }
 }

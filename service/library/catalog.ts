@@ -36,16 +36,36 @@ const deliveryPage = `AND file_id IN (SELECT file_id FROM library_sources)
   AND file_id NOT IN (SELECT file_id FROM library_preferences WHERE file_id IS NOT NULL AND removed_at IS NOT NULL)
   ORDER BY delivered_at DESC,file_id DESC LIMIT ? OFFSET ?`
 
-function projection(results = false, pageFirst = false) {
+// Indexed lookups let the default view stop after a page even with a large message history.
+const lastUse = `NULLIF(MAX(IFNULL(p.opened_at,''),
+  IFNULL((SELECT MAX(l.created_at) FROM resource_links l WHERE l.file_id=f.file_id AND l.target_kind='message'),''),
+  IFNULL((SELECT MAX(m.frozen_at) FROM execution_file_inputs i JOIN execution_input_manifests m USING(execution_id)
+    WHERE i.file_id=f.file_id),'')), '')`
+
+// Ordering by use needs one timestamp per file. Recent can also skip unused imports entirely.
+const groupedUse = `JOIN (
+  SELECT file_id,NULLIF(MAX(stamp),'') last_use FROM (
+    SELECT file_id,opened_at stamp FROM library_preferences WHERE opened_at IS NOT NULL
+    UNION ALL SELECT file_id,MAX(created_at) FROM resource_links INDEXED BY athena_message_file_use
+      WHERE target_kind='message' GROUP BY file_id
+    UNION ALL SELECT i.file_id,MAX(m.frozen_at) FROM execution_file_inputs i
+      JOIN execution_input_manifests m USING(execution_id) GROUP BY i.file_id
+  ) GROUP BY file_id
+) u ON u.file_id=f.file_id`
+
+function projection(view: AthenaLibraryListRequest['view'] | 'file', sort?: AthenaLibraryListRequest['sort'], pageFirst = false) {
+  const results = view === 'results'
   const version = results ? 'd.version_id' : 'f.current_version_id'
   const updated = results ? 'd.delivered_at' : 'f.updated_at'
+  const usage = view === 'recent' ? groupedUse : sort === 'used' ? 'LEFT ' + groupedUse : ''
+  const usedAt = usage ? 'u.last_use' : view === 'file' ? "NULLIF(p.opened_at,'')" : lastUse
   return `SELECT f.file_id,f.name,f.source_kind,f.created_at,${updated} updated_at,${version} current_version_id, s.display_path,s.source_path,s.root_id,s.relative_path,
   CASE WHEN s.root_id IS NULL OR r.status='offline' OR p.source_change='missing' THEN 'missing' ELSE 'online' END source_status,
   v.version_number current_version_number,v.mime_type current_mime_type,v.bytes,
   p.pinned_at,p.opened_at,p.removed_at,p.source_change,
   CASE WHEN a.artifact_id IS NOT NULL THEN 'work' ELSE COALESCE(p.origin,f.source_kind) END origin,
   t.task_id work_id,t.title work_title,t.status work_status,${results ? 'd.artifact_id IS NOT NULL' : "a.kind='deliverable'"} delivered,
-  NULLIF(MAX(IFNULL(p.opened_at,''),IFNULL(usage.last_use,'')), '') last_used_at
+  ${usedAt} last_used_at
   FROM ${results ? `(${deliveries} ${pageFirst ? deliveryPage : ''}) d JOIN library_files f ON f.file_id=d.file_id` : 'library_files f'}
   JOIN library_sources s ON s.file_id=f.file_id
   JOIN library_file_versions v ON v.file_id=f.file_id AND v.version_id=${version}
@@ -54,12 +74,9 @@ function projection(results = false, pageFirst = false) {
   LEFT JOIN athena_artifacts a ON a.artifact_id=${results ? 'd.artifact_id' : `(
     SELECT ax.artifact_id FROM athena_artifacts ax WHERE ax.file_id=f.file_id
     ORDER BY ax.kind='deliverable' DESC, ax.created_at DESC,ax.artifact_id LIMIT 1)`}
-  LEFT JOIN tasks t ON t.task_id=a.task_id`
+  LEFT JOIN tasks t ON t.task_id=a.task_id
+  ${usage}`
 }
-const usageJoin = ` LEFT JOIN (SELECT file_id,MAX(used_at) last_use FROM (
-  SELECT file_id,created_at used_at FROM resource_links WHERE target_kind='message'
-  UNION ALL SELECT i.file_id,m.frozen_at FROM execution_file_inputs i JOIN execution_input_manifests m USING(execution_id)
-) GROUP BY file_id) usage ON usage.file_id=f.file_id`
 const format = `CASE
   WHEN lower(name) GLOB '*.docx' OR lower(name) GLOB '*.doc' THEN 'document'
   WHEN lower(name) GLOB '*.xls*' OR lower(name) GLOB '*.csv' OR lower(name) GLOB '*.tsv' THEN 'sheet'
@@ -70,7 +87,7 @@ const format = `CASE
   ELSE 'other' END`
 
 export function catalogFile(db: DatabaseSync, id: string): FileRow | undefined {
-  return db.prepare(projection() + ' LEFT JOIN (SELECT NULL last_use) usage ON 1 WHERE f.file_id=?').get(id) as FileRow | undefined
+  return db.prepare(projection('file') + ' WHERE f.file_id=?').get(id) as FileRow | undefined
 }
 
 /** Filter before paging. Exact directory scope uses literal prefixes, even with %, _ or mixed case. */
@@ -98,7 +115,8 @@ export function catalogRows(db: DatabaseSync, request: AthenaLibraryListRequest,
   const order = request.sort === 'name' ? 'name COLLATE NOCASE ASC' : request.sort === 'created' ? 'created_at DESC'
     : request.sort === 'used' || request.view === 'recent' ? 'last_used_at DESC'
       : request.view === 'pinned' && !request.sort ? 'pinned_at DESC' : request.view === 'removed' && !request.sort ? 'removed_at DESC' : 'updated_at DESC'
-  const rows = db.prepare(`SELECT * FROM (${projection(results, pageFirst)}${usageJoin}) WHERE ${filters.join(' AND ')}
+  const source = projection(request.view, request.sort, pageFirst)
+  const rows = db.prepare(`SELECT * FROM (${source}) WHERE ${filters.join(' AND ')}
     ORDER BY ${order},file_id DESC ${pageFirst ? '' : 'LIMIT ? OFFSET ?'}`).all(...values, limit + 1, offset) as unknown as FileRow[]
   return { rows: rows.slice(0, limit), ...(rows.length > limit ? { nextCursor: String(offset + limit) } : {}) }
 }
@@ -112,12 +130,16 @@ export function organizeFiles(db: DatabaseSync, request: AthenaLibraryOrganizeRe
   const stamp = new Date().toISOString()
   const update = action === 'pin' || action === 'unpin' ? 'pinned_at=excluded.pinned_at'
     : 'removed_at=excluded.removed_at,pinned_at=NULL'
-  const statement = db.prepare(`INSERT INTO library_preferences(file_id,pinned_at,removed_at) VALUES(?,?,?)
+  const batch = JSON.stringify(ids)
+  const available = db.prepare(`SELECT COUNT(*) AS n FROM json_each(?) ids
+    JOIN library_files f ON f.file_id=ids.value JOIN library_sources s ON s.file_id=f.file_id
+    JOIN library_file_versions v ON v.version_id=f.current_version_id AND v.file_id=f.file_id
+    LEFT JOIN library_preferences p ON p.file_id=f.file_id
+    WHERE ids.type='text' AND (?<>'pin' OR p.removed_at IS NULL)`).get(batch, action)
+  if (available?.n !== ids.length) throw new Error('athena-library: file unavailable')
+  db.prepare(`INSERT INTO library_preferences(file_id,pinned_at,removed_at)
+    SELECT value,?,? FROM json_each(?) WHERE true
     ON CONFLICT(file_id) DO UPDATE SET ${update}`)
-  for (const id of ids) {
-    const file = catalogFile(db,id)
-    if (!file || (file.removed_at && action === 'pin')) throw new Error('athena-library: file unavailable')
-    statement.run(id, action === 'pin' ? stamp : null, action === 'remove' ? stamp : null)
-  }
+    .run(action === 'pin' ? stamp : null, action === 'remove' ? stamp : null, batch)
   return { updated: ids.length }
 }

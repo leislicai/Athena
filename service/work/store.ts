@@ -10,7 +10,8 @@ import type { AthenaArtifactValue, AthenaConversationWorkAction, AthenaSideChatC
 import { TranslationStore } from '../translation/store.ts'
 import { personalWorkScope, queryTasks } from './list-query.ts'
 import { submittedFiles } from './delivery-query.ts'
-import { artifactPage } from './artifact-query.ts'
+import { artifactPage, messageArtifacts } from './artifact-query.ts'
+import { executionValue, instructionPositions, planHistory, planningHistory, planValue, requirementValue, stepValue } from './detail-query.ts'
 import { blockedReport, conversationCards, summaryFacts } from './projections.ts'
 import { sideDeletionScope, survivingChat } from './side-deletion.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -538,23 +539,7 @@ export class WorkStore {
   }
 
   messageArtifactRecords(sessionId: string, messageSeqs: readonly number[]): Map<number, ArtifactRecordRow[]> {
-    const result = new Map<number, ArtifactRecordRow[]>()
-    if (messageSeqs.length === 0) return result
-    if (messageSeqs.length > 200 || messageSeqs.some(seq => !Number.isSafeInteger(seq) || seq < 0)) throw new Error('athena-work: invalid message artifact batch')
-    const placeholders = messageSeqs.map(() => '?').join(',')
-    const rows = this.db.prepare(`SELECT m.message_seq AS relationMessageSeq,av.artifact_id,av.kind,a.file_id,v.version_id,f.name,v.version_number,v.mime_type,v.sha256,
-      av.task_id,av.execution_id,av.plan_id,av.plan_version,av.step_id,av.request_id,av.request_series,av.request_snapshot_id,
-      av.baseline_id,av.tool_call_id,av.created_at,av.description FROM message_artifact_versions m
-      JOIN athena_artifact_versions av ON av.artifact_id=m.artifact_id AND av.version_id=m.version_id
-      JOIN athena_artifacts a USING(artifact_id) JOIN library_files f ON f.file_id=a.file_id JOIN library_file_versions v ON v.version_id=m.version_id
-      WHERE m.session_id=? AND m.message_seq IN (${placeholders}) ORDER BY m.message_seq,av.created_at,av.artifact_id`)
-      .all(sessionId, ...messageSeqs) as unknown as (Omit<ArtifactRecordRow, 'message_seq'> & { relationMessageSeq: number })[]
-    for (const row of rows) {
-      const { relationMessageSeq, ...record } = row
-      const relationRow = { ...record, message_seq: relationMessageSeq } as ArtifactRecordRow
-      result.set(relationMessageSeq, [...(result.get(relationMessageSeq) ?? []), relationRow])
-    }
-    return result
+    return messageArtifacts(this.db, sessionId, messageSeqs)
   }
 
   /** Whether a caller is already inside {@link atomic} on this connection. */
@@ -636,12 +621,29 @@ export class WorkStore {
   }
 
   /** Include work from this personal chat tree, even after the source chat is removed. */
-  personalTasks(sessionId: string): TaskRow[] {
-    const main = this.mainFor(sessionId)
+  personalTasks(sessionId: string, filter?: { goalId: string } | { involved: readonly string[] }): TaskRow[] {
     if (this.isDeletedChat(sessionId)) return []
-    if(this.translation.lab.pinned(sessionId))return this.tasks(sessionId)
-    return WorkStore.row<TaskRow[]>(this.db.prepare(`SELECT t.* FROM tasks t WHERE ${personalWorkScope}
-      ORDER BY updated_at DESC, task_id DESC`).all(main, main))
+    const isolated = this.translation.lab.pinned(sessionId)
+    const main = isolated ? sessionId : this.mainFor(sessionId)
+    const conditions = [isolated ? 't.session_id=?' : personalWorkScope]
+    const params = isolated ? [sessionId] : [main, main]
+    if (filter && 'goalId' in filter) {
+      conditions.push('t.goal_id=?')
+      params.push(filter.goalId)
+    } else if (filter && !isolated) {
+      conditions.push('(t.session_id=? OR t.task_id IN (SELECT value FROM json_each(?)))')
+      params.push(sessionId, JSON.stringify(filter.involved))
+    }
+    return WorkStore.row<TaskRow[]>(this.db.prepare(`SELECT t.* FROM tasks t WHERE ${conditions.join(' AND ')}
+      ORDER BY updated_at DESC,task_id DESC`).all(...params))
+  }
+
+  /** A live goal turn always supplies its session. Offline planning can read a standalone goal without a chat. */
+  goalHistory(goalId: string, sessionId?: string) {
+    const tasks = sessionId === undefined
+      ? WorkStore.row<TaskRow[]>(this.db.prepare('SELECT * FROM tasks WHERE goal_id=? ORDER BY updated_at DESC,task_id DESC').all(goalId))
+      : this.personalTasks(sessionId, { goalId })
+    return planningHistory(this.db, tasks)
   }
 
   canDiscuss(sessionId: string, task: TaskRow): boolean {
@@ -704,6 +706,13 @@ export class WorkStore {
 
   plan(planId: string): PlanRow | undefined {
     return WorkStore.row<PlanRow | undefined>(this.db.prepare('SELECT * FROM plan_versions WHERE plan_id = ?').get(planId))
+  }
+
+  /** Use the unique task/version lookup for history cards and prefer a proposal for the current card. */
+  taskPlan(taskId: string, version?: number): PlanRow | undefined {
+    if (version === undefined) return this.proposedPlan(taskId) ?? this.approvedPlan(taskId)
+    if (!Number.isSafeInteger(version)) return undefined
+    return WorkStore.row<PlanRow | undefined>(this.db.prepare('SELECT * FROM plan_versions WHERE task_id=? AND version=?').get(taskId, version))
   }
 
   approvedPlan(taskId: string): PlanRow | undefined {
@@ -957,7 +966,9 @@ export class WorkStore {
     if (task.status === 'cancelled' || this.taskClosing(taskId) || (sessionId && !this.canDiscuss(sessionId, task))) throw new Error('athena: invalid plan destination')
     const existing = this.proposedPlan(taskId)
     if (existing !== undefined) throw new Error('athena-work: a proposed plan already waits for confirmation')
-    const version = (this.plans(taskId)[0]?.version ?? 0) + 1
+    const latest = this.db.prepare('SELECT MAX(version) AS version FROM plan_versions WHERE task_id=?')
+      .get(taskId) as { version: number | null }
+    const version = (latest.version ?? 0) + 1
     const planId = randomUUID()
     const at = now()
     this.db.prepare(`INSERT INTO plan_versions(plan_id, task_id, version, status, summary, source_user_seq, created_at, project_scope_json)
@@ -1282,6 +1293,15 @@ export class WorkStore {
     return this.summaries([row], forSession)[0]!
   }
 
+  /** Fetch only the selected items from a previously scoped list of work IDs. */
+  summariesById(taskIds: readonly string[]): ReadonlyMap<string, AthenaTaskSummary> {
+    if (!taskIds.length) return new Map()
+    const rows = this.db.prepare('SELECT * FROM tasks WHERE task_id IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(taskIds)) as unknown as TaskRow[]
+    if (rows.length !== new Set(taskIds).size) throw new Error('athena-work: unknown task')
+    return new Map(this.summaries(rows).map(item => [item.taskId, item]))
+  }
+
   /** Only work-list requests include searchable goal titles and direct file links. */
   listSummaries(rows: readonly TaskRow[]): AthenaTaskSummary[] {
     return this.summaries(rows, undefined, true)
@@ -1383,71 +1403,33 @@ export class WorkStore {
   }
 
   stepValue(row: StepRow): AthenaPlanStepValue {
-    return {
-      stepId: row.step_id, seq: row.seq, title: row.title,
-      ...(row.detail === null ? {} : { detail: row.detail }),
-      ...(row.expected_output === null ? {} : { expectedOutput: row.expected_output }),
-      status: row.status,
-    }
+    return stepValue(row)
   }
 
   planValue(row: PlanRow): AthenaPlanValue {
-    return {
-      planId: row.plan_id, taskId: row.task_id, version: row.version, status: row.status,
-      summary: row.summary, steps: this.steps(row.plan_id).map(step => this.stepValue(step)),
-      ...(row.project_scope_json === null || row.project_scope_json === undefined ? {}
-        : { projectScope: JSON.parse(row.project_scope_json) as AthenaProjectPlanScope }),
-      ...(row.source_user_seq === null ? {} : { sourceUserSeq: row.source_user_seq }),
-      createdAt: row.created_at, ...(row.approved_at === null ? {} : { approvedAt: row.approved_at }),
-    }
+    return planValue(row, this.steps(row.plan_id))
   }
 
   executionValue(row: ExecutionRow): AthenaExecutionValue {
-    const report = parse<AthenaWorkReport>(row.report_json)
-    const resultRef = parse<AthenaResultRef>(row.result_ref_json)
-    return {
-      executionId: row.execution_id, taskId: row.task_id, sessionId: row.session_id,
-      ...(row.plan_id === null ? {} : { planId: row.plan_id }),
-      ...(row.plan_version === null ? {} : { planVersion: row.plan_version }),
-      status: row.status,
-      ...(row.anchor_user_seq === null ? {} : { anchorUserSeq: row.anchor_user_seq }),
-      ...(row.anchor_turn_seq === null ? {} : { anchorTurnSeq: row.anchor_turn_seq }),
-      ...(row.last_seq === null ? {} : { lastSeq: row.last_seq }),
-      startedAt: row.started_at, ...(row.ended_at === null ? {} : { endedAt: row.ended_at }),
-      ...(report === undefined ? {} : { report }),
-      ...(resultRef === undefined ? {} : { resultRef }),
-    }
+    return executionValue(row)
   }
 
   detail(row: TaskRow): AthenaTaskDetail {
-    const currentInstructions = this.translation.currentInstructions(row.session_id, row.task_id).map(({requestId, ...item}) => {
-      const origin = this.binding(requestId)
-      return !this.isDeletedChat(row.session_id) && origin?.origin === 'human' && origin.session_id === row.session_id && (origin.task_id === row.task_id || origin.task_id === null) && origin.user_seq !== null
-        ? { ...item, userSeq: origin.user_seq } : item
-    })
-    const plans = this.plans(row.task_id)
-    const approved = plans.find(plan => plan.status === 'approved')
-    const proposed = plans.find(plan => plan.status === 'proposed')
-    const executions = this.executions(row.task_id)
-    const shownPlan = proposed ?? approved
-    const latestExecution = executions[executions.length - 1]
-    const results = executions.flatMap((execution) => {
-      const ref = parse<AthenaResultRef>(execution.result_ref_json)
-      return ref === undefined ? [] : [ref]
-    })
+    const currentInstructions = instructionPositions(this.db, row, this.translation.currentInstructions(row.session_id, row.task_id))
+    const plans = planHistory(this.db, this.plans(row.task_id))
+    const shownPlan = plans.find(plan => plan.status === 'proposed') ?? plans.find(plan => plan.status === 'approved')
+    const executions = this.executions(row.task_id).map(executionValue)
+    const latest = executions.at(-1)
     return {
       ...this.summary(row),
       objective: row.objective,
       ...(currentInstructions.length ? { currentInstructions } : {}),
-      requirements: this.requirements(row.task_id).map(requirement => ({
-        requirementId: requirement.requirement_id, text: requirement.text,
-        status: requirement.status, source: requirement.source,
-      })),
-      ...(shownPlan === undefined ? {} : { plan: this.planValue(shownPlan) }),
-      plans: plans.map(plan => this.planValue(plan)),
-      ...(latestExecution === undefined ? {} : { execution: this.executionValue(latestExecution) }),
-      executions: executions.map(execution => this.executionValue(execution)),
-      results,
+      requirements: this.requirements(row.task_id).map(requirementValue),
+      ...(shownPlan === undefined ? {} : { plan: shownPlan }),
+      plans,
+      ...(latest === undefined ? {} : { execution: latest }),
+      executions,
+      results: executions.flatMap(item => item.resultRef === undefined ? [] : [item.resultRef]),
       bindings: this.bindings(row.task_id).map(binding => ({
         requestId: binding.request_id,
         ...(binding.user_seq === null ? {} : { userSeq: binding.user_seq }),
@@ -1627,8 +1609,9 @@ export class WorkStore {
     const bindings = this.sessionBindings(sessionId)
     const actions = this.conversationActions(sessionId)
     const discussionTaskIds = this.discussionTasks(sessionId)
-    const involved = new Set([...discussionTaskIds, ...bindings.map(b => b.task_id), ...actions.map(card => card.taskId)])
-    const tasks = this.personalTasks(sessionId).filter(row => row.session_id === sessionId || involved.has(row.task_id))
+    const involved = new Set([...discussionTaskIds, ...actions.map(card => card.taskId)])
+    for (const binding of bindings) if (binding.task_id !== null) involved.add(binding.task_id)
+    const tasks = this.personalTasks(sessionId, { involved: [...involved] })
     const { plans, results } = conversationCards(this.db, sessionId, tasks)
     const statusByTask = new Map(tasks.map(task => [task.task_id, task.status]))
     return {

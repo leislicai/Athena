@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { fingerprint } from './collaboration.ts'
+import { fingerprint, importFrame } from './collaboration.ts'
 import { TranslationLab } from './lab.ts'
 import { WorkLedger } from './ledger.ts'
 import type { Readback } from './readback.ts'
@@ -60,15 +60,23 @@ export class TranslationStore {
 
   currentInstructions(session: string, task: string) {
     const frame = this.intent(session, task)
-    const state=this.ledger.state(session,task)
-    const entries: { key: string; quote: string; requestId: string; previous?: string }[] = Object.values(frame?.active ?? {}).map(item => {
+    const state = this.ledger.storedState(session, task) ?? importFrame(frame)
+    const changes = Object.values(frame?.active ?? {}).map(item => {
       const suffix = '/' + item.key
-      const replaced = item.replaces?.endsWith(suffix) ? item.replaces.slice(0,-suffix.length) : undefined
-      const prior = replaced && this.db.prepare('SELECT frame FROM athena_intent_revisions WHERE session_id=? AND task_id=? AND request_id=?')
-        .get(session, task, replaced)
-      const previous = prior ? (JSON.parse(String(prior.frame)) as IntentFrame).active[item.key] : undefined
+      return { item, replaced: item.replaces?.endsWith(suffix) ? item.replaces.slice(0, -suffix.length) : undefined }
+    })
+    const requests = changes.flatMap(({ replaced }) => replaced ? [replaced] : [])
+    const prior = new Map<string, IntentFrame>()
+    if (requests.length) {
+      const rows = this.db.prepare(`SELECT request_id,frame FROM athena_intent_revisions
+        WHERE session_id=? AND task_id=? AND request_id IN (SELECT value FROM json_each(?))`)
+        .all(session, task, JSON.stringify(requests)) as { request_id: string; frame: string }[]
+      for (const row of rows) prior.set(row.request_id, JSON.parse(row.frame) as IntentFrame)
+    }
+    const entries: { key: string; quote: string; requestId: string; previous?: string }[] = changes.map(({ item, replaced }) => {
+      const previous = replaced ? prior.get(replaced)?.active[item.key] : undefined
       return { key: item.key, quote: item.quote, requestId: item.requestId,
-        ...(previous && previous.id === item.replaces ? {previous:previous.quote} : {}) }
+        ...(previous && previous.id === item.replaces ? { previous: previous.quote } : {}) }
     })
     for (const item of frame?.conditions ?? []) {
       entries.push({ key: item.test === 'review' && item.proposed ? 'proposed' : 'condition',

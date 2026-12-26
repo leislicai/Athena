@@ -18,14 +18,7 @@ export class GoalPlanning {
 
   /** @param goalId - stored goal identity. @returns current goal material references. */
   materials(goalId: string): AthenaResourceLinkValue[] {
-    const items: AthenaResourceLinkValue[] = []
-    let cursor: string | undefined
-    do {
-      const page = this.library.links('goal', goalId, cursor)
-      items.push(...page.items)
-      cursor = page.nextCursor
-    } while (cursor !== undefined)
-    return items
+    return this.library.goalMaterials(goalId)
   }
 
   /** @param goalId - stored goal identity. @returns latest saved analysis. */
@@ -39,30 +32,26 @@ export class GoalPlanning {
   /** @param goalId - goal to analyze. @returns actual materials, outcomes and previous analysis. */
   async prepare(goalId: string, sessionId?: string): Promise<GoalPlanningContext> {
     const selected = this.materials(goalId)
-    const references = selected.map(link => ({ fileId: link.fileId, versionId: link.versionId, name: link.fileName }))
-    const tasks = (sessionId ? this.work.personalTasks(sessionId) : this.work.tasks()).filter(task => task.goal_id === goalId)
-    const outcomes: string[] = []
-    for (const task of tasks) {
-      const detail = this.work.detail(task)
-      outcomes.push(JSON.stringify({ title: task.title, objective: task.objective, status: task.status, results: detail.results, requirements: detail.requirements }))
-      let cursor: string | undefined
-      do {
-        const page = this.work.taskArtifactRecords(task.task_id, cursor)
-        for (const artifact of page.rows) references.push({ fileId: artifact.file_id, versionId: artifact.version_id, name: artifact.name })
-        cursor = page.nextCursor
-      } while (cursor !== undefined)
+    const { outcomes, sources } = this.work.goalHistory(goalId, sessionId)
+    const references = new Map<string, AthenaGoalAnalysis['sources'][number]>()
+    const citations = new Map<string, AthenaResourceLinkValue>()
+    for (const link of selected) {
+      const key = JSON.stringify([link.fileId, link.versionId])
+      references.set(key, { fileId: link.fileId, versionId: link.versionId, name: link.fileName })
+      // The first explicit citation still limits reading when a task also produced the same version.
+      if (!citations.has(key)) citations.set(key, link)
     }
-    const unique = [...new Map(references.map(ref => [`${ref.fileId}:${ref.versionId}`, ref])).values()]
+    for (const source of sources) references.set(JSON.stringify([source.fileId, source.versionId]), source)
     const documents: string[] = []
-    for (const source of unique) {
-      const citation = selected.find(ref => ref.fileId===source.fileId && ref.versionId===source.versionId)
+    for (const [key, source] of references) {
+      const citation = citations.get(key)
       const value = await this.library.readAllContent(source.fileId, source.versionId, citation)
       documents.push(`资料《${source.name}》\n${value.content}`)
     }
     const previous = this.read(goalId)
-    return { sources: unique, text: [
+    return { sources: [...references.values()], text: [
       '以下是本轮选定的业务材料与工作结果，结合目标分析它们的含义。',
-      ...documents, '关联工作与处理结果', ...outcomes,
+      ...documents, '关联工作与处理结果', ...outcomes.map(outcome => JSON.stringify(outcome)),
       previous === undefined ? '本轮为首次目标分析。' : `上轮分析\n${JSON.stringify(previous)}`,
       '日常工作由 Athena 直接处理。可选的专业助手与职责', ...BUILTIN_ASSISTANTS.filter(assistant => assistant.category !== 'general').map(assistant => `${assistant.name}：${assistant.description}`),
       '可参考的专业方法', ...BUILTIN_SKILLS.map(skill => `${skill.name}\n${skill.content}`),

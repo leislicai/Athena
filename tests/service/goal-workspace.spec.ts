@@ -34,6 +34,71 @@ async function fixture() {
   return { db, work, goals, goalId, main, side, read, save, planning, file, library }
 }
 
+it('batches only visible goal history with the same result, requirement and attachment order as detail', async () => {
+  const { db, work, main, side, goalId } = await fixture()
+  const create = (title: string, sessionId: string, goal = goalId) =>
+    work.createTask({ title, sessionId, goalId: goal, objective: title, complex: false }).task_id
+  const primary = create('Visible', side)
+  const first = work.startExecution({ taskId: primary, sessionId: side }).execution_id
+  work.finalizeResult(first, { messageSeq: 2, report: { status: 'done', summary: 'First attempt' } })
+  work.requestChanges(primary, first, 'Update')
+  const second = work.startExecution({ taskId: primary, sessionId: side }).execution_id
+  work.finalizeResult(second, { messageSeq: 3, report: { status: 'done', summary: 'Second attempt' } })
+  work.addRequirement(primary, 'Check', 'user')
+  db.exec("UPDATE executions SET started_at='same'; UPDATE task_requirements SET created_at='same'")
+  const prepare = vi.spyOn(db, 'prepare')
+  const read = () => {
+    prepare.mockClear()
+    const history = work.goalHistory(goalId, main)
+    return { history, count: prepare.mock.calls.length }
+  }
+  try {
+    const before = read()
+    for (let n = 0; n < 55; n++) create('Linked ' + n, main)
+    create('Another goal', main, 'different')
+    create('Foreign', 'other-main')
+    work.addSideSession(main, 'compare', 'experiment')
+    db.exec("INSERT INTO tr_experiment VALUES ('experiment','{}','first','digest')")
+    create('Comparison', 'experiment')
+    db.exec(`INSERT INTO library_files(file_id,name,source_kind,current_version_id,created_at,updated_at)
+      WITH RECURSIVE files(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM files WHERE n<57)
+      SELECT 'f'||n,'Memo '||n,'imported','v'||n,'a','a' FROM files;
+      INSERT INTO library_file_versions(version_id,file_id,version_number,sha256,bytes,mime_type,storage_locator,created_at)
+        SELECT current_version_id,file_id,1,'test',10,'text/plain','unused','a' FROM library_files`)
+    for (let n = 1; n <= 57; n++) work.registerArtifact({ taskId: primary, executionId: second, fileId: 'f' + n,
+      versionId: 'v' + n, description: 'Memo', kind: n % 2 ? 'process' : 'deliverable' })
+    const { history, count } = read()
+    expect(count).toBe(before.count)
+    const visible = work.personalTasks(main).filter(task => task.goal_id === goalId)
+    expect(visible).toHaveLength(56)
+    expect(history.outcomes).toEqual(visible.map(task => {
+      const { title, objective, status, results, requirements } = work.detail(task)
+      return { title, objective, status, results, requirements }
+    }))
+    expect(history.sources).toEqual(work.taskArtifactRecords(primary, undefined, 100).rows.map(row => ({
+      fileId: row.file_id, versionId: row.version_id, name: row.name,
+    })))
+    expect(work.goalHistory(goalId, side)).toEqual(history)
+    db.prepare("INSERT INTO athena_side_state VALUES (?,'deleted')").run(side)
+    expect(work.goalHistory(goalId, side)).toEqual({ outcomes: [], sources: [] })
+    db.prepare("UPDATE executions SET result_ref_json='invalid' WHERE execution_id=?").run(first)
+    expect(() => work.goalHistory(goalId, main)).toThrow()
+  } finally { prepare.mockRestore() }
+})
+
+it('keeps an explicit excerpt when the same exact version is also a work output', async () => {
+  const { work, library, file, planning, side, main, goalId } = await fixture()
+  const ref = await file('notes.md', 'Allowed sentence. Hidden remainder.')
+  const taskId = work.createTask({ title: 'Linked', sessionId: side, goalId, objective: 'Read', complex: false }).task_id
+  const executionId = work.startExecution({ taskId, sessionId: side }).execution_id
+  work.registerArtifact({ taskId, executionId, ...ref, description: 'Note', kind: 'process' })
+  library.link({ ...ref, targetKind: 'goal', targetId: goalId, purpose: 'passage', excerpt: 'Allowed sentence.' })
+  const context = await planning.prepare(goalId, main)
+  expect(context.sources).toEqual([{ ...ref, name: 'notes.md' }])
+  expect(context.text.match(/Allowed sentence\./g)).toHaveLength(1)
+  expect(context.text).not.toContain('Hidden remainder')
+})
+
 it('invalidates an open goal material selection when the passage changes in place', async () => {
   const { goalId, library, file, read, save, planning } = await fixture()
   const ref = await file('notes.md','early statement\nupdated statement')
@@ -172,6 +237,23 @@ it('rolls back partial edits, rejects stale edits and safely replays the same se
   save(first.selection, [b])
   goals.confirmAchieved(goalId, 1)
   expect(() => save(read().selection, [])).toThrow(/read-only/)
+})
+
+it('batches the three latest interruptions and the highest priority next step without swapping their order', async () => {
+  const { db, work, goalId, main, side } = await fixture()
+  const ids = Array.from({ length: 5 }, (_, i) => {
+    const task = work.createTask({ title: 'Item ' + i, objective: 'Check', complex: false, sessionId: i % 2 ? side : main, goalId })
+    db.prepare('UPDATE tasks SET status=?, updated_at=? WHERE task_id=?')
+      .run(i === 0 ? 'blocked' : 'interrupted', String(i), task.task_id)
+    return task.task_id
+  })
+  const prepare = vi.spyOn(db, 'prepare')
+  try {
+    const overview = goalOverview(work, main, goalId, [])
+    expect(overview.nextTask?.taskId).toBe(ids[0])
+    expect(overview.blockedTasks?.map(item => item.taskId)).toEqual([ids[4], ids[3], ids[2]])
+    expect(prepare.mock.calls.length).toBeLessThanOrEqual(4)
+  } finally { prepare.mockRestore() }
 })
 
 it('ranks personal actions before recency, includes earlier pages, and never infers achievement', async () => {

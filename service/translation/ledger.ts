@@ -35,9 +35,13 @@ export class WorkLedger {
     delete state.turns
     return state
   }
-  state(owner: string,task: string | null) {
-    const w=this.find(owner,task)
-    return w ? this.at(w.id,w.head) : importFrame(this.legacy.intent(owner,task))
+  /** Readers that already hold the legacy frame can reuse it when this work predates the ledger. */
+  storedState(owner: string, task: string | null) {
+    const work = this.find(owner, task)
+    return work ? this.at(work.id, work.head) : undefined
+  }
+  state(owner: string, task: string | null) {
+    return this.storedState(owner, task) ?? importFrame(this.legacy.intent(owner, task))
   }
   private save(w: Work, state: Collaboration, event: string) {
     const rev=w.head+1

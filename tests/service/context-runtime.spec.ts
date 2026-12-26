@@ -305,9 +305,10 @@ describe('Athena execution and request context snapshots', () => {
     let finishRead!: () => void
     const readBegan = new Promise<void>((resolve) => { beganRead = resolve })
     const releaseRead = new Promise<void>((resolve) => { finishRead = resolve })
-    const originalRead = library.readAllText.bind(library)
+    // Pause at the context service boundary, independent of how the library decodes a version.
+    const originalRead = library.readAllContent.bind(library)
     library.requestRefsForContext = () => [{ fileId: file.file.fileId, versionId: file.version.versionId, purpose: 'captured' }]
-    library.readAllText = async (...args) => {
+    library.readAllContent = async (...args) => {
       beganRead()
       await releaseRead
       return originalRead(...args)
@@ -315,7 +316,7 @@ describe('Athena execution and request context snapshots', () => {
     const pending = context.augmentContext(binding, { kind: 'enter', messages: [createUserMessage({
       source: { kind: 'user', rpcId: 'request-race' }, content: [{ type: 'text', text: 'Continue.' }],
     })] }, { modelSelection: { provider: 'test', model: 'test' } as never, signal: new AbortController().signal, turn: 1, step: 0 })
-    await readBegan
+    expect(await Promise.race([readBegan.then(() => true), pending.then(() => false)])).toBe(true)
     work.updateTask(task.task_id, { title: 'Changed during read', objective: 'New objective' })
     library.setSelection(task.task_id, [], fileSelection.selectionRevision)
     finishRead()
@@ -326,6 +327,7 @@ describe('Athena execution and request context snapshots', () => {
     expect(snapshot.effective).toMatchObject({ title: 'Captured title', objective: 'Captured objective', summaryText: 'Captured summary.' })
     expect(snapshot.fileSelectionRevision).toBe(fileSelection.selectionRevision)
     expect(snapshot.files.map(row => row.fileId)).toEqual([file.file.fileId])
+    expect(snapshot.files.map(row => row.versionId)).toEqual([file.version.versionId])
   })
 
   it('protects memory selection with task and selection revisions and clears deleted ids', () => {

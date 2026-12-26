@@ -11,6 +11,94 @@ async function setup() {
   return { db, store, create }
 }
 
+it('loads all plan steps in one query and keeps the current version separate from the latest approval', async () => {
+  const { db, store, create } = await setup()
+  const taskId = create('Many plans')
+  const approved = store.createPlan(taskId, 'First', [{ stepId: 'a', title: 'First step' }], 1)
+  store.approvePlan(approved.plan_id, 1)
+  let proposal = store.createPlan(taskId, 'Next', [{ stepId: 'a', title: 'Second step' }], 2)
+  const prepare = vi.spyOn(db, 'prepare')
+  function read() {
+    prepare.mockClear()
+    const detail = store.detail(store.task(taskId)!)
+    return { detail, count: prepare.mock.calls.length }
+  }
+  try {
+    const before = read()
+    const loadHistory = vi.spyOn(store, 'plans')
+    for (let i = 3; i <= 30; i++) {
+      proposal = store.revisePlan(proposal.plan_id, proposal.version, 'Plan ' + i,
+        [{ stepId: 'z', title: 'First ' + i }, { stepId: 'a', title: 'Last ' + i }])
+    }
+    expect(loadHistory).not.toHaveBeenCalled()
+    loadHistory.mockRestore()
+    const { detail, count } = read()
+    expect(count).toBe(before.count)
+    expect(detail.plans).toHaveLength(30)
+    expect(detail.plan).toEqual(detail.plans[0])
+    expect(detail.plan?.steps.map(step => step.title)).toEqual(['First 30', 'Last 30'])
+    expect(detail.plans.at(-1)?.steps[0]?.title).toBe('First step')
+    expect(store.taskPlan(taskId)).toEqual(proposal)
+    expect(store.taskPlan(taskId, 1)?.plan_id).toBe(approved.plan_id)
+    expect(store.taskPlan(taskId, 31)).toBeUndefined()
+    expect(store.taskPlan(taskId, 1.5)).toBeUndefined()
+    expect(store.taskPlan(create('Unrelated'), 1)).toBeUndefined()
+  } finally { prepare.mockRestore() }
+})
+
+it('looks up replaced instructions once, within their original task and session', async () => {
+  const { db, store, create } = await setup()
+  const task = create('Changed instructions')
+  const previous = { revision: 1, kind: 'draft', active: {
+    pages: { id: 'one/pages', key: 'pages', requestId: 'one', quote: '10' },
+    input: { id: 'one/input', key: 'input', requestId: 'one', quote: 'v1' },
+  } } as const
+  store.translation.rememberIntent('main', task, 'one', previous)
+  store.translation.rememberIntent('main', task, 'two', { revision: 2, kind: 'draft', active: {
+    target: { id: 'two/target', key: 'target', requestId: 'two', quote: 'pilot' },
+  } })
+  for (const [session, taskId] of [['side', task], ['main', create('Unrelated')]] as const) {
+    store.translation.rememberIntent(session, taskId, 'other', { revision: 1, kind: 'draft', active: {
+      goal: { id: 'other/goal', key: 'goal', requestId: 'other', quote: 'private' },
+    } })
+  }
+  store.translation.rememberIntent('main', task, 'three', { revision: 3, kind: 'draft', active: {
+    goal: { id: 'three/goal', key: 'goal', requestId: 'three', quote: 'goal', replaces: 'other/goal' },
+    pages: { id: 'three/pages', key: 'pages', requestId: 'three', quote: '6', replaces: 'one/pages' },
+    input: { id: 'three/input', key: 'input', requestId: 'three', quote: 'v2', replaces: 'one/input' },
+    target: { id: 'three/target', key: 'target', requestId: 'three', quote: 'final', replaces: 'two/target' },
+  } })
+  const prepare = vi.spyOn(db, 'prepare')
+  try {
+    const items = store.translation.currentInstructions('main', task)
+    expect(items.map(item => [item.key, item.previous])).toEqual([
+      ['pages', '10'], ['input', 'v1'], ['target', 'pilot'], ['goal', undefined],
+    ])
+    expect(prepare.mock.calls.filter(([sql]) => sql.includes('FROM athena_intent_revisions'))).toHaveLength(2)
+  } finally { prepare.mockRestore() }
+})
+
+it('attaches instruction positions only to the right human request, task and surviving chat', async () => {
+  const { db, store, create } = await setup()
+  const id = create('Linked')
+  const task = store.task(id)!
+  const sources = ['own', 'before', 'continuation', 'other-task', 'other-chat', 'missing']
+  const instructions = vi.spyOn(store.translation, 'currentInstructions').mockReturnValue(
+    sources.map(requestId => ({ key: 'condition', requestId, quote: requestId })))
+  try {
+    store.upsertBinding({ requestId: 'own', sessionId: 'main', taskId: id, origin: 'human', userSeq: 1 })
+    store.upsertBinding({ requestId: 'before', sessionId: 'main', origin: 'human', userSeq: 2 })
+    store.upsertBinding({ requestId: 'continuation', sessionId: 'main', taskId: id, origin: 'plugin-continuation', userSeq: 3 })
+    store.upsertBinding({ requestId: 'other-task', sessionId: 'main', taskId: create('Other'), origin: 'human', userSeq: 4 })
+    store.upsertBinding({ requestId: 'other-chat', sessionId: 'side', taskId: id, origin: 'human', userSeq: 5 })
+    const read = () => store.detail(task).currentInstructions!
+    expect(read().map(item => item.userSeq)).toEqual([1, 2, undefined, undefined, undefined, undefined])
+    expect(read().some(item => 'requestId' in item)).toBe(false)
+    db.exec("INSERT INTO athena_side_state VALUES ('main','deleted')")
+    expect(read().every(item => item.userSeq === undefined)).toBe(true)
+  } finally { instructions.mockRestore() }
+})
+
 it('reads only open work for Today and batches the visible side-chat and main projections', async () => {
   const { db, store, create } = await setup()
   store.addSideSession('main', 'topic', 'side')
