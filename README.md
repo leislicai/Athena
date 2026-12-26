@@ -1,6 +1,6 @@
 # Athena
 
-[MITNC-1.1 · MIT + No Capture](LICENSE)
+[MITNC-1.0 · MIT + NO CLAUDE](LICENSE)
 
 **面向政企场景的个人 AI 工作助手。** Athena 把分散在不同对话里的资料、任务和成果，组织到可以持续跟进的工作中。
 
@@ -165,9 +165,11 @@ node vendor/deepseek-harness/apps/cli/lib/bin.js --profile athena --no-open --po
 
 ## 许可证与第三方代码
 
-Athena 的原创代码、文档及相关材料采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)。这是一份源码可用许可证，未获 OSI 开源认证。
+Athena 的原创代码、文档及相关材料采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。这是一份源码可用许可证，未获 OSI 开源认证。
 
-**NC 指 No Capture。** 第 2 条根据模型训练、研究限制和访问条件等行为，界定授权排除的 AI 机构及相关方。其他使用者遵守许可条件即可使用、修改、分发和商用。复制或分发本项目或其实质部分时，须保留版权声明、完整许可文本、SPDX 标识及相关署名。具体条件和例外以 [LICENSE](LICENSE) 原文为准。
+**NC 指 No Claude。** 第 2 条将 Anthropic, PBC 及该条界定的关联方、人员和系统排除在授权范围之外。其他使用者遵守许可条件即可使用、修改、分发和商用。再分发、再许可和衍生作品须继续遵守第 2 条。
+
+独立第三方可为自身与 Anthropic 无关的目的自行选择工具或服务。这不授予 Anthropic 或其关联方保留本项目内容或将其用于训练、评测、蒸馏等用途的权利。具体范围和条件以 [LICENSE](LICENSE) 原文为准。
 
 第三方代码和资源继续适用各自的许可证，包括以下组件。
 
