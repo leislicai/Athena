@@ -29,6 +29,14 @@
 | 操作体验 | 支持流式回答、并排聊天、深浅色和窄屏工作详情。快捷面板分为全部动态、待我处理和工作成果。执行进度置顶，成果可直接预览。悬浮球同步显示待处理数量、执行状态和新成果提示 |
 | 定时任务 | 在聊天中直接创建，或打开左侧时钟管理规则和运行记录。到点发送提醒原文或报告正文，支持附件、条件通知与仅记录 |
 
+### 流式回答与思考过程
+
+主聊、旁聊和快捷面板收到 DeepSeek 官方连接返回的思考文字后，会自动展开「正在思考」。可以在里面向上翻阅或手动收起。正文开始时自动折叠，点击回复上方的「思考过程」可回看。复制、编辑后复制、引用和聊天搜索只使用正文。其他服务商保留原来的进度提示。
+
+需要更快开始回答时，可以在「模型与连接」的当前模型下选择较低的「推理强度」，再点「设为默认」。选择会用于当前对话和新对话。可选档位由模型提供，关闭思考后没有思考文字。实际等待时间仍由模型和线路决定。
+
+明确要求分段的中文文章如果没有换行，符合条件的纯文本会在完成后按句分段供阅读。点击「查看原文」可核对原始排版，保存、复制和引用的文字保持原样。
+
 ### 语音输入
 
 第一次点击麦克风，选择「下载并准备」。Athena 会在运行服务的主机上下载并校验约 241 MB 的 SenseVoice 和语音检测模型，建议预留 1 GB 空间。可以关闭窗口等它准备好。准备完成后可离线识别，无需单独的语音 API 密钥。
@@ -138,8 +146,11 @@ node vendor/deepseek-harness/apps/cli/lib/bin.js --profile athena --no-open --po
 | `python3 scripts/athena.py test-translation` | 在临时目录独立验证[翻译层](docs/translation.md)，无需 DSH 或第三方包 |
 | `python3 scripts/athena.py test` | 同步并运行翻译层、客户端、服务、桌面入口和调度回归 |
 | `python3 scripts/athena.py build` | 同步后构建产物，检查类型和界面文案 |
+| `node tests/desktop/streaming.mjs` | 在已构建的 macOS 开发环境中打开临时 Electron 窗口，通过本机 SSE 模型验证主聊天、旁聊、快捷面板、停止、重连与重试。无需模型密钥 |
+| `node tests/desktop/streaming.mjs --deepseek --full-duration` | 用本机模拟服务复测长时间思考、短时间正文增长、历史回看和四段排版，见[桌面回归记录](docs/reviews/2026-12-26-macos-streaming.md) |
 | `python3 scripts/verify-athena-host.py` | 在临时副本中验证宿主重建和冲突保护 |
 | `node --experimental-transform-types scripts/benchmark-work.mjs` | 用合成工作、目标和交付版本测量查询次数与耗时 |
+| `node --experimental-transform-types scripts/benchmark-read-paths.mjs` | 同步源码并安装依赖后，用合成数据测量工作详情、目标分析上下文和资料分页的耗时与 SQL 准备次数 |
 | `node --experimental-transform-types scripts/benchmark-library.mjs` | 装配并安装依赖后，在临时目录测量长文本整篇读取和分页读取 |
 
 **升级 DSH** 时，先在独立副本核对插件接口、类型和宿主补丁，再运行构建、回归及界面验收。当前版本可从固定提交重建。新版本仍需逐一验证兼容性。详见[维护说明](docs/development.md)。
@@ -155,6 +166,7 @@ node vendor/deepseek-harness/apps/cli/lib/bin.js --profile athena --no-open --po
 
 ## 延伸阅读
 
+- [代码结构与读取性能评审](docs/reviews/2026-12-26-read-performance.md)
 - [工作检索、目标与交付版本复验报告](docs/reviews/2026-12-21-work-discovery.md)
 - [S05 资料库与二级页面](docs/delivery/2026-12-17-library-engineering.md)
 - [产品改造与演进计划](docs/plans/athena-roadmap.md)

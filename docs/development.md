@@ -42,6 +42,23 @@ DSH_BUILD_SKIP_NATIVE=1 python3 scripts/athena.py build
 
 在单独的 Athena 检出中试验升级，保留可工作的旧版本。逐项审阅补丁冲突、Cordis 服务生命周期、会话事件、模型接口与桌面集成。同步更新来源记录、补丁及兼容清单。先运行 `python3 scripts/verify-athena-host.py`，再执行完整构建与两组回归。仅修改哈希不能证明新版本可用。
 
+## Mac 流式回答的验证
+
+DeepSeek Messages 通过 `Accept-Encoding: identity` 请求未经压缩的 SSE，避免部分网关等到压缩缓冲区填满才转发。文件和模型列表请求保持原样。全新宿主通过 `scripts/bootstrap-host.py` 取得此补丁。
+
+已有开发环境若在本次更新后报告 `Host drift: packages/llm/llm-deepseek/...`，可在确认该包仍是固定版本的原始内容后，从 Athena 根目录仅应用该包的差异。以下命令用同一份宿主补丁核对并更新，遇到已有修改时应先复核差异。
+
+```sh
+git -C vendor/deepseek-harness diff --quiet fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159 -- packages/llm/llm-deepseek &&
+  git -C vendor/deepseek-harness apply --check --include='packages/llm/llm-deepseek/**' "$PWD/adapters/dsh/host.patch" &&
+  git -C vendor/deepseek-harness apply --include='packages/llm/llm-deepseek/**' "$PWD/adapters/dsh/host.patch" &&
+  python3 scripts/athena.py sync
+```
+
+构建完成后运行 `node tests/desktop/streaming.mjs`。脚本在独立的临时数据目录启动 Electron 和本机 SSE 服务，不使用个人资料或模型凭据。测试按照屏幕刷新时刻采样可见正文，要求末段发出之前至少看到两次增长。首次输出延迟从测试服务发送第一段公开正文算起，不包括模型推理等待。详见[流式回归记录](reviews/2026-12-26-macos-streaming.md)。
+
+加上 `--deepseek` 时，脚本禁用真实连接，在临时窗口用官方路由名称注册指向本机模拟服务的 DeepSeek 适配器，验证思考区与正文的分离和恢复。再加 `--full-duration` 可在主聊模拟约 37 秒后开始接收正文，期间三次检查上翻阅读与回到底部跟随。测试独立统计两个区域，要求先出现多帧思考文字，首个正文分块触发折叠。主聊返回单行长文，旁聊和快捷面板带原始段落。用 `ATHENA_STREAM_PROOF` 指定已有目录可保存模拟界面截图。
+
 ## 长期目标页的分层与验收
 
 - `service/goal/action.ts` 定义处理优先级。`service/goal/workspace.ts` 使用主聊与个人旁聊的全部关联工作决定主卡，同一优先级按更新时间和工作 ID 排序。列表分页不影响主卡。已关联工作都结束时，提示用户核对达成条件，目标状态仍由用户确认。
