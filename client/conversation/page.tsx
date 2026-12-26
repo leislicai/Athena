@@ -4,7 +4,8 @@ import { ComparisonNote, useLab } from './consultation.tsx'
 import { SummaryPreview } from './summary-preview.tsx'
 import { PlanEditor } from './plan-editor.tsx'
 import { ConversationProgress } from './work-receipt.tsx'
-import { ReplyContent } from './reply-content.tsx'
+import { StreamingReply } from './streaming-reply.tsx'
+import { ThinkingScope } from './thinking-panel.tsx'
 import css from './conversation.module.css'
 import { type ConversationPageProps } from './page-types.tsx'
 import { useTranscriptScroll } from './use-transcript-scroll.tsx'
@@ -27,11 +28,11 @@ export function ConversationPage({
 }: ConversationPageProps) {
   const { scroll, stick, above, setAbove } = useTranscriptScroll({ state, positions, topicId })
   const {
-    workState, records, tail, handledDraftQuoteRevision,
-    libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
+    workState, records,
+    libraryState, setPickerOpen, cards, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions,
+    messageResources, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   } = useChatState({ state, work, companion, goals, library, conversation, memory })
@@ -39,13 +40,12 @@ export function ConversationPage({
     attachmentOwners, finalReplies, requestIds, indexedTurns, finalTurns, shownOutputs, hasTranscript,
     quote, startedAt, showWorking, activeTurn, currentWork
   } = useTranscript({
-    state, workState, records, scroll, stick,
-    tail
+    state, workState, records, scroll, stick
   })
-  const { resultsFor, failed, failureText, notice } = useTurnCards({
-    handledDraftQuoteRevision, libraryState, setPickerOpen, cards, work, setPlans, workState,
-    setDetails, state, t, details
-  })
+  const turnCards = useTurnCards({ cards, work, files: workState.messageArtifacts, state })
+  const failed = state.phase === 'failed'
+  const failureText = state.sessionId === null ? t('error.conversation') : t('error.observe')
+  const notice = state.error === 'prompt' ? t('error.prompt') : null
   const {
     openPicker, pickerRelations, pickerFiles, setPickerMode, selectPickerRelation, togglePickerFile,
     changePickerVersion, confirmPicker, loadPickerMore
@@ -55,6 +55,10 @@ export function ConversationPage({
     work, goals, setDraftFiles, pickerRelationId, pickerLinksCursor
   })
   const question = usePendingQuestion(state.sessionId)
+  const canShowActivity = !question && !state.approvalIssue
+  const hasLiveReply = state.streaming.length > 0 || (canShowActivity && !!state.deepSeekThinking)
+  const showProgress = showWorking && canShowActivity && (activeTurn === undefined || !finalTurns.has(activeTurn))
+  const progress = activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)
   const comparison=workState.sideChats?.find(chat=>chat.sessionId===state.sessionId)
   const lab = useLab()
   const side = state.sideChatId
@@ -83,31 +87,32 @@ export function ConversationPage({
           </div>
           {(state.sideChatId || topicId?.startsWith('side:')) && <ComparisonNote t={t} chat={comparison} empty prepared={required!==undefined} />}
         </>) : (
-          <div className={css.messages}>
-            {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
-              {new Date(startedAt).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',
-                { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-            </time> : null}
-            {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
-            {renderTurnRow({
-              metricsFor: comparisonRows(state, finalReplies, comparison),
-              state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
-              resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
-              onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
-              library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
-              actions, finalTurns, shownOutputs, setEditing
-            })}
-            {!comparison?.labGroup && state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
-              t={t} sideChatId={state.sideChatId} sessionId={state.sessionId} request={conversation.reviewSummary}
-              busy={blocked || state.running || state.sending} latest={state.messages.at(-1)?.id ?? ''} />}
-            {tail !== undefined ? <article className={css.assistantMessage} data-streaming="true" aria-busy="true">
-              <span className={css.role}>{t('role.assistant')}</span>
-              <ReplyContent t={t} text={tail.text} streaming />
-            </article> : showWorking && !question && !state.approvalIssue && (activeTurn === undefined || !finalTurns.has(activeTurn)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
-              pending={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pending}
-              pendingFile={activeTurn === undefined ? undefined : state.turnWork?.get(activeTurn)?.pendingFile}
-              title={currentWork === undefined ? undefined : cards.tasks.get(currentWork.taskId)?.title} /> : null}
-          </div>
+          <ThinkingScope key={state.sessionId} scroll={scroll} stick={stick} setAbove={setAbove}>
+            <div className={css.messages}>
+              {startedAt ? <time className={css.date} dateTime={new Date(startedAt).toISOString()}>
+                {new Date(startedAt).toLocaleString(t('topics.search') === '搜索' ? 'zh-CN' : 'en-US',
+                  { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              </time> : null}
+              {comparison?.labGroup && <ComparisonNote t={t} chat={comparison} empty={false} />}
+              {renderTurnRow({
+                metricsFor: comparisonRows(state, finalReplies, comparison),
+                state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards,
+                ...turnCards, finalReplies, requestIds, indexedTurns, companion, openFile, preview,
+                onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
+                library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
+                actions, finalTurns, shownOutputs, setEditing
+              })}
+              {!comparison?.labGroup && state.sideChatId && state.sessionId && conversation.reviewSummary && <SummaryPreview key={state.sessionId}
+                t={t} sideChatId={state.sideChatId} sessionId={state.sessionId} request={conversation.reviewSummary}
+                busy={blocked || state.running || state.sending} latest={state.messages.at(-1)?.id ?? ''} />}
+              {hasLiveReply
+                ? <StreamingReply t={t} state={state} conversation={conversation} scroll={scroll} stick={stick}
+                  className={css.assistantMessage} labelClass={css.role} />
+                : showProgress && <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
+                  pending={progress?.pending} pendingFile={progress?.pendingFile}
+                  title={currentWork === undefined ? undefined : cards.tasks.get(currentWork.taskId)?.title} />}
+            </div>
+          </ThinkingScope>
         )}
       </div>
       {renderChatComposer({

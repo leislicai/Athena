@@ -52,4 +52,18 @@ describe('shared model state', () => {
     await fixture.store.refresh()
     expect(fixture.store.getSnapshot()).toBe(snapshot)
   })
+
+  it('leaves the whole workspace alone for stream updates but still follows model selection', async () => {
+    const fixture = modelConnectionsFixture()
+    stores.push(fixture.store)
+    await fixture.store.start()
+    const previous = fixture.store.getSnapshot()
+    for (let i = 0; i < 100; i++) fixture.conversation.notify()
+    expect(fixture.store.getSnapshot()).toBe(previous)
+    Object.assign(fixture.conversation.getSnapshot(), { modelSelection: {
+      next: { provider: 'test', model: 'm1', reasoningEffort: 'low' },
+    } })
+    fixture.conversation.notify()
+    expect(fixture.store.getSnapshot().current?.reasoningEffort).toBe('low')
+  })
 })

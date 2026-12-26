@@ -64,11 +64,10 @@ export function useQuickDetail({
     if (!isConversation) heading.current?.focus({ preventScroll: true })
   }, [isConversation, route.kind, taskId])
 
-  const tail = workingHere ? state.streaming.at(-1)?.text : undefined
   const lastMessage = messages.at(-1)?.id
   useEffect(() => {
     if (isConversation && scroll.current !== null && stickToLatest.current) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [isConversation, lastMessage, tail, pending, workingHere])
+  }, [isConversation, lastMessage, pending, workingHere])
 
   function rememberListPosition(): void {
     if (route.kind === 'list') listPosition.current = scroll.current?.scrollTop ?? 0
@@ -79,5 +78,5 @@ export function useQuickDetail({
     setEnterError(false)
     setRoute({ kind: 'detail', task: next })
   }
-  return { rememberListPosition, showDetail, tail, pendingPlanVersion }
+  return { rememberListPosition, showDetail, pendingPlanVersion }
 }

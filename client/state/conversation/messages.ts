@@ -3,7 +3,9 @@ import { DeliveryCheck, DraftPresentation, SummaryPresentation } from './deliver
 import { DelegationRows } from './delegation.ts'
 import type { ContentBlock } from '@athena/platform/llm'
 import type { SessionEventLikeEntry } from '@athena/platform/api-session-controller/client'
-import { type ConversationMessage, type StreamingText } from './contracts.ts'
+import type { ConversationMessage, ConversationState, StreamingText } from './contracts.ts'
+import { liveDeepSeek, settledThinking } from './deepseek-thinking.ts'
+import { requestedParagraphs } from './paragraphs.ts'
 
 // Old transcripts and remote sessions may not carry the optional work snapshot.
 function questionHint(source: unknown) {
@@ -62,6 +64,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
   let audit = new DeliveryCheck()
   let shownCheck: string | undefined
   let hasUserMessage = false
+  let paragraphCount: number | undefined
   let turnSeq: number | undefined
   let answered = false
   let partial = ''
@@ -183,6 +186,8 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       answered = false
       partial = ''
       hasUserMessage = true
+      const prompt = textOf(event.data.content)
+      paragraphCount = requestedParagraphs(prompt)
       requestId = 'rpcId' in event.data.source ? String(event.data.source.rpcId) : undefined
       receipt.human(requestId)
       draft.human(requestId)
@@ -190,7 +195,7 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       shownCheck = undefined
       const labPlan=requestId && plans.get(requestId)
       const labReader=requestId && readers.get(requestId)
-      messages.push({ id: String(event.seq), role: 'user', text: textOf(event.data.content), ...turn,...(labPlan?{labPlan}:{}),...(labReader?{labReader}:{}), ...(requestId === undefined ? {} : { requestId }) })
+      messages.push({ id: String(event.seq), role: 'user', text: prompt, ...turn,...(labPlan?{labPlan}:{}),...(labReader?{labReader}:{}), ...(requestId === undefined ? {} : { requestId }) })
       continue
     }
     if (event.type === 'assistant/attempt' && hasUserMessage) {
@@ -223,7 +228,11 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
       // textOf intentionally excludes tool-call blocks, so no raw tool input
       // becomes transcript text.
       const choices = hint && hint.requestId === requestId && text.includes(hint.question) ? hint.options : undefined
+      const directReply = hasUserMessage && !answered && !intermediate && !audit.text && text.trim() !== ''
+      const thinking = directReply ? settledThinking(event.data) : undefined
       messages.push({ id: String(event.seq), role: 'assistant', text, ...turn,
+        ...(thinking ? { deepSeekThinking: thinking } : {}),
+        ...(directReply && paragraphCount ? { paragraphCount } : {}),
         ...(!intermediate && audit.fileNote ? {labReview:{outcome:'file',detail:audit.fileNote}} : {}),
         ...(event.data.message.content.some(block => block.type === 'tool-call') ? { intermediate: true } :
           { settled: true, ...(choices ? { clarificationOptions: choices } : {}), ...(cards.length ? {scheduleCards: cards}:{}), ...(answered ? { supplemental: true } : {}) }) })
@@ -234,29 +243,43 @@ export function messagesOf(entries: readonly SessionEventLikeEntry[]): Conversat
 }
 
 /**
- * Incremental projection of the current human turn. Never retain reasoning
- * text, tool arguments or chunks from retired attempts in the view model.
+ * Incremental projection of the current human turn. Keep the provider's
+ * optional thinking output separate from the answer and drop retired attempts.
  */
 export class LiveReply {
+  /** Durable identity of the open turn, also used by filtered chat views. */
+  readonly turnSeq: number | undefined
   private turn: number | undefined
   private accepting = false
   private attempt: string | undefined
   private readonly blocks = new Map<number, string>()
+  private deepSeek = false
+  private thought = ''
+  private thoughtBlock: number | undefined
+  private startedAt: number | undefined
+  private endedAt: number | undefined
   thinking = false
+
+  /** Only an eligible human turn with live activity can precede the control channel. */
+  get attemptId(): string | undefined { return this.attempt }
 
   private clear(): void {
     this.attempt = undefined
     this.blocks.clear()
+    this.thought = ''
+    this.thoughtBlock = this.startedAt = this.endedAt = undefined
     this.thinking = false
   }
 
   /** Restore a fresh binding, a repaired history window or an attempt settlement. */
-  constructor(entries: readonly SessionEventLikeEntry[]) {
+  constructor(entries: readonly SessionEventLikeEntry[], lastUsedProvider?: string) {
     const start = entries.findLastIndex(row => row.type === 'event'
       && (row.event.type === 'turn/start' || row.event.type === 'turn/end'))
     const head = entries[start]
     if (head?.type !== 'event' || head.event.type !== 'turn/start') return
+    this.turnSeq = head.event.seq
     this.turn = head.event.data.turn
+    this.deepSeek = liveDeepSeek(entries, lastUsedProvider)
     const receipt = new SummaryPresentation()
     const draft = new DraftPresentation()
     let audit = new DeliveryCheck()
@@ -308,16 +331,30 @@ export class LiveReply {
       this.attempt = String(attemptId)
     }
     if (chunk.type === 'reasoning-delta') {
-      if (this.thinking || this.blocks.size > 0) return false
+      if (this.blocks.size > 0 || (this.thinking && !this.deepSeek)) return false
       this.thinking = true
+      if (this.deepSeek) {
+        this.startedAt ??= row.event.time
+        if (this.thought && this.thoughtBlock !== chunk.index) this.thought += '\n'
+        this.thoughtBlock = chunk.index
+        this.thought += chunk.text
+      }
       return true
     }
+    if (this.thinking) this.endedAt = row.event.time
     this.thinking = false
     this.blocks.set(chunk.index, (this.blocks.get(chunk.index) ?? '') + chunk.text)
     return true
   }
 
-  /** Only public text is rendered, in provider block order. */
+  /** Capture an immutable prefix, never a reference to the mutable attempt. */
+  thinkingSnapshot(): ConversationState['deepSeekThinking'] {
+    if (!this.thought || this.attempt === undefined) return
+    const text = this.thought
+    return { attemptId: this.attempt, read: () => text, startedAt: this.startedAt, endedAt: this.endedAt }
+  }
+
+  /** Only answer text is rendered, in provider block order. */
   snapshot(): StreamingText[] {
     if (this.attempt === undefined || !this.blocks.size) return []
     const text = [...this.blocks.entries()].sort(([a], [b]) => a - b).map(([, value]) => value).join('\n')

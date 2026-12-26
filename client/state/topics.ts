@@ -44,6 +44,7 @@ export function topicState(state: ConversationState, requests: readonly string[]
   const running = state.running && state.activeTurnSeq !== undefined && messages.some(row =>
     row.role === 'user' && row.turnSeq === state.activeTurnSeq)
   return { ...state, messages, running, activeTurnSeq: running ? state.activeTurnSeq : undefined,
+    deepSeekThinking: running ? state.deepSeekThinking : undefined,
     streaming: running ? state.streaming : [], thinking: running && !!state.thinking, approvalIssue: running ? state.approvalIssue : undefined }
 }
 

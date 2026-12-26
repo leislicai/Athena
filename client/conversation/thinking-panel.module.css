@@ -1,0 +1,52 @@
+.panel {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--athena-text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--athena-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.toggle:hover { color: var(--athena-text); background: var(--athena-hover); }
+.panel :is(.toggle, .body):focus-visible { outline: none; box-shadow: var(--athena-focus-ring); }
+.toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.elapsed { font-variant-numeric: tabular-nums; }
+.pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--athena-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse { animation: pulse 1.4s ease-in-out infinite alternate; }
+}
+@keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
+
+.body {
+  box-sizing: border-box;
+  margin: 4px 0 8px 8px;
+  padding-inline: 12px;
+  border-inline-start: 2px solid var(--athena-border);
+  line-height: 20px;
+  /* At the live edge keep the top line whole even in a small window. */
+  max-height: min(32dvh, 10lh);
+  max-height: clamp(3lh, round(down, 32dvh, 1lh), 10lh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+:global([data-chat-page]) .body { font-size: 14px; line-height: 23px; }

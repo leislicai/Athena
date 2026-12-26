@@ -1,8 +1,10 @@
 /** Athena provider list and model connection details. */
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { SettingsPathOpView } from '@athena/platform/api-remotes/client'
+import type { ModelCatalogModel } from '@athena/platform/api-session-controller/types'
 import type { AthenaKey } from '../locales.ts'
 import type { SharedConversation } from '../state/shared-conversation.ts'
+import { useConversationView } from '../state/conversation/use-view.ts'
 import type { ModelConnectionsStore, ProviderConnectionView } from '../state/model-connections.ts'
 import { SettingsPane } from './panes.tsx'
 import { CatalogCard } from './catalog-card.tsx'
@@ -111,6 +113,39 @@ function checkedAge(t: (key: AthenaKey) => string, checkedAt: string): string {
   return t('connections.daysAgo').replace('{n}', String(Math.floor(minutes / 1440)))
 }
 
+/** Stage the choice locally. DSH applies it to the session and saves the default on explicit submission. */
+function ModelChoice({ t, model, current, isDefault, effort, defaultEffort, disabled, apply }: {
+  t: (key: AthenaKey) => string
+  model: ModelCatalogModel
+  current: boolean
+  isDefault: boolean
+  effort: string | undefined
+  defaultEffort: string | undefined
+  disabled: boolean
+  apply: (effort: string | undefined) => void
+}) {
+  const options = model.reasoning?.efforts ?? []
+  const [draft, setDraft] = useState(effort)
+  const selected = options.some(option => option.id === draft) ? draft : effort
+  const canChoose = current && options.length > 1 && options.some(option => option.id === effort)
+  const unchanged = isDefault && current && selected === effort && selected === defaultEffort
+  return <div className={css.model}>
+    <span className={css.wrap}>{model.name || model.id}{model.name === model.id ? null : <small>{model.id}</small>}</span>
+    <div className={css.tags}>{isDefault && <small>{t('connections.default')}</small>}
+      {current && <small>{t('connections.current')}</small>}</div>
+    {canChoose && <label className={css.effort}>{t('connections.effort')}
+      <select value={selected} disabled={disabled} onChange={event => setDraft(event.currentTarget.value)}>
+        {options.map(({ id, name }) => <option key={id} value={id}>
+          {id === 'off' || id === 'low' || id === 'medium' || id === 'high' || id === 'max'
+            ? t(`connections.effort.${id}`) : name}
+        </option>)}
+      </select>
+    </label>}
+    <button type="button" disabled={disabled || unchanged} onClick={() => apply(selected)}>{t('connections.setDefault')}</button>
+    {canChoose && <small className={css.scope}>{t('connections.effortScope')}</small>}
+  </div>
+}
+
 function ProviderDetails({ t, store, provider, conversation, editRequest }: {
   t: (key: AthenaKey) => string
   store: ModelConnectionsStore
@@ -120,7 +155,7 @@ function ProviderDetails({ t, store, provider, conversation, editRequest }: {
 }) {
   const settings = useSyncExternalStore(store.settings.store.subscribe, store.settings.store.getSnapshot)
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const conversationState = useSyncExternalStore(conversation.subscribe, conversation.getSnapshot)
+  const conversationState = useConversationView(conversation)
   const namespace = settings.namespaces.get(provider.row.entry.settingsNs)
   const value = namespace === undefined ? undefined : store.schema.getPath(namespace.value, provider.row.entry.settingsPath)
   const baseURL = typeof value === 'object' && value !== null && 'baseURL' in value && typeof value.baseURL === 'string'
@@ -201,15 +236,17 @@ function ProviderDetails({ t, store, provider, conversation, editRequest }: {
       {models.length === 0 ? <p>{t(provider.models.length ? 'prefs.noResults' : 'connections.noModels')}</p> : models.map((model) => {
         const isDefault = state.catalog?.default.provider === provider.provider && state.catalog.default.model === model.id
         const current = state.current?.provider === provider.provider && state.current.model === model.id
-        return <div className={css.model} key={model.id}><span className={css.wrap}>{model.name || model.id}
-          {model.name === model.id ? null : <small>{model.id}</small>}</span>
-        <div className={css.tags}>{isDefault ? <small>{t('connections.default')}</small> : null}
-          {current ? <small>{t('connections.current')}</small> : null}</div>
-        <button type="button" disabled={busy || editing || isDefault || conversationState.sessionId === null} onClick={() => {
-          void conversation.selectModel({ provider: provider.provider, model: model.id,
-            ...model.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: model.reasoning.defaultEffort } })
-            .then(() => store.refresh())
-        }}>{t('connections.setDefault')}</button></div>
+        const defaultEffort = (isDefault ? state.catalog?.default.reasoningEffort : undefined) ?? model.reasoning?.defaultEffort
+        const effort = current ? state.current?.reasoningEffort ?? model.reasoning?.defaultEffort : defaultEffort
+        return <ModelChoice key={JSON.stringify([conversationState.sessionId, model.id, current, effort])}
+          t={t} model={model} isDefault={isDefault} current={current} effort={effort} defaultEffort={defaultEffort}
+          disabled={busy || editing || conversationState.sessionId === null || conversationState.running || conversationState.sending}
+          apply={reasoningEffort => {
+            setBusy(true)
+            void conversation.selectModel({ provider: provider.provider, model: model.id,
+              ...(reasoningEffort === undefined ? {} : { reasoningEffort }) })
+              .then(() => store.refresh()).finally(() => setBusy(false))
+          }} />
       })}
       {conversationState.modelError ? <p className={ui.error} role="alert">{t('connections.actionError')}</p> : null}
     </section>

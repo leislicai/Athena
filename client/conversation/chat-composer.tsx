@@ -8,7 +8,6 @@ import { type ConversationPageProps } from './page-types.tsx'
 import type { useTranscriptScroll } from './use-transcript-scroll.tsx'
 import type { useChatState } from './use-chat-state.tsx'
 import type { useTranscript } from './use-transcript.tsx'
-import type { useTurnCards } from './use-turn-cards.tsx'
 import type { useChatResources } from './use-chat-resources.tsx'
 
 type Inputs = { comparisonBlocked:boolean; assistantTaskId: string | null; companion: ConversationPageProps['companion'] }
@@ -16,7 +15,7 @@ type Inputs = { comparisonBlocked:boolean; assistantTaskId: string | null; compa
   & Pick<ReturnType<typeof useTranscriptScroll>, 'above' | 'stick' | 'setAbove' | 'scroll'>
   & Pick<ReturnType<typeof useChatState>, 'memoryState' | 'libraryState' | 'setDraft' | 'draftFiles' | 'setDraftFiles' | 'messageResources'>
   & Pick<ReturnType<typeof useTranscript>, 'hasTranscript' | 'quote'>
-  & Pick<ReturnType<typeof useTurnCards>, 'failed' | 'failureText' | 'notice'>
+  & { failed: boolean; failureText: string; notice: string | null }
   & Pick<ReturnType<typeof useChatResources>, 'openPicker'>
 
 /** chat composer. */

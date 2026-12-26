@@ -5,15 +5,16 @@ import { Fragment } from 'react'
 import { WorkActionCard } from '../conversation/work-action-card.tsx'
 import { ConversationProgress, WorkReceipt } from '../conversation/work-receipt.tsx'
 import { ReplyContent } from '../conversation/reply-content.tsx'
+import { StreamingReply } from '../conversation/streaming-reply.tsx'
+import { ThinkingPanel } from '../conversation/thinking-panel.tsx'
 import css from './quick.module.css'
 import { Icon, type QuickPanelProps } from './quick-panel-types.tsx'
 import type { useQuickRoute } from './use-quick-route.tsx'
-import type { useQuickDetail } from './use-quick-detail.tsx'
 import type { useQuickActions } from './use-quick-actions.tsx'
 
-type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadReceipt' | 'onOpenFile' | 'work' | 'onOpenInWorkspace'>
-  & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere' | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies'>
-  & Pick<ReturnType<typeof useQuickDetail>, 'tail'>
+type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'conversation' | 'onDraftChange' | 'onReadReceipt' | 'onOpenFile' | 'work' | 'onOpenInWorkspace'>
+  & Pick<ReturnType<typeof useQuickRoute>, 'task' | 'currentDetail' | 'messages' | 'workingHere' | 'isNew' | 'busyElsewhere'
+    | 'requestIds' | 'bindings' | 'newSubmitting' | 'visibleReplies' | 'scroll' | 'stickToLatest'>
   & Pick<ReturnType<typeof useQuickActions>, 'draftId' | 'draft'>
   & { answering: boolean; closed: boolean; library: QuickPanelProps['library'] }
 
@@ -21,9 +22,13 @@ type Inputs = Pick<QuickPanelProps, 't' | 'state' | 'onDraftChange' | 'onReadRec
 export function renderQuickTranscript({
   answering, closed, library,
   task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state,
-  onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
+  onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, conversation, scroll, stickToLatest,
   newSubmitting, visibleReplies
 }: Inputs) {
+  const hasLiveReply = workingHere && (state.streaming.length > 0 || (!!state.deepSeekThinking && !state.approvalIssue))
+  const showProgress = (workingHere || (isNew && newSubmitting)) && !state.approvalIssue && !hasLiveReply
+    && !messages.some(message => message.turnSeq === state.activeTurnSeq && visibleReplies.has(message.id))
+  const progress = state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)
   return (
     <>
       {task === undefined ? null : <section className={css.chatContext}>
@@ -48,7 +53,8 @@ export function renderQuickTranscript({
         : <Fragment key={message.id}><article className={message.role === 'user' ? `${css.reply} ${css.replyUser}` : css.reply}>
           <span className={css.label}>{t(message.role === 'user' ? 'role.user' : message.supplemental ? 'messages.followUp' : 'role.assistant')}</span>
           {message.role === 'assistant' ? <>
-            <ReplyContent t={t} text={message.text} />
+            {message.deepSeekThinking && <ThinkingPanel t={t} output={message.deepSeekThinking} turnSeq={message.turnSeq} />}
+            <ReplyContent t={t} text={message.text} paragraphCount={message.paragraphCount} />
             {(() => {
               if (message.turnSeq === undefined || message.supplemental) return null
               const requestId = requestIds.get(message.turnSeq) ?? bindings.find(binding => binding.turnSeq === message.turnSeq)?.requestId
@@ -71,13 +77,11 @@ export function renderQuickTranscript({
           <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => onOpenInWorkspace(card.taskId, false)} onOpenFile={onOpenFile} />
         ))}
         </Fragment>)}
-      {answering ? null : tail !== undefined ? <article className={css.reply} data-streaming="true" aria-busy="true">
-        <span className={css.label}>{t('role.assistant')}</span>
-        <ReplyContent t={t} text={tail} streaming />
-      </article> : (workingHere || (isNew && newSubmitting)) && !state.approvalIssue
-        && !messages.some(message => message.turnSeq === state.activeTurnSeq && visibleReplies.has(message.id)) ? <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
-        pending={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pending}
-        pendingFile={state.activeTurnSeq === undefined ? undefined : state.turnWork?.get(state.activeTurnSeq)?.pendingFile} /> : null}
+      {answering ? null : hasLiveReply
+        ? <StreamingReply t={t} state={state} conversation={conversation} scroll={scroll} stick={stickToLatest}
+          className={css.reply} labelClass={css.label} />
+        : showProgress && <ConversationProgress key={state.activeTurnSeq} t={t} thinking={!!state.thinking}
+          pending={progress?.pending} pendingFile={progress?.pendingFile} />}
     </>
   )
 }

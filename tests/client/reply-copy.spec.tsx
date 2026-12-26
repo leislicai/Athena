@@ -44,7 +44,8 @@ function conversation() {
   function view(sessionId='chat', rows: readonly ConversationMessage[]=messages, english=false, messageResources: object={}) {
     const props = {
       state: { sessionId, messages: rows, draft: 'untouched', submittedSource }, t: (key: AthenaKey) => (english ? en : zh)[key],
-      messageResources, library: { messageResourcesBatch: query }, conversation: { send }, setDraft,
+      messageResources, library: { messageResourcesBatch: query }, conversation: { send, getSnapshot: () => ({ draft: 'untouched' }) },
+      scroll: { current: null }, setDraft,
       actions: new Map(), workState: { messageArtifacts: {} }, finalReplies: new Set(['9']),
       cards: { bindings: new Map(), tasks: new Map(), plans: new Map(), results: new Map() },
       requestIds: new Map([[2,'ask']]), indexedTurns: new Map(), resultsFor: () => [], reactions: {},
@@ -129,6 +130,19 @@ it('never goes past another message or substitutes earlier links for unavailable
     expect(submittedSource).not.toHaveBeenCalled()
     mounted.unmount()
   }
+})
+
+it('keeps an expanded thinking panel out of copy, edit and quote', async () => {
+  const { view, setDraft } = conversation()
+  render(view('chat', [user, { ...reply, deepSeekThinking: { read: () => '独立思考样例' } }]))
+  fireEvent.click(button('思考过程'))
+  expect(screen.getByText('独立思考样例')).toBeTruthy()
+  fireEvent.click(button('复制'))
+  await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(raw))
+  fireEvent.click(button('引用回复'))
+  expect(setDraft).toHaveBeenCalledWith(raw.split('\n').map(line => '> ' + line).join('\n') + '\n\nuntouched')
+  open()
+  expect(editor().value).toBe(raw)
 })
 
 it('retains exact one-click copying and does not prefetch files', async () => {

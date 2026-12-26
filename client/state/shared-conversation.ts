@@ -22,6 +22,10 @@ export { messagesOf, streamingOf, approvalIssueOf }
 /** M0's one-time browser key; never written again. */
 export const M0_SESSION_STORAGE_KEY = 'athena.m0.sessionId'
 
+const INACTIVE_TURN = {
+  running: false, activeTurnSeq: undefined, approvalIssue: undefined, streaming: [], thinking: false, deepSeekThinking: undefined,
+} as const
+
 const INITIAL_STATE: ConversationState = {
   phase: 'connecting',
   sessionId: null,
@@ -29,11 +33,10 @@ const INITIAL_STATE: ConversationState = {
   comparisonMetrics: undefined,
   activeQuestion: undefined, submittedSource: undefined,
   activity: null,
-  running: false,
+  ...INACTIVE_TURN,
   sending: false,
   error: null,
   draft: '',
-  streaming: [], thinking: false,
   modelSelection: null,
   modelError: false,
 }
@@ -59,6 +62,7 @@ function clearMigrationId(): void {
 /** One continuous conversation over the Host-owned session. */
 export class SharedConversation implements ConversationStore {
   private state: ConversationState = INITIAL_STATE
+  private view: ConversationState = INITIAL_STATE
   private readonly listeners = new Set<() => void>()
   private reference: SessionReference | undefined
   private binding: SessionBinding | undefined
@@ -77,6 +81,9 @@ export class SharedConversation implements ConversationStore {
   /** @returns the current state. */
   getSnapshot = (): ConversationState => this.state
 
+  /** The shell only needs the start and end of each reply. Its live body reads getSnapshot directly. */
+  getViewSnapshot = (): ConversationState => this.view
+
   /** @param listener - invalidation callback. @returns unsubscribe. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -94,7 +101,7 @@ export class SharedConversation implements ConversationStore {
     this.clearRetry()
     try {
       this.release()
-      this.patch({ phase: 'connecting', error: null, streaming: [], thinking: false })
+      this.patch({ phase: 'connecting', error: null, ...INACTIVE_TURN })
       const generation = this.generation
       await this.connect(generation)
       if (generation !== this.generation) this.release()
@@ -117,8 +124,7 @@ export class SharedConversation implements ConversationStore {
     this.generation++
     this.clearRetry()
     this.release()
-    this.patch({ ...INITIAL_STATE, sideChatId: id, draft: this.state.draft, activeTurnSeq: undefined,
-      turnWork: new Map(), approvalIssue: undefined })
+    this.patch({ ...INITIAL_STATE, sideChatId: id, draft: this.state.draft, turnWork: new Map() })
     if (deferCreation && id !== null) this.patch({ phase: 'draft' })
     else void this.open()
   }
@@ -424,59 +430,86 @@ export class SharedConversation implements ConversationStore {
   /** Mirror the event window and running state. */
   private attach(binding: SessionBinding): void {
     const { eventSource, session } = binding
+    const projection = session.projections.faceOf('modelSelection')
     // A newly retained, empty history must replace the last visible window too.
     let previous: readonly SessionEventLikeEntry[] | undefined
     let revision: number | undefined
     let live = new LiveReply([])
     let frame: number | undefined
+    let deadline: ReturnType<typeof setTimeout> | undefined
     const cancelFrame = (): void => {
       if (frame !== undefined) cancelAnimationFrame(frame)
       frame = undefined
+      clearTimeout(deadline)
+      deadline = undefined
     }
     const paint = (): void => {
-      frame = undefined
-      if (this.binding !== binding || this.disposed || !this.state.running) return
-      this.patch({ streaming: live.snapshot(), thinking: live.thinking })
+      cancelFrame()
+      if (this.binding !== binding || this.disposed || live.attemptId === undefined) return
+      const streaming = live.snapshot()
+      const samePhase = live.thinking
+        ? this.state.thinking && live.attemptId === this.state.deepSeekThinking?.attemptId
+        : live.attemptId === this.state.streaming[0]?.attemptId
+      if (samePhase) {
+        // A growing panel or answer must not invalidate the whole workspace.
+        this.state = live.thinking ? { ...this.state, deepSeekThinking: live.thinkingSnapshot() } : { ...this.state, streaming }
+        this.notify()
+      } else {
+        this.patch({ streaming, thinking: live.thinking, deepSeekThinking: live.thinkingSnapshot(),
+          running: true, activeTurnSeq: live.turnSeq })
+      }
     }
     const publish = (): void => {
       if (this.disposed || this.binding !== binding) return
-      const { openState, running } = session.getSnapshot()
+      const { openState, running: reportedRunning } = session.getSnapshot()
       if (openState !== 'open') { cancelFrame(); revision = undefined }
       if (openState === 'error') {
         this.connectionFailed('observe')
         return
       }
       if (openState !== 'open') {
-        if (this.state.phase !== 'connecting') this.patch({ phase: 'connecting', streaming: [], thinking: false })
+        if (this.state.phase !== 'connecting') this.patch({ phase: 'connecting', ...INACTIVE_TURN })
         return
       }
       this.clearRetry()
       this.retryDelay = 500
       const window = eventSource.getSnapshot()
-      const current = this.state.phase === 'subscribed' && this.state.running === running
+      // The session control and event feeds arrive independently. A live attempt
+      // for this user turn remains authoritative until settled or withdrawn.
+      const current = this.state.phase === 'subscribed'
+        && this.state.running === (reportedRunning || live.attemptId !== undefined)
       // DSH notifies both the event feed and the session for the same chunk.
       if (current && revision !== undefined && revision === window.revision) return
       const contiguous = revision !== undefined && revision + 1 === window.revision
       revision = window.revision
       const delta = window.change
-      if (current && running && contiguous && delta.kind === 'append' && delta.entries.every(row => row.type === 'transient')) {
+      if (current && contiguous && delta.kind === 'append' && delta.entries.every(row => row.type === 'transient')) {
         let changed = false
         for (const row of delta.entries) changed = live.append(row) || changed
-        if (!changed || frame !== undefined) return
-        // Show first text immediately. Coalesce only subsequent deltas in the same frame.
-        if (!this.state.streaming.length || live.thinking || typeof requestAnimationFrame !== 'function') paint()
-        else frame = requestAnimationFrame(paint)
+        if (!changed) return
+        // First thinking fragment and first answer both bypass batching.
+        // Coalesce the much denser DeepSeek thinking feed independently.
+        if (live.thinking) {
+          if (!this.state.thinking || live.attemptId !== this.state.deepSeekThinking?.attemptId) paint()
+          else deadline ??= setTimeout(paint, 60)
+        } else if (live.attemptId !== this.state.streaming[0]?.attemptId || typeof requestAnimationFrame !== 'function') paint()
+        else if (frame === undefined) {
+          frame = requestAnimationFrame(paint)
+          // Electron may suspend frames while the window is obscured. Flush only
+          // deltas already received, and cancel both callbacks on settlement.
+          deadline = setTimeout(paint, 50)
+        }
         return
       }
       cancelFrame()
       const entries = window.entries
-      live = new LiveReply(entries)
+      const lastUsedProvider = window.hasMore ? modelProjectionOf(projection.getSnapshot())?.lastUsed?.provider : undefined
+      live = new LiveReply(entries, lastUsedProvider)
+      const running = reportedRunning || live.attemptId !== undefined
       const durable = entries.filter(entry => entry.type === 'event')
       const last = previous
       const sameEvents = last !== undefined && durable.length === last.length && durable.every((row, index) => row.event === last[index]?.event)
       previous = durable
-      const lastTurnEvent = running ? entries.findLast(entry => entry.type === 'event'
-        && (entry.event.type === 'turn/start' || entry.event.type === 'turn/end')) : undefined
       this.patch({
         phase: 'subscribed',
         error: this.state.error === 'prompt' ? 'prompt' : null,
@@ -490,14 +523,14 @@ export class SharedConversation implements ConversationStore {
         approvalIssue: running ? approvalIssueOf(durable) : undefined,
         streaming: running ? live.snapshot() : [],
         thinking: running && live.thinking,
+        deepSeekThinking: running ? live.thinkingSnapshot() : undefined,
         running,
-        activeTurnSeq: lastTurnEvent?.type === 'event' && lastTurnEvent.event.type === 'turn/start' ? lastTurnEvent.event.seq : undefined,
+        activeTurnSeq: running ? live.turnSeq : undefined,
       })
     }
     const unsubscribe = eventSource.subscribe(publish)
     this.stopWindow = () => { cancelFrame(); unsubscribe() }
     this.stopSession = session.subscribe(publish)
-    const projection = session.projections.faceOf('modelSelection')
     const publishModel = (): void => {
       if (this.disposed) return
       this.patch({ modelSelection: modelProjectionOf(projection.getSnapshot()) ?? null })
@@ -514,7 +547,7 @@ export class SharedConversation implements ConversationStore {
       void this.open()
     }, this.retryDelay)
     this.retryDelay = Math.min(this.retryDelay * 2, 8000)
-    this.patch({ phase: 'failed', error, streaming: [], thinking: false })
+    this.patch({ phase: 'failed', error, ...INACTIVE_TURN })
   }
 
   private clearRetry(): void {
@@ -538,6 +571,7 @@ export class SharedConversation implements ConversationStore {
   /** @param next - state fields to replace. */
   private patch(next: Partial<ConversationState>): void {
     this.state = { ...this.state, ...next }
+    this.view = this.state
     this.notify()
   }
 

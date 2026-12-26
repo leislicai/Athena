@@ -16,9 +16,32 @@
 .reply > div > p br { display: none; }
 .reply > div > :first-child { margin-block-start: 0; }
 .reply > div > :last-child { margin-block-end: 0; }
+/* The caret follows real Markdown updates and disappears with the live row. */
+:global([data-streaming=true]) .reply > div:last-child > p:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-inline: 2px -4px;
+  vertical-align: -0.13em;
+  background: var(--athena-accent-strong);
+}
 .reply th,
 .reply td { white-space: normal; }
 .reply img { max-width: 100%; }
+.reading {
+  width: fit-content;
+  padding: 3px 6px;
+  color: var(--athena-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--athena-radius-sm);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.reading:hover { color: var(--athena-text); background: var(--athena-hover); }
+.reading:focus-visible { outline: none; box-shadow: var(--athena-focus-ring); }
 
 .chart {
   min-width: 0;

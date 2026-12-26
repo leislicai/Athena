@@ -18,6 +18,7 @@ import { hasVisibleAssistantContent } from './message-visibility.ts'
 import { WorkReceipt } from './work-receipt.tsx'
 import { WorkActionCard } from './work-action-card.tsx'
 import { ReplyContent } from './reply-content.tsx'
+import { ThinkingPanel } from './thinking-panel.tsx'
 import { ReplyCopy } from './reply-copy.tsx'
 import css from './conversation.module.css'
 import { planKeyOf, MemoryProposalActions, reactionsForChat, type ConversationPageProps } from './page-types.tsx'
@@ -31,9 +32,9 @@ type Inputs = { metricsFor: ReturnType<typeof comparisonRows>; companion: Conver
   & { receiptButtons: ConversationPageProps['receiptButtons'] }
   & Pick<ConversationPageProps, 'state' | 't' | 'blocked' | 'memory' | 'onContinueArtifactWork' | 'work' | 'onStartNewWorkFromArtifact' | 'conversation' | 'topicId' | 'topicWorkId' | 'library'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll'>
-  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'plans' | 'details' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
+  & Pick<ReturnType<typeof useChatState>, 'setDraft' | 'messageResources' | 'workState' | 'cards' | 'openFile' | 'preview' | 'reactionMenu' | 'reactions' | 'setReactionMenu' | 'setReactions' | 'actions' | 'setEditing'>
   & Pick<ReturnType<typeof useTranscript>, 'attachmentOwners' | 'finalReplies' | 'requestIds' | 'indexedTurns' | 'finalTurns' | 'shownOutputs'>
-  & Pick<ReturnType<typeof useTurnCards>, 'resultsFor'>
+  & ReturnType<typeof useTurnCards>
 
 /** Keep the popup in view even when a long reply is only partly visible. */
 function revealReactions(node: HTMLDivElement | null) {
@@ -43,11 +44,13 @@ function revealReactions(node: HTMLDivElement | null) {
 /** turn row. */
 export function renderTurnRow({
   state, t, blocked, setDraft, draftFiles, setDraftFiles, memory, messageResources, workState, attachmentOwners, cards, plans,
-  resultsFor, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
+  resultsFor, refreshingCards, finalReplies, requestIds, indexedTurns, details, companion, openFile, preview,
   onContinueArtifactWork, work, onStartNewWorkFromArtifact, receiptButtons, reactionMenu, reactions,
   library, conversation, scroll, setReactionMenu, setReactions, topicId, topicWorkId,
   actions, finalTurns, shownOutputs, setEditing, metricsFor
 }: Inputs) {
+  const allowFeedback = !state.sideChatId || workState.sideChats?.some(chat => chat.sessionId === state.sessionId && !chat.labGroup)
+  const cardBusy = workState.busy || refreshingCards
   return (
     <>
     {state.messages.map((message) => {
@@ -90,7 +93,8 @@ export function renderTurnRow({
       const planList = cardRefs
         .map(ref => plans.get(planKeyOf(ref.planId, ref.version)))
         .filter((plan): plan is PlanValue => plan !== undefined)
-      const resultRows = resultsFor(cards.results.get(message.id) ?? [])
+      const resultRefs = cards.results.get(message.id) ?? []
+      const resultRows = resultsFor(resultRefs)
       const showReply = finalReplies.has(message.id)
       const responseRequestId = !showReply || message.supplemental || message.turnSeq === undefined ? undefined
         : requestIds.get(message.turnSeq) ?? indexedTurns.get(message.turnSeq)?.requestId
@@ -98,7 +102,7 @@ export function renderTurnRow({
         && !hasVisibleAssistantContent(showReply ? message.text : '',  messageArtifacts.length, planList.length + resultRows.length)) return null
       const binding = cards.bindings.get(message.id)
       const taskTitle = binding === undefined ? undefined : cards.tasks.get(binding.taskId)?.title
-      const receiptTask = workState.index?.results.find(result => result.messageSeq === messageSeq)?.taskId ?? messageArtifacts[0]?.taskId
+      const receiptTask = resultRefs[0]?.taskId ?? messageArtifacts[0]?.taskId
       const receiptTitle = receiptTask === undefined ? undefined : cards.tasks.get(receiptTask)?.title
       const delivered = messageArtifacts.find(file => file.kind === 'deliverable')
       const receiptExecutionId = resultRows[0]?.ref.executionId ?? delivered?.executionId
@@ -112,6 +116,7 @@ export function renderTurnRow({
             data-comparison-stats={metrics ? true : undefined}
           >
             {!showBody || message.supplemental ? null : <span className={css.role}>{message.role === 'user' ? t('role.user') : message.role === 'tool' ? t('memory.proposalTitle') : t('role.assistant')}</span>}
+            {showReply && message.deepSeekThinking && <ThinkingPanel t={t} output={message.deepSeekThinking} turnSeq={message.turnSeq} />}
             {!showBody ? null : message.role === 'tool' && proposal !== undefined
               ? <MemoryProposalActions t={t} row={proposal} store={memory} />
               : message.text === '' ? null : message.supplemental ? (
@@ -119,7 +124,7 @@ export function renderTurnRow({
                   <summary>{t('messages.followUp')}{receiptTitle === undefined ? '' : ' · ' + receiptTitle}</summary>
                   <ReplyContent t={t} text={message.text} />
                 </details>
-              ) : message.role === 'assistant' ? <ReplyContent t={t} text={message.text} />
+              ) : message.role === 'assistant' ? <ReplyContent t={t} text={message.text} paragraphCount={message.paragraphCount} />
                 : <p className={css.text}>{message.text}</p>}
             {message.labPlan ? <small className={questionCss.note}>
               {t(message.labPlan.action==='direct'?'lab.direct':message.labPlan.action==='ask'?'lab.ask':'lab.assume')}
@@ -183,7 +188,7 @@ export function renderTurnRow({
                 createdLabel={t('work.artifacts.created')}
                 {...sourceValue === undefined ? {} : { sourceValue }}
                 inputsLabel={t('work.artifacts.inputs')}
-                {...detail?.status === 'awaiting_confirm' && pinned && pinned.accepted === undefined && detail.results.at(-1)?.executionId === pinned.executionId
+                {...!refreshingCards && detail?.status === 'awaiting_confirm' && pinned && pinned.accepted === undefined && detail.results.at(-1)?.executionId === pinned.executionId
                   ? { continueWorkLabel: t('work.artifacts.continueWork'), onContinueWork: onContinueArtifactWork }
                   : {}}
                 newWorkLabel={t('work.artifacts.newWork')}
@@ -198,7 +203,7 @@ export function renderTurnRow({
               >
                 {!review || pinned?.accepted !== undefined || pinned === undefined || detail?.status !== 'awaiting_confirm' ||
                   detail.results.at(-1)?.executionId !== pinned.executionId ? null : (
-                    <ResultCard t={t} taskId={artifact.taskId} result={pinned} embedded compact hasLinkedOutputs busy={workState.busy} onConfirm={work.confirmResult.bind(work)} />
+                    <ResultCard t={t} taskId={artifact.taskId} result={pinned} embedded compact hasLinkedOutputs busy={cardBusy} onConfirm={work.confirmResult.bind(work)} />
                   )}
               </ArtifactCard>
             })}
@@ -212,8 +217,7 @@ export function renderTurnRow({
               onOpenFile={(fileId, versionId, extractionId) => { void openFile(fileId, versionId, extractionId) }} />}
             {message.role === 'assistant' && showReply && message.text && !message.supplemental ? (
               <div className={css.messageTools} data-visible={reactionMenu === message.id || reactions[message.id] !== undefined}>
-                {responseRequestId && state.sessionId && (!state.sideChatId ||
-                  workState.sideChats?.some(chat=>chat.sessionId===state.sessionId && !chat.labGroup)) &&
+                {responseRequestId && state.sessionId && allowFeedback &&
                   <QuestionFeedback t={t} sessionId={state.sessionId} requestId={responseRequestId} />}
                 <ReplyCopy key={JSON.stringify([state.sessionId, message.id, message.turnSeq, responseRequestId])}
                   t={t} message={message} state={state} library={library} messageResources={messageResources} />
@@ -245,7 +249,7 @@ export function renderTurnRow({
             <p className={css.taskTag}>{t('quick.work')} · {taskTitle}</p>
           )}
           {userRequestId === undefined ? null : actions.get(userRequestId)?.map(card => {
-            const turn = workState.index?.bindings.find(row => row.requestId === (card.continuationRequestId ?? card.actionId))?.turnSeq
+            const turn = cards.byRequest.get(card.continuationRequestId ?? card.actionId)?.turnSeq
             return <WorkActionCard key={card.actionId} t={t} card={card} onOpen={() => { void work.openTask(card.taskId, false) }}
               showResult={turn === undefined || !finalTurns.has(turn)} hiddenOutputKeys={shownOutputs}
               onOpenFile={(fileId, versionId) => { void openFile(fileId, versionId) }} />
@@ -255,7 +259,7 @@ export function renderTurnRow({
               key={planKeyOf(plan.planId, plan.version)}
               t={t}
               plan={plan}
-              busy={workState.busy}
+              busy={cardBusy}
               onApprove={(value) => { void work.approvePlan(value) }}
               onRevise={value => setEditing(value)}
             />
@@ -272,7 +276,7 @@ export function renderTurnRow({
                 cancelled={detail.status === 'cancelled'}
                 compact={showReply}
                 hasLinkedOutputs={messageArtifacts.length > 0}
-                busy={workState.busy}
+                busy={cardBusy}
                 onConfirm={work.confirmResult.bind(work)}
               />
             )

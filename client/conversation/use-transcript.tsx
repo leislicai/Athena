@@ -7,12 +7,11 @@ import type { useChatState } from './use-chat-state.tsx'
 
 type Inputs = Pick<ConversationPageProps, 'state'>
   & Pick<ReturnType<typeof useTranscriptScroll>, 'scroll' | 'stick'>
-  & Pick<ReturnType<typeof useChatState>, 'workState' | 'records' | 'tail'>
+  & Pick<ReturnType<typeof useChatState>, 'workState' | 'records'>
 
 /** use transcript. */
 export function useTranscript({
-  state, workState, records, scroll, stick,
-  tail
+  state, workState, records, scroll, stick
 }: Inputs) {
   const firstTime = state.messages.find(message => message.role === 'user' || message.summaryFiles !== undefined)?.id
   const startedAt = !state.messages[0]?.scheduleNotice && firstTime && state.messageTimes?.get(firstTime)
@@ -43,7 +42,7 @@ export function useTranscript({
   useEffect(() => {
     const element = scroll.current
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight
-  }, [count, tail?.text, state.messages.at(-1)?.id])
+  }, [count, state.messages.at(-1)?.id])
   // Version previews and receipts can change height after the last token arrives.
   useLayoutEffect(() => {
     const node = scroll.current
@@ -54,7 +53,7 @@ export function useTranscript({
     })
     observer.observe(transcript)
     return () => observer.disconnect()
-  }, [hasTranscript])
+  }, [hasTranscript, state.sessionId])
   return {
     attachmentOwners, finalReplies, requestIds, indexedTurns, finalTurns, shownOutputs, hasTranscript,
     quote, startedAt, showWorking, activeTurn, currentWork

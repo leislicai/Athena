@@ -68,6 +68,10 @@ export interface ConversationMessage {
   readonly id: string
   readonly role: 'user' | 'assistant' | 'tool' | 'reply-failed'
   readonly text: string
+  /** A separate disclosure, never part of the answer used by copy, quote or search. */
+  readonly deepSeekThinking?: DeepSeekThinking
+  /** Optional display preference for a prose reply, never part of the source. */
+  readonly paragraphCount?: number
   readonly toolCallId?: string
   readonly delegation?: AgentBatch | 'pending' | 'cancelled' | 'unconfirmed'
   readonly decision?: QuestionDecision
@@ -103,6 +107,13 @@ export interface StreamingText {
   readonly text: string
 }
 
+/** Native DeepSeek thinking output. Only the open panel reads the text. */
+export interface DeepSeekThinking {
+  readonly read: () => string
+  readonly startedAt?: number | undefined
+  readonly endedAt?: number | undefined
+}
+
 /** Panel-visible conversation state. */
 export interface ConversationState {
   /** `subscribed` once the official Session event window is open. */
@@ -126,8 +137,9 @@ export interface ConversationState {
   readonly draft: string
   /** In-flight assistant attempts, ordered by first appearance. */
   readonly streaming: readonly StreamingText[]
-  /** Live reasoning activity only. No private reasoning content. */
+  /** Other providers expose activity only. */
   readonly thinking?: boolean
+  readonly deepSeekThinking?: (DeepSeekThinking & { readonly attemptId: string }) | undefined
   /** Client projection: last used and next selection. */
   readonly modelSelection: ModelSelectionProjection | null
   /** Last selection attempt failed. */
@@ -138,6 +150,8 @@ export interface ConversationState {
 export interface ConversationStore {
   /** @returns the current state. */
   getSnapshot(): ConversationState
+  /** Stable between text updates when a dedicated reply subscriber is available. */
+  getViewSnapshot?(): ConversationState
   /** @param listener - invalidation callback. @returns unsubscribe. */
   subscribe(listener: () => void): () => void
 }

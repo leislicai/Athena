@@ -11,6 +11,7 @@ afterEach(() => { cleanup(); localStorage.clear() })
 const state: ConversationState = {
   phase: 'subscribed', sessionId: 's', draft: '', sending: false, running: true, activeTurnSeq: 2, error: null,
   activity: null, streaming: [{ attemptId: 'x', text: '行程中' }], modelSelection: null, modelError: false,
+  deepSeekThinking: { attemptId: 'x', read: () => '行程的示例思考' },
   messages: [
     { id: '1', requestId: 'a', turnSeq: 1, role: 'user', text: '摄影' },
     { id: '2', turnSeq: 1, role: 'assistant', text: '按时间分' },
@@ -23,6 +24,8 @@ it('does not lend the active text, late receipts or stop control to another topi
   expect(first.messages.map(row => row.id)).toEqual(['1', '2'])
   expect(first.running).toBe(false)
   expect(first.streaming).toEqual([])
+  expect(first.deepSeekThinking).toBeUndefined()
+  expect(topicState(state, ['b']).deepSeekThinking?.read()).toBe('行程的示例思考')
   expect(topicState(state, ['b']).streaming).toEqual(state.streaming)
   expect(topicState(state, []).messages).toEqual([])
 })

@@ -42,8 +42,13 @@ export function modelConnectionsFixture(initial: 'available' | 'unchecked' | 'fa
   const setKey = vi.fn(async () => ({ ok: true as const, value: {} }))
   const discover = vi.fn(async () => ({ ok: true as const, value: [{ id: 'new-model' }] }))
   const modelCatalog = vi.fn(async () => ({ ok: true as const, value: catalog }))
+  const conversationListeners = new Set<() => void>()
   const conversation = {
-    subscribe: (_callback: () => void) => () => undefined,
+    subscribe: (callback: () => void) => {
+      conversationListeners.add(callback)
+      return () => { conversationListeners.delete(callback) }
+    },
+    notify: () => { for (const listener of conversationListeners) listener() },
     getSnapshot: () => conversationState,
     selectModel: vi.fn(async () => undefined),
   }

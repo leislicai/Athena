@@ -7,6 +7,8 @@ it('keeps discussion separate from writing and from user decisions, for all defa
   expect(chat).toContain('追问只补新信息')
   expect(chat).toContain('具体表达以用户本次要求为先')
   expect(chat).toContain('正式正文或指定格式时充分展开')
+  expect(chat).toContain('用户指定段数时按要求分段，段与段之间空一行')
+  expect(chat).toContain('无需为凑字数反复计数')
   expect(chat).toContain('不替用户做决定')
   expect(chat).toContain('自己的上轮回复不能作为事实依据')
   expect(chat).toContain('用户指定的长度、必填项优先')

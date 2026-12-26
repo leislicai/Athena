@@ -1,6 +1,7 @@
 /** Formatted assistant prose and charts for Athena conversation surfaces. */
 
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useState } from 'react'
+import { readingParagraphs } from '../state/conversation/paragraphs.ts'
 import { MarkdownText } from '@athena/platform/client-ui-primitives'
 import type { AthenaKey } from '../locales.ts'
 import css from './reply-content.module.css'
@@ -111,14 +112,18 @@ export interface ReplyContentProps {
   readonly t: (key: AthenaKey) => string
   readonly text: string
   readonly streaming?: boolean
+  readonly paragraphCount?: number | undefined
 }
 
 /** Use the shared Markdown renderer for prose and draw numeric chart blocks inline. */
-export const ReplyContent = memo(function ReplyContent({ t, text, streaming = false }: ReplyContentProps) {
+export const ReplyContent = memo(function ReplyContent({ t, text, streaming = false, paragraphCount }: ReplyContentProps) {
   const labels = useMemo(() => ({ code: { copyLabel: t('reply.copy'), copiedLabel: t('reply.copied') }, footnotes: t('reply.footnotes') }), [t])
-  const blocks = useMemo(() => replyBlocks(text), [text])
+  const [original, setOriginal] = useState(false)
+  const paragraphs = useMemo(() => !streaming && paragraphCount ? readingParagraphs(text, paragraphCount) : undefined,
+    [streaming, paragraphCount, text])
+  const blocks = useMemo(() => replyBlocks(paragraphs && !original ? paragraphs.join('\n\n') : text), [paragraphs, original, text])
   return (
-    <div className={css.reply}>
+    <><div className={css.reply}>
       {blocks.map((block, index) => {
         if (block.kind === 'text') return <MarkdownText key={index} text={block.text} streaming={streaming && !block.complete} labels={labels} omitHtml />
         if (streaming && !block.complete) return <p key={index} className={css.chartNotice}>{t('reply.chartLoading')}</p>
@@ -126,5 +131,8 @@ export const ReplyContent = memo(function ReplyContent({ t, text, streaming = fa
         return chart === null ? <p key={index} className={css.chartNotice}>{t('reply.chartUnavailable')}</p> : <Chart key={index} t={t} chart={chart} />
       })}
     </div>
+    {paragraphs && <button type="button" className={css.reading} onClick={() => setOriginal(!original)}>
+      {t(original ? 'reply.showParagraphs' : 'reply.showOriginal')}
+    </button>}</>
   )
 })

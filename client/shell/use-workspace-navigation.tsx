@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { AthenaResourceLinkValue } from '@athena/contracts'
 import { labInputLabel, labModeName } from '../state/lab.ts'
 import { useAlongside } from '../state/alongside.ts'
+import { useConversationView } from '../state/conversation/use-view.ts'
 import { type LibraryViewMode } from '../library/page.tsx'
 import { useTopics } from '../state/topics.ts'
 import { type RootView } from './sidebar.tsx'
@@ -14,11 +15,7 @@ export function useWorkspaceNavigation({
   t, conversation, approvals, panel, work, goals, library, memory, assistants, modelConnections,
   shortcut, alongside
 }: Inputs) {
-  const state = useSyncExternalStore(
-    conversation.subscribe,
-    conversation.getSnapshot,
-    conversation.getSnapshot,
-  )
+  const state = useConversationView(conversation)
   const approvalState = useSyncExternalStore(
     approvals.subscribe,
     approvals.getSnapshot,
@@ -68,7 +65,7 @@ export function useWorkspaceNavigation({
   const [overview, setOverview] = useState(false)
   const [sideBySide, setSideBySide] = useState(false)
   const closeQuick = useCallback(() => setOverview(false), [])
-  const shortcutState = useSyncExternalStore(shortcut.chat.subscribe, shortcut.chat.getSnapshot)
+  const shortcutState = useConversationView(shortcut.chat)
   const shortcutRecords = useSyncExternalStore(shortcut.records.subscribe, shortcut.records.getSnapshot)
   const [view, setView] = useState<RootView>('conversation')
   const detailsOpen = mode === 'workspace' && workState.drawerTaskId !== null

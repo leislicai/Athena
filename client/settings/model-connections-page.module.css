@@ -8,6 +8,8 @@
 .check small { font-size: 12px; margin-top: 3px; }
 .model { padding-block: 14px; gap: 8px 12px; }
 .model button { margin-inline-start: auto; }
+.effort { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.scope { flex-basis: 100%; }
 .tags:empty { display: none; }
 .model > span { flex: 1 1 150px; }
 .model small, .check small { display: block; }

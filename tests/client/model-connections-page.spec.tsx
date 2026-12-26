@@ -63,6 +63,29 @@ describe('model connections page', () => {
     expect(fixture.conversation.selectModel).toHaveBeenCalledWith({ provider: 'test', model: 'm2' })
   })
 
+  it('lets the user opt into a lower effort on the current default without changing it on render', async () => {
+    const fixture = modelConnectionsFixture()
+    stores.push(fixture.store)
+    Object.assign(fixture.catalog.groups[0]!.models[0]!, { reasoning: {
+      defaultEffort: 'high', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+    } })
+    await fixture.store.start()
+    render(<ModelConnectionsPage t={key => zh[key]} store={fixture.store} conversation={fixture.conversation as never} />)
+    const picker = screen.getByRole('combobox', { name: '推理强度' }) as HTMLSelectElement
+    expect(picker.value).toBe('high')
+    expect([...picker.options].map(option => option.value)).toEqual(['low', 'high'])
+    const apply = screen.getAllByRole('button', { name: '设为默认' })[0] as HTMLButtonElement
+    expect(apply.disabled).toBe(true)
+    fireEvent.change(picker, { target: { value: 'low' } })
+    expect(fixture.conversation.selectModel).not.toHaveBeenCalled()
+    expect(apply.disabled).toBe(false)
+    await click(apply)
+    expect(fixture.conversation.selectModel).toHaveBeenCalledExactlyOnceWith({
+      provider: 'test', model: 'm1', reasoningEffort: 'low',
+    })
+    expect(fixture.check).not.toHaveBeenCalled()
+  })
+
   it('requires confirmation before removing a configured provider', async () => {
     const fixture = await mount()
     await click(screen.getByRole('button', { name: 'Test · 更多操作' }))

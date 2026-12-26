@@ -88,6 +88,21 @@ it('scopes the original prompt sequence to its own chat even if another chat con
   } finally { db.close() }
 })
 
+it('keeps DeepSeek thinking out of chat matches and adjacent excerpts', () => {
+  const events = [
+    { type: 'user/message', seq: 1, data: { source: { kind: 'user' }, content: [{ type: 'text', text: '问候' }] } },
+    { type: 'assistant/message', seq: 2, data: {
+      message: { source: { kind: 'model', provider: 'deepseek-official' }, content: [
+        { type: 'reasoning', text: '独立思考样例' }, { type: 'text', text: '你好' },
+      ] },
+      stream: [{ type: 'reasoning-chunks', texts: ['思考增量'] }],
+    } },
+  ] as unknown as Parameters<typeof containsChatText>[0]
+  expect(containsChatText(events, '思考')).toBe(false)
+  expect(chatExcerpts(events, '思考')).toEqual([])
+  expect(chatExcerpts(events, '问候').map(line => line.body)).toEqual(['问候', '你好'])
+})
+
 it('finds literal text across Chinese blocks and excludes private context, tools and drafts', () => {
   const events = [
     { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '请补上排版日期。' }] } },

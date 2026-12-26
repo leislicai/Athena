@@ -1,5 +1,6 @@
 import { Tooltip } from '@athena/platform/client-ui-primitives'
 import { usePendingQuestion } from '../conversation/question-panel.tsx'
+import { ThinkingScope } from '../conversation/thinking-panel.tsx'
 import { useMessageArtifacts } from '../conversation/use-message-artifacts.ts'
 import { recordsForConversation } from '../state/work-cards.ts'
 import { IconActivity, IconWorkList, IconLibrary } from './nav-icons.tsx'
@@ -42,7 +43,7 @@ export function QuickPanel({
   } = useQuickRoute({ work, state })
   useMessageArtifacts(records, state.sessionId, messages, work.artifactRevision)
   const answering = !!usePendingQuestion(workingHere ? state.sessionId : null)
-  const { rememberListPosition, showDetail, tail, pendingPlanVersion } = useQuickDetail({
+  const { rememberListPosition, showDetail, pendingPlanVersion } = useQuickDetail({
     taskId, setLoadError, onReadDetail, setDetail, detailRevision, leftOpenList, work, retry, route, task,
     currentDetail, setPlanError, onReadPlan, setPlan, earliestSeq, state, conversation, isNew,
     newTaskId, newSubmitting, setRoute, scroll, listPosition, isConversation, stickToLatest, setAbove,
@@ -106,12 +107,14 @@ export function QuickPanel({
             currentDetail, onConfirmResult, loadError, onOpenFile
           })
         ) : (
-          renderQuickTranscript({
-            answering,
-            task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state, library, closed,
-            onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, tail,
-            newSubmitting, visibleReplies
-          })
+          <ThinkingScope key={state.sessionId} scroll={scroll} stick={stickToLatest} setAbove={setAbove}>
+            {renderQuickTranscript({
+              answering,
+              task, currentDetail, messages, workingHere, t, isNew, draftId, draft, busyElsewhere, state, library, closed,
+              onDraftChange, requestIds, bindings, onReadReceipt, onOpenFile, work, onOpenInWorkspace, conversation, scroll, stickToLatest,
+              newSubmitting, visibleReplies
+            })}
+          </ThinkingScope>
         )}
       </div>
 

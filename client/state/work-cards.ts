@@ -36,10 +36,11 @@ export interface WorkCards {
   readonly plans: ReadonlyMap<string, readonly PlanCardRef[]>
   readonly results: ReadonlyMap<string, readonly ResultCardRef[]>
   readonly bindings: ReadonlyMap<string, BindingRef>
+  readonly byRequest: ReadonlyMap<string, BindingRef>
   readonly tasks: ReadonlyMap<string, TaskSummary>
 }
 
-const EMPTY: WorkCards = { plans: new Map(), results: new Map(), bindings: new Map(), tasks: new Map() }
+const EMPTY: WorkCards = { plans: new Map(), results: new Map(), bindings: new Map(), byRequest: new Map(), tasks: new Map() }
 
 /** @param messageId - optional index message identity. @param seq - durable sequence. @returns the M1 message key. */
 export function messageKeyOf(messageId: string | undefined, seq: number | undefined): string | undefined {
@@ -72,7 +73,9 @@ export function cardsOf(index: WorkConversationValue | null): WorkCards {
   }
 
   const bindings = new Map<string, BindingRef>()
+  const byRequest = new Map<string, BindingRef>()
   for (const binding of index.bindings) {
+    byRequest.set(binding.requestId, binding)
     const key = messageKeyOf(binding.userMessageId, binding.userSeq)
     if (key !== undefined) bindings.set(key, binding)
   }
@@ -80,7 +83,7 @@ export function cardsOf(index: WorkConversationValue | null): WorkCards {
   return {
     plans,
     results,
-    bindings,
+    bindings, byRequest,
     tasks: new Map(index.tasks.map(task => [task.taskId, task])),
   }
 }

@@ -1,6 +1,6 @@
 import { useMessageResources } from './use-message-resources.ts'
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { AthenaPlanValue as PlanValue, AthenaTaskDetail as TaskDetail, AthenaResourceLinkValue } from '@athena/contracts'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { AthenaPlanValue as PlanValue, AthenaResourceLinkValue } from '@athena/contracts'
 import { type LibraryDraftResource, type LibraryStore } from '../state/library.ts'
 import { cardsOf, recordsForConversation } from '../state/work-cards.ts'
 import { type ResourcePickerScope, type ResourcePickerSelection } from './resource-picker.tsx'
@@ -11,7 +11,6 @@ type Inputs = { companion: ConversationPageProps['companion'] }
 
 /** use chat state. */
 export function useChatState({ state, work, companion, goals, library, conversation, memory }: Inputs) {
-  const tail = state.streaming.at(-1)
   const workspace = useSyncExternalStore(work.subscribe, work.getSnapshot, work.getSnapshot)
   const records = companion?.records ?? work
   const scoped = useSyncExternalStore(records.subscribe, records.getSnapshot, records.getSnapshot)
@@ -37,8 +36,6 @@ export function useChatState({ state, work, companion, goals, library, conversat
     }
     return grouped
   }, [workState.index])
-  const [plans, setPlans] = useState<ReadonlyMap<string, PlanValue>>(new Map())
-  const [details, setDetails] = useState<ReadonlyMap<string, TaskDetail>>(new Map())
   const [editing, setEditing] = useState<PlanValue | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerScope, setPickerScope] = useState<ResourcePickerScope>('folders')
@@ -47,7 +44,13 @@ export function useChatState({ state, work, companion, goals, library, conversat
   const [pickerLinksCursor, setPickerLinksCursor] = useState<string | undefined>()
   const [pickerSelection, setPickerSelection] = useState<readonly ResourcePickerSelection[]>([])
   const messageResources = useMessageResources(library,state)
+  // A reader quote is already in the draft. An older staging selection must not overwrite it.
   const handledDraftQuoteRevision = useRef(libraryState.draftQuoteRevision)
+  useEffect(() => {
+    if (handledDraftQuoteRevision.current === libraryState.draftQuoteRevision) return
+    handledDraftQuoteRevision.current = libraryState.draftQuoteRevision
+    setPickerOpen(false)
+  }, [libraryState.draftQuoteRevision])
 
   const preview = useMemo(() => library.previewVersion?.bind(library), [library])
   const [reactionMenu, setReactionMenu] = useState<string>()
@@ -59,11 +62,11 @@ export function useChatState({ state, work, companion, goals, library, conversat
     } catch { return {} }
   })
   return {
-    workState, records, tail, handledDraftQuoteRevision,
-    libraryState, setPickerOpen, cards, setPlans, setDetails, details, pickerScope, goalState,
+    workState, records,
+    libraryState, setPickerOpen, cards, pickerScope, goalState,
     pickerLinks, setPickerScope, setPickerRelationId, setPickerLinks, setPickerLinksCursor,
     setPickerSelection, draftFiles, setDraftFiles, pickerRelationId, pickerLinksCursor, setDraft,
-    messageResources, plans, openFile, preview, reactionMenu, reactions,
+    messageResources, openFile, preview, reactionMenu, reactions,
     setReactionMenu, setReactions, actions, setEditing, memoryState, pickerOpen, pickerSelection,
     editing
   }

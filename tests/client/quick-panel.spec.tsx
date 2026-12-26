@@ -37,7 +37,8 @@ function fixture() {
         { id: '8', turnSeq: 7, role: 'assistant', text: '会议纪要已完成' },
       ],
     },
-    conversation: { send, stop: vi.fn(), setDraft: vi.fn(), open: vi.fn(), loadThrough: vi.fn() },
+    conversation: { send, stop: vi.fn(), setDraft: vi.fn(), open: vi.fn(), loadThrough: vi.fn(),
+      getSnapshot: () => props.state, subscribe: () => () => {} },
     work: {
       todayError: false, today: { active: [running], needsYou: [pending], needsMaterials: [], needsResume: [] },
       index: { sessionId: 'session', tasks: [running, pending], plans: [], results: [], bindings: [

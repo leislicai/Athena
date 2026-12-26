@@ -1,6 +1,7 @@
 /** A second DSH conversation, with independent attachments and stream. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { SharedConversation } from './shared-conversation.ts'
+import { useConversationView } from './conversation/use-view.ts'
 import type { WorkStore } from './work.ts'
 import type { Draft } from './topics.ts'
 import type { AssistantChoice } from './assistants.ts'
@@ -12,7 +13,7 @@ export interface ConversationPane {
 
 /** Local companions stay separate from hosted side chats and legacy main-session topics. */
 export function useAlongside({ chat, records }: ConversationPane, drafts: Map<string | null, Draft>) {
-  const state = useSyncExternalStore(chat.subscribe, chat.getSnapshot)
+  const state = useConversationView(chat)
   const { index } = useSyncExternalStore(records.subscribe, records.getSnapshot)
   const [id, setId] = useState<string | null>()
   const active = useRef<string | null>()

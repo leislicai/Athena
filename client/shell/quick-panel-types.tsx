@@ -33,7 +33,7 @@ export interface QuickPanelProps {
   readonly feed: QuickActivity
   readonly t: (key: AthenaKey) => string
   readonly state: ConversationState
-  readonly conversation: Pick<SharedConversation, 'send' | 'stop' | 'setDraft' | 'open' | 'loadThrough'>
+  readonly conversation: Pick<SharedConversation, 'send' | 'stop' | 'setDraft' | 'open' | 'loadThrough' | 'getSnapshot' | 'subscribe'>
   readonly records?: Pick<WorkStore, 'loadMessageArtifacts'>
   readonly work: Pick<WorkState, 'today' | 'unreadResultSeq' | 'todayError' | 'error' | 'index' | 'focus' | 'artifactRevision' | 'busy'>
     & Partial<Pick<WorkState, 'recent' | 'messageArtifactsSessionId' | 'messageArtifacts'>>

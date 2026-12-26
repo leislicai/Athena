@@ -100,7 +100,15 @@ export class ModelConnectionsStore {
 
   /** Attach plugin-owned subscriptions and read the initial state. @returns initial refresh completion. */
   async start(): Promise<void> {
-    this.disposers.push(this.settings.store.subscribe(() => this.merge()), this.conversation.subscribe(() => this.merge()))
+    // The stream and draft share the session store. Only a model change can
+    // affect this directory and its workspace-wide subscribers.
+    let selection = this.conversation.getSnapshot().modelSelection
+    this.disposers.push(this.settings.store.subscribe(() => this.merge()), this.conversation.subscribe(() => {
+      const next = this.conversation.getSnapshot().modelSelection
+      if (next === selection) return
+      selection = next
+      this.merge()
+    }))
     const refresh = (): void => { void this.refresh() }
     this.disposers.push(
       this.ctx.remote.$on('llm/adapters-updated', refresh), this.ctx.remote.$on('llm/models-updated', refresh),
