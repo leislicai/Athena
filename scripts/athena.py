@@ -242,6 +242,7 @@ def main():
         subprocess.run(["node_modules/.bin/vitest", "run", str(CLIENT / "tests"), str(HOST / "tests"),
                         "apps/desktop/tests/athena-product-profile.spec.ts", "apps/desktop/tests/athena-visibility.spec.ts",
                         "apps/desktop/tests/microphone-permissions.spec.ts",
+                        "packages/llm/llm-deepseek/tests/prepared-call.spec.ts",
                         "packages/experimental/client-ui-voice-input/tests", "packages/experimental/api-speech-to-text/tests",
                         "packages/experimental/speech-to-text/tests", "packages/experimental/speech-to-text-sensevoice/tests",
                         "packages/schedule/tool-schedule/tests", "packages/schedule/schedule/tests/delivery.spec.ts",

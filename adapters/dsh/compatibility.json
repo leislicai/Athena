@@ -277,6 +277,11 @@
     "packages/core/tools/README.md": "4b5acc39c02b87f629c601af89dbe1d2c43c8649447ac70cbc5c6d19847148f8",
     "packages/core/tools/src/contracts.ts": "5836852393e90153f4bbcaad811714d92aee81b583d0a2a8711be2ea41a6267b",
     "packages/core/tools/src/index.ts": "7fb39858fe7556b27f8e49272822ab8f5d4f18cafe7e90ed26125452d1bf8f40",
+    "packages/llm/llm-deepseek/README.i18n.yaml": "a952ea6edfc6f0078a33e817cd86b595790e0edb6b91109d48108492af104278",
+    "packages/llm/llm-deepseek/README.md": "edaa584128d203b39720d4bd6441bdea15fcac9d18073ca50bec3e087b65c58a",
+    "packages/llm/llm-deepseek/README.zh.md": "91e844215f65d06e6d4a19cdbee6655d7210a56e0b959d5a95bf2a10f050bebb",
+    "packages/llm/llm-deepseek/src/adapter.ts": "60e5545cd37f091f95d9e20cb06a12bbd6870f9646b310db68bb487e86201c1d",
+    "packages/llm/llm-deepseek/tests/prepared-call.spec.ts": "d0d32da7f0b480593aa9b4a0d87745be0711b9fe4c7fe6e1871e64a40100fafc",
     "packages/session/session-persistence/src/storage-contract.ts": "0e26d2da9f89daf6a8a49377fae5864ff499d92f262618743c7e50b9b1ad0e9d",
     "packages/session/session-persistence/tests/storage-contract.spec.ts": "63aa35ea578c0d771a23f3163adc2ac2d38634dd529a625d9d79bf6d24da67c3",
     "packages/skill/skill-filesystem/src/index.ts": "3cbd022d67bc13a75241a61d755fc3204cdeebdf5c39b15697fda58cd51ad94a",
@@ -309,6 +314,6 @@
     "tsconfig.base.client.json": "fb64ac4bb2e616c1839c7c85934c6502874f2865ed9113f26e25675071e33c91",
     "vendor/cordis/package.json": "f2f434042ae760e4a19a792873a174c9c69b5a984d0a3a196a0b5cfc42e1f2f1"
   },
-  "patch": "e16c977506e8e9c59a0bdf4ad26cd11a623c4f8c8d0da580c534a008443bc1d7",
+  "patch": "1ecc9f073f46ba9cf7a95be69725ad56c913fef41e25a872ff2a66a0c6ed6d3c",
   "upstream": "fcc0ad462172522aaf5c93a7b2e01f6b9f0b0159"
 }

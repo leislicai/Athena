@@ -21479,6 +21479,84 @@ index d2d10d6b..ee1ce6f1 100644
    /**
     * Project visible definitions onto the allowlisted model-facing schema fields,
     * excluding execution and presentation callbacks.
+diff --git a/packages/llm/llm-deepseek/README.i18n.yaml b/packages/llm/llm-deepseek/README.i18n.yaml
+index 2c756e74..ccc79c97 100644
+--- a/packages/llm/llm-deepseek/README.i18n.yaml
++++ b/packages/llm/llm-deepseek/README.i18n.yaml
+@@ -24,8 +24,8 @@
+   en: 6a15f2e0efec4c37
+   zh: 7fb5f1e4a92b01ad
+ /deepseek-ai-dsh-llm-deepseek/use-this-package/endpoint-and-wire-format:
+-  en: 559f2a1b85de8d42
+-  zh: 08af2386b3e9ecbd
++  en: 95d7baf90a4748a3
++  zh: 32970c6fb3c51964
+ /deepseek-ai-dsh-llm-deepseek/use-this-package/account-credentials:
+   en: 941f9e4b138a7f6e
+   zh: b868228c57fbcc87
+diff --git a/packages/llm/llm-deepseek/README.md b/packages/llm/llm-deepseek/README.md
+index 85439d58..a6e25146 100644
+--- a/packages/llm/llm-deepseek/README.md
++++ b/packages/llm/llm-deepseek/README.md
+@@ -82,6 +82,8 @@ When [proactive compaction](../../compaction/compaction-basic/README.md#use-this
+ 
+ The official root is `https://api.deepseek.com/anthropic`. An explicit `baseURL` or `$DEEPSEEK_BASE_URL` supplies a Messages-compatible root. Model and Files requests append `/v1/messages` and `/v1/files`, except that an exact final `/v1` segment is reused. Trailing slashes do not change these results. A base URL must use HTTP(S) without credentials, query, or fragment.
+ 
++Streaming Messages requests send `Accept-Encoding: identity` to reduce buffering of small events by HTTP compressors. Files and model listings keep their usual encoding negotiation.
++
+ Messages sends text, thinking, tool calls, and tool results as content blocks, reasoning effort as `output_config.effort`, and images as Files references or inline base64. Models declaring `systemPromptUpdate: in-history` retain the initial top-level system and send new system snapshots after their corresponding user/tool-result turn; undeclared models use the latest snapshot as the top-level system. Replay metadata preserves the model and thinking signatures. Invalid replay metadata emits a warning and omits signatures while retaining text and tool history. Model entries may declare `toolUpdate: addition-only` or `in-history`; the default `deepseek-flash` entry declares `addition-only`. Projected developer tool updates become system-role `tool_addition` and `tool_removal` blocks referencing declared names, and deferred declarations carry `defer_loading`. Requests containing those blocks send the `mid-conversation-tool-changes-2026-07-01` beta header. Messages omits empty assistant text blocks and skips assistant messages left without content, including saved history from other protocols. The stored Session content remains intact.
+ 
+ <a id="account-credentials"></a>
+diff --git a/packages/llm/llm-deepseek/README.zh.md b/packages/llm/llm-deepseek/README.zh.md
+index e7f5974f..da4ac9ae 100644
+--- a/packages/llm/llm-deepseek/README.zh.md
++++ b/packages/llm/llm-deepseek/README.zh.md
+@@ -82,6 +82,8 @@ kind: "package-reference"
+ 
+ 官方根地址为 `https://api.deepseek.com/anthropic`。显式 `baseURL` 或 `$DEEPSEEK_BASE_URL` 提供兼容 Messages 的根地址。模型与 Files 请求分别追加 `/v1/messages` 和 `/v1/files`，但末尾严格匹配的 `/v1` 路径段会直接复用。末尾斜线不改变这些结果。基址必须使用 HTTP(S)，且不含凭据、查询或片段。
+ 
++Messages 流式请求发送 `Accept-Encoding: identity`，减少 HTTP 压缩器对小事件的缓冲。文件和模型列表请求沿用原有的编码协商方式。
++
+ Messages 以内容块发送文本、思考、工具调用和工具结果，以 `output_config.effort` 发送推理强度，并以 Files 引用或内联 base64 发送图片。声明 `systemPromptUpdate: in-history` 的模型保留初始顶层 system，在对应 user/tool-result 轮次之后发送新的 system 快照；未声明能力时，使用最新快照作为顶层 system。回放元数据保留模型与思考签名。无效的回放元数据产生警告并省略签名，不丢弃文本或工具历史。 模型条目可声明 `toolUpdate: addition-only` 或 `in-history`；默认 `deepseek-flash` 条目声明 `addition-only`。投影后的 developer 工具更新转换为 system 角色的 `tool_addition` 和 `tool_removal` 块，引用已声明名称，延迟声明携带 `defer_loading`。包含这些块的请求发送 `mid-conversation-tool-changes-2026-07-01` beta 请求头。 Messages 会省略 assistant 的空文本块，并跳过转换后没有内容的 assistant 消息，包括其他协议保存的历史。已存储的 Session 内容保持原样。
+ 
+ <a id="account-credentials"></a>
+diff --git a/packages/llm/llm-deepseek/src/adapter.ts b/packages/llm/llm-deepseek/src/adapter.ts
+index df35b6ce..f16d3177 100644
+--- a/packages/llm/llm-deepseek/src/adapter.ts
++++ b/packages/llm/llm-deepseek/src/adapter.ts
+@@ -18,7 +18,7 @@ import { providerError, providerErrorDetail } from './transport.ts'
+ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+ import { resolveRequestImageTarget } from './request-pricing.ts'
+ 
+-/** DeepSeek provider using Messages content and native thinking replay. */
++/** DeepSeek Messages with native thinking replay. Request uncompressed SSE to avoid buffering small deltas. */
+ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapter {
+   private readonly files: DeepSeekFileStore
+   private readonly imageAccess: ImageAttachmentAccessResolver = (ref) => {
+@@ -145,6 +145,7 @@ export class DeepSeekAdapter<C extends Connection = Connection> extends LlmAdapt
+             ...attributionHeaders(),
+             'content-type': 'application/json', 'accept': 'text/event-stream',
+             ...auth.headers,
++            'accept-encoding': 'identity',
+             'anthropic-version': '2023-06-01',
+             ...betas.length === 0 ? {} : { 'anthropic-beta': betas.join(',') },
+             'x-deepseek-harness-user-id': this.dependencies.resolveUserId(),
+diff --git a/packages/llm/llm-deepseek/tests/prepared-call.spec.ts b/packages/llm/llm-deepseek/tests/prepared-call.spec.ts
+index a54647ef..6db809bf 100644
+--- a/packages/llm/llm-deepseek/tests/prepared-call.spec.ts
++++ b/packages/llm/llm-deepseek/tests/prepared-call.spec.ts
+@@ -34,7 +34,10 @@ it.each([false, true])('uses Messages, schema=%s', async (schema) => {
+   expect(http.requests).toHaveLength(1)
+   expect(http.requests[0]).toMatchObject({
+     path: '/anthropic/v1/messages',
+-    headers: { 'x-api-key': 'key-for-DEEPSEEK_API_KEY', 'anthropic-version': '2023-06-01' },
++    headers: {
++      'x-api-key': 'key-for-DEEPSEEK_API_KEY', 'anthropic-version': '2023-06-01',
++      accept: 'text/event-stream', 'accept-encoding': 'identity',
++    },
+     body: { model: MODEL, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] },
+   })
+ })
 diff --git a/packages/session/session-persistence/src/storage-contract.ts b/packages/session/session-persistence/src/storage-contract.ts
 index 172a59a2..d259a174 100644
 --- a/packages/session/session-persistence/src/storage-contract.ts
